@@ -1,0 +1,382 @@
+use super::*;
+use std::sync::mpsc;
+use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
+pub type Outcome<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub struct View {
+    pub ctl: ICoreWebView2Controller,
+    pub web: ICoreWebView2,
+}
+impl Drop for View {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = self.ctl.Close();
+        }
+    }
+}
+
+pub unsafe fn environment(
+    folder: &Path,
+    language: Option<&str>,
+) -> Outcome<ICoreWebView2Environment> {
+    let (tx, rx) = mpsc::channel();
+    let path = HSTRING::from(folder.as_os_str());
+    let options = CoreWebView2EnvironmentOptions::default();
+    if let Some(lang) = language
+        .filter(|l| l.len() < 36 && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
+    {
+        options.set_language(lang.into());
+    }
+    let options: ICoreWebView2EnvironmentOptions = options.into();
+    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| {
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &path, &options, &handler)
+                .map_err(webview2_com::Error::WindowsError)
+        }),
+        Box::new(move |result, env| {
+            let _ = tx.send(
+                result.and_then(|_| env.ok_or_else(|| windows::core::Error::from(E_POINTER))),
+            );
+            Ok(())
+        }),
+    )?;
+    Ok(rx.recv()??)
+}
+
+pub unsafe fn create(
+    env: &ICoreWebView2Environment,
+    host: HWND,
+    id: u64,
+) -> windows::core::Result<()> {
+    env.CreateCoreWebView2Controller(
+        host,
+        &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+            move |status, controller| {
+                if let Some(c) = controller {
+                    let _ = c.SetIsVisible(false);
+                    post(Event::Created(id, c));
+                } else {
+                    post(Event::Error(id, format!("WebView2 {status:?}")))
+                }
+                Ok(())
+            },
+        )),
+    )
+}
+
+fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
+    let name = if ctrl && !alt {
+        match key {
+            0x54 if shift => "reopen",
+            0x54 => "new",
+            0x57 | 0x73 => "close",
+            0x4c | 0x4b | 0x45 => "address",
+            0x52 => "reload",
+            0x48 => "history",
+            0x4a => "downloads",
+            0x44 => "star",
+            0x09 if shift => "prev",
+            0x09 => "next",
+            0x21 => "prev",
+            0x22 => "next",
+            0x42 if shift => "toggleBar",
+            0x4f if shift => "stars",
+            0x31..=0x39 => return Some(json!({"cmd":"number","id":key-0x31})),
+            _ => return None,
+        }
+    } else if alt && !ctrl {
+        match key {
+            0x25 => "back",
+            0x27 => "forward",
+            0x44 => "address",
+            0x24 => "new",
+            _ => return None,
+        }
+    } else if !alt && !ctrl {
+        match key {
+            0x74 => "reload",
+            0x75 => "address",
+            0x7a => "fullscreen",
+            _ => return None,
+        }
+    } else {
+        return None;
+    };
+    Some(json!({"cmd":name}))
+}
+
+pub unsafe fn read_str(f: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    if f(&mut p).is_ok() && !p.is_null() {
+        take_pwstr(p)
+    } else {
+        String::new()
+    }
+}
+pub unsafe fn read_bit(f: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
+    let mut val = BOOL(0);
+    f(&mut val).is_ok() && val.as_bool()
+}
+
+impl View {
+    pub unsafe fn attach(
+        ctl: ICoreWebView2Controller,
+        id: u64,
+        save_passwords: bool,
+    ) -> Outcome<Self> {
+        trace(&format!("Controller {id}"));
+        let web = ctl.CoreWebView2()?;
+        let settings = web.Settings()?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetIsWebMessageEnabled(id == 0)?;
+        if let Ok(c) = ctl.cast::<ICoreWebView2Controller2>() {
+            if id == 0 {
+                let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
+                    A: 255,
+                    R: 32,
+                    G: 33,
+                    B: 36,
+                });
+            }
+        }
+        if let Ok(c) = ctl.cast::<ICoreWebView2Controller4>() {
+            let _ = c.SetAllowExternalDrop(false);
+        }
+        let mut token = 0;
+        ctl.add_AcceleratorKeyPressed(
+            &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+                if let Some(a) = args {
+                    let mut kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP;
+                    a.KeyEventKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                        || kind == COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN
+                    {
+                        let mut key = 0;
+                        a.VirtualKey(&mut key)?;
+                        let down = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+                        if let Some(cmd) =
+                            key_command(key, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
+                        {
+                            a.SetHandled(true)?;
+                            post(Event::Command(cmd));
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        web.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+                if let Some(a) = args {
+                    a.SetHandled(true)?;
+                    if id != 0 && read_bit(|v| a.IsUserInitiated(v)) {
+                        if let Some(url) = safe_url(&read_str(|s| a.Uri(s))) {
+                            post(Event::Command(json!({"cmd":"open","url":url})));
+                        }
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let initial = std::cell::Cell::new(true);
+        web.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                if let Some(a) = args {
+                    let url = read_str(|s| a.Uri(s));
+                    if id == 0 {
+                        trace(&format!("UI navigate {}", url));
+                        if !initial.replace(false)
+                            || !(url == "about:blank"
+                                || url.starts_with("data:text/html;charset=utf-8;base64,"))
+                        {
+                            a.SetCancel(true)?;
+                        }
+                    } else if safe_url(&url).is_none() && url != "about:blank" {
+                        a.SetCancel(true)?;
+                    } else {
+                        post(Event::Loading(id, true));
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        if id == 0 {
+            web.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, a| {
+                    if let Some(arg) = a {
+                        trace(&format!(
+                            "UI completion success {}",
+                            read_bit(|b| arg.IsSuccess(b))
+                        ));
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            settings.SetAreDevToolsEnabled(false)?;
+            settings.SetAreDefaultContextMenusEnabled(false)?;
+            settings.SetIsStatusBarEnabled(false)?;
+            settings.SetIsZoomControlEnabled(false)?;
+            settings.SetAreDefaultScriptDialogsEnabled(false)?;
+            if let Ok(s) = settings.cast::<ICoreWebView2Settings3>() {
+                s.SetAreBrowserAcceleratorKeysEnabled(false)?;
+            }
+            if let Ok(s) = settings.cast::<ICoreWebView2Settings5>() {
+                s.SetIsPinchZoomEnabled(false)?;
+            }
+            web.add_WebMessageReceived(
+                &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+                    if let Some(a) = args {
+                        trace(&format!("UI sender {}", read_str(|s| a.Source(s))));
+                        if read_str(|s| a.Source(s)) != "about:blank" {
+                            return Ok(());
+                        }
+                        let msg = read_str(|s| a.WebMessageAsJson(s));
+                        trace(&format!("message {msg}"));
+                        if msg.len() < 32768 {
+                            if let Ok(v) = serde_json::from_str::<Value>(&msg) {
+                                post(Event::Command(v));
+                            }
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        } else {
+            if let Ok(s) = settings.cast::<ICoreWebView2Settings4>() {
+                s.SetIsPasswordAutosaveEnabled(save_passwords)?;
+                let _ = s.SetIsGeneralAutofillEnabled(false);
+            }
+            ctl.add_GotFocus(
+                &FocusChangedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::FocusPage(id));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            ctl.add_ZoomFactorChanged(
+                &ZoomFactorChangedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::Update(id));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_DocumentTitleChanged(
+                &DocumentTitleChangedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::Update(id));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_HistoryChanged(
+                &HistoryChangedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::Update(id));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_SourceChanged(
+                &SourceChangedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::Update(id));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    post(Event::Loading(id, false));
+                    if args.is_some_and(|a| read_bit(|b| a.IsSuccess(b))) {
+                        post(Event::Visit(id));
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_ContainsFullScreenElementChanged(
+                &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |v, _| {
+                    if let Some(w) = v {
+                        post(Event::Video(
+                            id,
+                            read_bit(|b| w.ContainsFullScreenElement(b)),
+                        ))
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            web.add_WindowCloseRequested(
+                &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                    post(Event::Command(json!({"cmd":"close","id":id})));
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            if let Ok(v) = web.cast::<ICoreWebView2_15>() {
+                let _ = v.add_FaviconChanged(
+                    &FaviconChangedEventHandler::create(Box::new(move |_, _| {
+                        post(Event::Icon(id));
+                        Ok(())
+                    })),
+                    &mut token,
+                );
+            }
+        }
+        Ok(Self { web, ctl })
+    }
+    pub unsafe fn focus(&self) {
+        let _ = self
+            .ctl
+            .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
+    }
+    pub unsafe fn tell(&self, v: Value) {
+        let _ = self.web.PostWebMessageAsJson(&HSTRING::from(v.to_string()));
+    }
+    pub unsafe fn icon(&self, id: u64) {
+        if let Ok(w) = self.web.cast::<ICoreWebView2_15>() {
+            let _ = w.GetFavicon(
+                COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
+                &GetFaviconCompletedHandler::create(Box::new(move |_, stream| {
+                    if let Some(s) = stream {
+                        let mut data = vec![0u8; 65536];
+                        let mut count = 0;
+                        if s.Read(
+                            data.as_mut_ptr().cast(),
+                            data.len() as u32,
+                            Some(&mut count),
+                        )
+                        .is_ok()
+                            && (8..65536).contains(&count)
+                            && data.starts_with(b"\x89PNG")
+                        {
+                            use base64::Engine as _;
+                            post(Event::IconData(
+                                id,
+                                base64::engine::general_purpose::STANDARD
+                                    .encode(&data[..count as usize]),
+                            ));
+                        }
+                    }
+                    Ok(())
+                })),
+            );
+        }
+    }
+}
+#[cfg(test)]
+mod test {
+    use super::*;
+    #[test]
+    fn keys() {
+        assert_eq!(
+            key_command(0x54, true, true, false).unwrap()["cmd"],
+            "reopen"
+        );
+        assert_eq!(key_command(0x54, true, false, false).unwrap()["cmd"], "new");
+        assert_eq!(key_command(0x39, true, false, false).unwrap()["id"], 8);
+        assert!(key_command(0x54, false, false, false).is_none());
+    }
+}

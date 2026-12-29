@@ -1,0 +1,822 @@
+use super::*;
+
+const SHELL: &str = include_str!("../ui/shell.html");
+const STYLE: &str = include_str!("../ui/style.css");
+const SCRIPT: &str = include_str!("../ui/app.js");
+
+fn interface_html() -> String {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    macro_rules! mark {
+        ($mime:literal,$file:literal) => {
+            format!(
+                concat!("data:image/", $mime, ";base64,{}"),
+                STANDARD.encode(include_bytes!(concat!("../ui/marks/", $file)))
+            )
+        };
+    }
+    let images = json!({
+        "app":mark!("svg+xml","app.svg"),
+        "g":mark!("png","g.png"),
+        "google":mark!("png","google.png"),
+        "yt":mark!("png","yt.png"),
+        "chatgpt":mark!("svg+xml","chatgpt.svg"),
+        "github":mark!("png","github.png"),
+        "maps":mark!("png","maps.png"),
+        "vk":mark!("png","vk.png"),
+        "wiki":mark!("x-icon","wiki.ico")
+    });
+    SHELL
+        .replace("/*STYLE*/", STYLE)
+        .replace("/*SCRIPT*/", SCRIPT)
+        .replace("LUMA_BUILTIN_MARKS", &images.to_string())
+}
+
+fn public_page(input: &str) -> Option<String> {
+    let mut u = url::Url::parse(&safe_url(input)?).ok()?;
+    // Avoid forwarding sign-in handoffs to a second browser.
+    let handoff = u.query_pairs().any(|(k, _)| {
+        matches!(
+            k.to_ascii_lowercase().as_str(),
+            "auth"
+                | "access_token"
+                | "id_token"
+                | "code"
+                | "session"
+                | "token"
+                | "ticket"
+                | "password"
+                | "samlresponse"
+                | "state"
+                | "key"
+                | "secret"
+                | "sig"
+        )
+    });
+    if handoff {
+        return Some(u.origin().ascii_serialization());
+    }
+    u.set_fragment(None);
+    Some(u.into())
+}
+
+#[cfg(test)]
+mod link_tests {
+    #[test]
+    fn chrome_handoff() {
+        assert_eq!(
+            super::public_page("https://example.org/articles?q=abc#fragment").unwrap(),
+            "https://example.org/articles?q=abc"
+        );
+        assert_eq!(
+            super::public_page("https://example.org/login?code=demo").unwrap(),
+            "https://example.org"
+        );
+        assert!(super::public_page("file:///C:/windows").is_none());
+        assert!(super::public_page("--user-data-dir").is_none());
+    }
+}
+struct Tab {
+    id: u64,
+    url: String,
+    title: String,
+    icon: String,
+    home: bool,
+    busy: bool,
+    back: bool,
+    forward: bool,
+    view: Option<View>,
+    muted: bool,
+    zoom: f64,
+}
+impl Tab {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            url: String::new(),
+            title: String::new(),
+            icon: String::new(),
+            home: true,
+            busy: false,
+            back: false,
+            forward: false,
+            view: None,
+            muted: false,
+            zoom: 1.,
+        }
+    }
+    unsafe fn update(&mut self) {
+        if let Some(v) = &self.view {
+            let src = read_str(|s| v.web.Source(s));
+            if let Some(url) = safe_url(&src) {
+                self.url = url
+            }
+            self.title = read_str(|s| v.web.DocumentTitle(s))
+                .chars()
+                .take(200)
+                .collect();
+            self.back = read_bit(|b| v.web.CanGoBack(b));
+            self.forward = read_bit(|b| v.web.CanGoForward(b));
+            let _ = v.ctl.ZoomFactor(&mut self.zoom);
+        }
+    }
+    fn name(&self) -> &str {
+        if self.home {
+            "Новая вкладка"
+        } else if self.title.is_empty() {
+            &self.url
+        } else {
+            &self.title
+        }
+    }
+    fn link(&self) -> Link {
+        Link::new(self.name(), &self.url)
+    }
+}
+pub struct Browser {
+    frame: Frame,
+    ui: Option<View>,
+    tabs: Vec<Tab>,
+    env: ICoreWebView2Environment,
+    active: u64,
+    seq: u64,
+    closed: Vec<String>,
+    db: Library,
+    dir: PathBuf,
+    rect: Option<[i32; 4]>,
+    ready: bool,
+    testing: bool,
+    video: bool,
+}
+impl Browser {
+    pub unsafe fn new(
+        frame: Frame,
+        env: ICoreWebView2Environment,
+        dir: &Path,
+        testing: bool,
+    ) -> Outcome<Self> {
+        create(&env, frame.bar, 0)?;
+        Ok(Self {
+            frame,
+            env,
+            ui: None,
+            tabs: vec![Tab::new(1)],
+            active: 1,
+            seq: 1,
+            closed: Vec::new(),
+            db: Library::read(dir),
+            dir: dir.to_path_buf(),
+            rect: None,
+            ready: false,
+            testing,
+            video: false,
+        })
+    }
+    fn index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+    fn active(&self) -> &Tab {
+        &self.tabs[self.index(self.active).unwrap()]
+    }
+    fn tell(&self, msg: Value) {
+        if let Some(ui) = &self.ui {
+            unsafe { ui.tell(msg) }
+        }
+    }
+    fn notify(&self, text: &str) {
+        self.tell(json!({"kind":"notice","text":text}))
+    }
+    fn library(&self) {
+        self.tell(json!({"kind":"library","data":self.db}))
+    }
+    fn save(&self) {
+        if self.db.save(&self.dir).is_err() {
+            self.notify("Не удалось сохранить данные профиля")
+        }
+        self.library();
+    }
+    unsafe fn sync(&self) {
+        if !self.ready {
+            return;
+        }
+        let t = self.active();
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|v| {
+                json!({"id":v.id,"title":v.name(),"url":if v.home{""}else{&v.url},
+            "busy":v.busy&&!v.home,"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
+            })
+            .collect::<Vec<_>>();
+        let _ = SetWindowTextW(
+            self.frame.hwnd,
+            &HSTRING::from(format!("{} — Luma", t.name())),
+        );
+        self.tell(
+            json!({"kind":"state","tabs":tabs,"active":self.active,"home":t.home,
+            "back":!t.home,"forward":if t.home{!t.url.is_empty()}else{t.forward},
+            "max":IsZoomed(self.frame.hwnd).as_bool(),"full":self.frame.full(),
+            "zoom":(100.*t.zoom).round() as i32,"reopen":!self.closed.is_empty()}),
+        )
+    }
+    unsafe fn resize(&self) {
+        let (bar, web) = self.frame.layout(
+            self.active().home,
+            self.rect,
+            if self.db.show_bar { 120 } else { 88 },
+        );
+        if let Some(v) = &self.ui {
+            let _ = v.ctl.SetBounds(bar);
+            let _ = v.ctl.SetIsVisible(!self.frame.full());
+        }
+        for tab in &self.tabs {
+            if let Some(v) = &tab.view {
+                let visible = tab.id == self.active && !tab.home;
+                if visible {
+                    let _ = v.ctl.SetBounds(web);
+                }
+                let _ = v.ctl.SetIsVisible(visible);
+            }
+        }
+    }
+    unsafe fn choose(&mut self, id: u64, focus: bool) {
+        if self.index(id).is_none() {
+            return;
+        }
+        if self.active != id || self.tabs[self.index(id).unwrap()].home {
+            self.frame.fullscreen(false);
+            self.video = false;
+        }
+        self.active = id;
+        self.rect = None;
+        self.tell(json!({"kind":"dismiss"}));
+        self.resize();
+        self.sync();
+        if focus {
+            if self.active().home {
+                self.ui_cmd("address")
+            } else if !self.testing {
+                if let Some(v) = &self.active().view {
+                    v.focus()
+                }
+            }
+        }
+    }
+    unsafe fn ui_cmd(&mut self, name: &str) {
+        if self.frame.full() {
+            self.frame.fullscreen(false);
+            self.resize();
+            self.sync();
+        }
+        if !self.testing {
+            if let Some(v) = &self.ui {
+                v.focus()
+            }
+        }
+        self.tell(json!({"kind":"action","cmd":name}));
+    }
+    unsafe fn open(&mut self, url: Option<String>) -> Outcome<()> {
+        self.seq += 1;
+        let id = self.seq;
+        self.tabs.push(Tab::new(id));
+        self.choose(id, url.is_none());
+        if let Some(s) = url {
+            self.navigate(s)?
+        }
+        Ok(())
+    }
+    unsafe fn navigate(&mut self, url: String) -> Outcome<()> {
+        let Some(s) = safe_url(&url) else {
+            return Ok(());
+        };
+        let id = self.active;
+        let idx = self.index(id).unwrap();
+        let tab = &mut self.tabs[idx];
+        let init = tab.view.is_none() && !tab.busy;
+        tab.home = false;
+        tab.url = s.clone();
+        tab.busy = true;
+        tab.title = String::new();
+        tab.icon.clear();
+        if init {
+            if let Err(e) = create(&self.env, self.frame.content, id) {
+                post(Event::Error(id, e.to_string()))
+            }
+        } else if let Some(v) = &tab.view {
+            if v.web.Navigate(&HSTRING::from(s)).is_err() {
+                tab.busy = false
+            }
+        }
+        self.choose(id, true);
+        Ok(())
+    }
+    unsafe fn close(&mut self, id: u64) {
+        let Some(i) = self.index(id) else { return };
+        if self.tabs.len() == 1 {
+            post(Event::Quit);
+            return;
+        }
+        let t = self.tabs.remove(i);
+        if !t.url.is_empty() {
+            self.closed.push(t.url);
+            if self.closed.len() > 30 {
+                self.closed.remove(0);
+            }
+        }
+        if id == self.active {
+            self.choose(self.tabs[i.min(self.tabs.len() - 1)].id, true)
+        } else {
+            self.sync()
+        }
+    }
+    fn password_panel(&self) {
+        let site = if self.active().home {
+            ""
+        } else {
+            &self.active().url
+        };
+        match vault::panel(&self.dir, site) {
+            Ok(info) => self.tell(info),
+            Err(msg) => self.notify(msg),
+        }
+    }
+    // Chrome owns its session. Let that browser open the requested page itself.
+    fn chrome(&self, settings: bool, chosen: Option<&str>) {
+        let mut command =
+            std::process::Command::new(r"C:\Program Files\Google\Chrome\Application\chrome.exe");
+        command.arg("--profile-directory=Default");
+        if settings {
+            command.arg("chrome://password-manager/settings");
+        } else if chosen.is_some() || !self.active().home {
+            let Some(address) = public_page(chosen.unwrap_or(&self.active().url)) else {
+                self.notify("Нет доступного веб-адреса");
+                return;
+            };
+            command.arg(address);
+        }
+        if command.spawn().is_err() {
+            self.notify("Не удалось открыть Google Chrome")
+        }
+    }
+    unsafe fn command(&mut self, m: Value) -> Outcome<bool> {
+        let name = m["cmd"].as_str().unwrap_or("");
+        let id = m["id"].as_u64().unwrap_or(self.active);
+        let url = m["url"].as_str().unwrap_or("");
+        let i = self.index(self.active).unwrap();
+        match name {
+            "ready" if !self.ready => {
+                self.ready = true;
+                self.resize();
+                self.library();
+                self.sync();
+                if self.testing {
+                    self.tell(json!({"kind":"check","url":smoke::server()?,"online":std::env::args_os().any(|s|s=="--online-test")}));
+                } else {
+                    let _ = ShowWindow(self.frame.hwnd, SW_SHOW);
+                    self.ui_cmd("address");
+                }
+            }
+            "capture" if self.testing => {
+                use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
+                let site = m["page"].as_bool().unwrap_or(false);
+                let file = self.dir.join(if site { "page.png" } else { "Luma.png" });
+                let stream = SHCreateStreamOnFileEx(
+                    &HSTRING::from(file.as_os_str()),
+                    STGM_CREATE.0 | STGM_WRITE.0 | STGM_SHARE_EXCLUSIVE.0,
+                    0,
+                    true,
+                    None,
+                )?;
+                if let Some(v) = if site {
+                    self.active().view.as_ref()
+                } else {
+                    self.ui.as_ref()
+                } {
+                    let _ = v.web.CapturePreview(
+                        COREWEBVIEW2_CAPTURE_PREVIEW_IMAGE_FORMAT_PNG,
+                        &stream,
+                        &CapturePreviewCompletedHandler::create(Box::new(move |r| {
+                            trace(&format!("Screenshot {r:?}"));
+                            post(Event::Captured(r.is_ok()));
+                            Ok(())
+                        })),
+                    );
+                }
+            }
+            "testSave" if self.testing => {
+                let ok = self
+                    .active()
+                    .view
+                    .as_ref()
+                    .and_then(|v| v.web.Settings().ok())
+                    .and_then(|s| s.cast::<ICoreWebView2Settings4>().ok())
+                    .is_some_and(|s| read_bit(|b| s.IsPasswordAutosaveEnabled(b)));
+                self.tell(json!({"kind":"saveStatus","value":ok}));
+            }
+            "testFrame" if self.testing => {
+                self.tell(json!({"kind":"testFrame","ok":self.frame.single_titlebar()}))
+            }
+            "testRegion" if self.testing => {
+                use windows::Win32::Graphics::Gdi::*;
+                let region = CreateRectRgn(0, 0, 0, 0);
+                GetWindowRgn(self.frame.bar, region);
+                let ok =
+                    PtInRegion(region, 40, 24).as_bool() && !PtInRegion(region, 40, 250).as_bool();
+                let _ = DeleteObject(region.into());
+                self.tell(json!({"kind":"region","ok":ok}));
+            }
+            "finishCheck" if self.testing => {
+                fs::write(self.dir.join("result.json"), serde_json::to_vec_pretty(&m)?)?;
+                if m["ok"] != true {
+                    return Err("Самопроверка не прошла".into());
+                }
+                return Ok(false);
+            }
+            "vault" => self.password_panel(),
+            "importCSV" if !self.testing => match vault::picker(self.frame.hwnd, &self.dir) {
+                Ok(Some(result)) => {
+                    self.password_panel();
+                    self.tell(result)
+                }
+                Ok(None) => self.password_panel(),
+                Err(msg) => self.tell(json!({"kind":"vaultError","message":msg})),
+            },
+            "copyLogin" | "copySecret" if !self.testing && !self.active().home => {
+                let tab = self.active();
+                if !tab.busy && self.active == id {
+                    if let (Some(v), Some(n)) = (&tab.view, m["index"].as_u64()) {
+                        let result = vault::copy_one(
+                            self.frame.hwnd,
+                            &self.dir,
+                            v,
+                            n as usize,
+                            name == "copySecret",
+                        );
+                        self.notify(result.err().unwrap_or("Скопировано на 30 секунд"));
+                        v.focus();
+                    }
+                } else {
+                    self.notify("Дождитесь загрузки сайта и выберите запись заново")
+                }
+            }
+            "deleteImported" if !self.testing => match vault::forget(self.frame.hwnd, &self.dir) {
+                Ok(()) => self.password_panel(),
+                Err(msg) => self.notify(msg),
+            },
+            "openChrome" | "chromePasswords" if !self.testing => {
+                self.chrome(name == "chromePasswords", None)
+            }
+            "chromeBookmark" if !self.testing => {
+                if let Some(link) = self
+                    .db
+                    .stars
+                    .iter()
+                    .chain(&self.db.pins)
+                    .find(|l| l.url == url)
+                {
+                    self.chrome(false, Some(&link.url));
+                }
+            }
+            "closeWindow" => return Ok(false),
+            "minimize" if !self.testing => {
+                let _ = ShowWindow(self.frame.hwnd, SW_MINIMIZE);
+            }
+            "maximize" if !self.testing => self.frame.maximize(),
+            "drag" | "topResize" if !self.testing => self.frame.drag(name == "topResize"),
+            "fullscreen" if !self.active().home && !self.testing => {
+                self.frame.fullscreen(!self.frame.full());
+                self.resize();
+                self.sync()
+            }
+            "panel" => {
+                let rect = serde_json::from_value::<[i32; 4]>(m["rect"].clone())
+                    .ok()
+                    .filter(|r| r.iter().all(|v| (-100..=32000).contains(v)));
+                if rect != self.rect {
+                    self.rect = rect;
+                    self.resize();
+                }
+            }
+            "new" => self.open(None)?,
+            "reopen" => {
+                if let Some(s) = self.closed.pop() {
+                    self.open(Some(s))?
+                }
+            }
+            "select" => self.choose(id, true),
+            "next" | "prev" | "number" => {
+                let len = self.tabs.len();
+                let j = match name {
+                    "next" => (i + 1) % len,
+                    "prev" => (i + len - 1) % len,
+                    _ => {
+                        if id == 8 {
+                            len - 1
+                        } else {
+                            id as usize
+                        }
+                    }
+                };
+                if j < len {
+                    self.choose(self.tabs[j].id, true);
+                }
+            }
+            "move" => {
+                if let (Some(a), Some(b)) =
+                    (self.index(id), m["to"].as_u64().and_then(|n| self.index(n)))
+                {
+                    let t = self.tabs.remove(a);
+                    self.tabs.insert(b, t);
+                    self.sync()
+                }
+            }
+            "close" => self.close(id),
+            "duplicate" => {
+                if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
+                    self.open(if t.home { None } else { Some(t.url.clone()) })?
+                }
+            }
+            "mute" => {
+                if let Some(j) = self.index(id) {
+                    let tab = &mut self.tabs[j];
+                    if let Some(v) = &tab.view {
+                        if let Ok(w) = v.web.cast::<ICoreWebView2_8>() {
+                            if w.SetIsMuted(!tab.muted).is_ok() {
+                                tab.muted = !tab.muted
+                            }
+                        }
+                    }
+                    self.sync();
+                }
+            }
+            "open" | "go" => {
+                if let Some(s) = resolve(url, &self.db.engine) {
+                    if name == "open" {
+                        self.open(Some(s))?
+                    } else {
+                        self.navigate(s)?
+                    }
+                } else {
+                    self.notify("Введите адрес HTTP, HTTPS или поисковый запрос")
+                }
+            }
+            "back" if !self.active().home && !self.active().back => {
+                self.tabs[i].home = true;
+                self.choose(self.active, true);
+            }
+            "forward" if self.active().home && !self.active().url.is_empty() => {
+                self.tabs[i].home = false;
+                self.choose(self.active, true);
+            }
+            "back" | "forward" | "reload" | "stop" | "zoom" | "devtools" if !self.active().home => {
+                if let Some(v) = &self.tabs[i].view {
+                    let _ = match name {
+                        "back" => v.web.GoBack(),
+                        "forward" => v.web.GoForward(),
+                        "stop" => v.web.Stop(),
+                        "devtools" => v.web.OpenDevToolsWindow(),
+                        "zoom" => v
+                            .ctl
+                            .SetZoomFactor(m["value"].as_f64().unwrap_or(1.).clamp(0.25, 5.0)),
+                        _ => v.web.Reload(),
+                    };
+                    if name == "zoom" {
+                        self.tabs[i].update();
+                        if let Some(host) = host_name(&self.tabs[i].url) {
+                            let zoom = self.tabs[i].zoom;
+                            if (zoom - 1.).abs() < 0.001 {
+                                self.db.site_zoom.remove(&host);
+                            } else {
+                                self.db.site_zoom.insert(host, zoom);
+                            }
+                            let _ = self.db.save(&self.dir);
+                        }
+                        self.sync();
+                    }
+                }
+            }
+            "address" | "history" | "stars" | "tabs" | "settings" => self.ui_cmd(name),
+            "downloads" => {
+                let view = if self.active().home {
+                    self.ui.as_ref()
+                } else {
+                    self.active().view.as_ref()
+                };
+                if let Some(v) = view {
+                    if v.web
+                        .cast::<ICoreWebView2_9>()
+                        .and_then(|w| w.OpenDefaultDownloadDialog())
+                        .is_err()
+                    {
+                        self.notify("Окно загрузок сейчас недоступно")
+                    }
+                }
+            }
+            "star" if !self.active().home => {
+                let link = self.active().link();
+                if let Some(j) = self.db.stars.iter().position(|l| l.url == link.url) {
+                    self.db.stars.remove(j);
+                    self.notify("Закладка удалена");
+                } else {
+                    self.db.stars.insert(0, link);
+                    self.notify("Страница добавлена в закладки");
+                }
+                self.save()
+            }
+            "unstar" => {
+                let index = m["index"]
+                    .as_u64()
+                    .map(|i| i as usize)
+                    .filter(|&i| self.db.stars.get(i).is_some_and(|l| l.url == url))
+                    .or_else(|| self.db.stars.iter().position(|t| t.url == url));
+                if let Some(j) = index {
+                    self.db.stars.remove(j);
+                }
+                self.save()
+            }
+            "forget" => {
+                self.db.history.retain(|t| t.url != url);
+                self.save()
+            }
+            "clearHistory" => {
+                self.db.history.clear();
+                self.closed.clear();
+                self.save();
+                self.sync()
+            }
+            "pin" => {
+                if let Some(s) = resolve(url, &self.db.engine) {
+                    let title = m["title"].as_str().unwrap_or("");
+                    let key = m["old"].as_str().unwrap_or("");
+                    let j = self.db.pins.iter().position(|t| t.url == key || t.url == s);
+                    let link = Link::new(title, &s);
+                    if let Some(i) = j {
+                        self.db.pins[i] = link
+                    } else if self.db.pins.len() < 10 {
+                        self.db.pins.push(link)
+                    }
+                    self.save()
+                } else {
+                    self.notify("Проверьте адрес ярлыка")
+                }
+            }
+            "unpin" => {
+                self.db.pins.retain(|t| t.url != url);
+                self.save()
+            }
+            "toggleBar" | "togglePins" | "toggleSave" => {
+                if name == "toggleBar" {
+                    self.db.show_bar = !self.db.show_bar;
+                }
+                if name == "togglePins" {
+                    self.db.show_pins = !self.db.show_pins;
+                }
+                if name == "toggleSave" {
+                    let enable = !self.db.save_passwords;
+                    if let Some(ui) = self.ui.as_ref() {
+                        let change = ui
+                            .web
+                            .Settings()
+                            .and_then(|s| s.cast::<ICoreWebView2Settings4>())
+                            .and_then(|s| s.SetIsPasswordAutosaveEnabled(enable));
+                        if change.is_err() {
+                            self.notify("WebView2 не поддерживает эту настройку");
+                            self.library();
+                            return Ok(true);
+                        }
+                    }
+                    self.db.save_passwords = enable;
+                }
+                self.save();
+                self.resize();
+            }
+            "theme" | "engine" => {
+                let val = m["value"].as_str().unwrap_or("");
+                if name == "theme"
+                    && matches!(
+                        val,
+                        "system" | "light" | "dark" | "blue" | "green" | "violet"
+                    )
+                {
+                    self.db.theme = val.into()
+                }
+                if name == "engine" && matches!(val, "Google" | "Яндекс" | "DuckDuckGo") {
+                    self.db.engine = val.into()
+                }
+                self.save();
+            }
+            _ => (),
+        }
+        Ok(true)
+    }
+    pub unsafe fn on(&mut self, e: Event) -> Outcome<bool> {
+        match e {
+            Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
+            Event::Quit => return Ok(false),
+            Event::Timeout => return Err("Тест интерфейса не завершился".into()),
+            Event::Resize => {
+                self.resize();
+                self.sync();
+            }
+            Event::Moved => {
+                for v in self
+                    .ui
+                    .iter()
+                    .chain(self.tabs.iter().filter_map(|t| t.view.as_ref()))
+                {
+                    let _ = v.ctl.NotifyParentWindowPositionChanged();
+                }
+            }
+            Event::Command(m) => return self.command(m),
+            Event::Created(0, c) => {
+                let v = View::attach(c, 0, self.db.save_passwords)?;
+                let html = interface_html();
+                self.ui = Some(v);
+                self.resize();
+                self.ui
+                    .as_ref()
+                    .unwrap()
+                    .web
+                    .NavigateToString(&HSTRING::from(html))?;
+            }
+            Event::Created(id, c) => {
+                let Some(i) = self.index(id) else {
+                    let _ = c.Close();
+                    return Ok(true);
+                };
+                let v = View::attach(c, id, self.db.save_passwords)?;
+                let url = self.tabs[i].url.clone();
+                self.tabs[i].view = Some(v);
+                self.resize();
+                let v = self.tabs[i].view.as_ref().unwrap();
+                if v.web.Navigate(&HSTRING::from(url)).is_err() {
+                    post(Event::Error(id, "Адрес недоступен".into()))
+                }
+                if self.active == id && !self.testing && !self.active().home {
+                    v.focus()
+                }
+            }
+            Event::Error(0, msg) => return Err(msg.into()),
+            Event::Error(id, msg) => {
+                if let Some(i) = self.index(id) {
+                    self.tabs[i].busy = false;
+                    self.tabs[i].home = true;
+                    self.resize();
+                    self.sync();
+                    self.notify(&msg)
+                }
+            }
+            Event::Update(id) | Event::Loading(id, _) | Event::Visit(id) => {
+                if let Some(i) = self.index(id) {
+                    let t = &mut self.tabs[i];
+                    if let Event::Loading(_, busy) = e {
+                        t.busy = busy
+                    }
+                    t.update();
+                    if matches!(e, Event::Visit(_)) {
+                        let target = self.db.zoom(&t.url);
+                        if let Some(v) = &t.view {
+                            if (t.zoom - target).abs() > 0.001
+                                && v.ctl.SetZoomFactor(target).is_ok()
+                            {
+                                t.zoom = target;
+                            }
+                        }
+                        self.db.visit(t.link());
+                        self.save()
+                    }
+                    self.sync()
+                }
+            }
+            Event::FocusPage(id) if id == self.active => {
+                self.tell(json!({"kind":"dismiss"}));
+                if self.rect.take().is_some() {
+                    self.resize();
+                }
+            }
+            Event::Video(id, on) if id == self.active && !self.testing => {
+                if on && !self.frame.full() {
+                    self.video = true;
+                    self.frame.fullscreen(true)
+                } else if !on && self.video {
+                    self.video = false;
+                    self.frame.fullscreen(false)
+                }
+                self.resize();
+                self.sync();
+            }
+            Event::Icon(id) => {
+                if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {
+                    v.icon(id)
+                }
+            }
+            Event::IconData(id, data) => {
+                if let Some(i) = self.index(id) {
+                    self.tabs[i].icon = data;
+                    self.sync()
+                }
+            }
+            _ => (),
+        }
+        Ok(true)
+    }
+}

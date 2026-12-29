@@ -1,0 +1,237 @@
+use serde::{Deserialize, Serialize};
+use std::{
+    fs,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use url::Url;
+
+#[derive(Clone, Default, Serialize, Deserialize, Debug)]
+#[serde(default)]
+pub struct Link {
+    pub title: String,
+    pub url: String,
+    pub time: u64,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub group: String,
+}
+impl Link {
+    pub fn new(title: &str, url: &str) -> Self {
+        let title = title.trim().chars().take(160).collect::<String>();
+        Self {
+            title: if title.is_empty() {
+                url.to_owned()
+            } else {
+                title
+            },
+            url: url.into(),
+            folders: vec![],
+            group: String::new(),
+            time: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs(),
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(default)]
+pub struct Library {
+    pub history: Vec<Link>,
+    pub stars: Vec<Link>,
+    pub pins: Vec<Link>,
+    pub theme: String,
+    pub engine: String,
+    pub show_bar: bool,
+    pub show_pins: bool,
+    pub save_passwords: bool,
+    pub accent: String,
+    pub languages: Vec<String>,
+    pub site_zoom: std::collections::BTreeMap<String, f64>,
+}
+impl Default for Library {
+    fn default() -> Self {
+        let sites = [
+            ("YouTube", "https://www.youtube.com/"),
+            ("ВКонтакте", "https://vk.com/"),
+            ("GitHub", "https://github.com/"),
+            ("Карты", "https://www.google.com/maps"),
+            ("ChatGPT", "https://chatgpt.com/"),
+            ("Википедия", "https://ru.wikipedia.org/"),
+        ];
+        Self {
+            pins: sites.iter().map(|(a, b)| Link::new(a, b)).collect(),
+            stars: vec![],
+            history: vec![],
+            theme: "system".into(),
+            engine: "Google".into(),
+            show_bar: false,
+            show_pins: true,
+            save_passwords: false,
+            accent: String::new(),
+            languages: vec![],
+            site_zoom: Default::default(),
+        }
+    }
+}
+impl Library {
+    pub fn zoom(&self, address: &str) -> f64 {
+        let Some(host) = host_name(address) else {
+            return 1.0;
+        };
+        self.site_zoom
+            .get(&host)
+            .copied()
+            .unwrap_or(1.0)
+            .clamp(0.25, 5.0)
+    }
+    pub fn read(dir: &Path) -> Self {
+        fs::read(dir.join("library.json"))
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default()
+    }
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        let tmp = dir.join(format!("library.{}.tmp", std::process::id()));
+        fs::write(&tmp, serde_json::to_vec(self)?)?;
+        fs::rename(tmp, dir.join("library.json"))
+    }
+    pub fn visit(&mut self, link: Link) {
+        if link.url.len() > 4096 || safe_url(&link.url).is_none() {
+            return;
+        }
+        self.history.retain(|l| l.url != link.url);
+        self.history.insert(0, link);
+        self.history.truncate(400);
+    }
+}
+pub fn host_name(raw: &str) -> Option<String> {
+    Url::parse(raw).ok()?.host_str().map(str::to_lowercase)
+}
+pub fn safe_url(raw: &str) -> Option<String> {
+    let u = Url::parse(raw).ok()?;
+    if matches!(u.scheme(), "https" | "http")
+        && u.has_host()
+        && u.username().is_empty()
+        && u.password().is_none()
+    {
+        Some(u.into())
+    } else {
+        None
+    }
+}
+pub fn resolve(text: &str, engine: &str) -> Option<String> {
+    let s = text.trim();
+    if s.is_empty() || s.len() > 8192 || s.contains('\0') {
+        return None;
+    }
+    let lower = s.to_ascii_lowercase();
+    if lower.starts_with("https:") || lower.starts_with("http:") {
+        return safe_url(s);
+    }
+    let host = s.split(['/', '?', '#']).next()?;
+    let local = host.split(':').next() == Some("localhost")
+        || host.starts_with("127.")
+        || host.starts_with("[::1]");
+    if !host.contains(char::is_whitespace) && (local || host.contains('.') || host.starts_with('['))
+    {
+        let proto = if local { "http" } else { "https" };
+        if let Some(url) = safe_url(&format!("{proto}://{s}")) {
+            return Some(url);
+        }
+    }
+    if lower.starts_with("javascript:")
+        || lower.starts_with("data:")
+        || lower.starts_with("file:")
+        || lower.contains("://") && !s.contains(' ')
+    {
+        return None;
+    }
+    let (base, k) = match engine {
+        "Яндекс" => ("https://ya.ru/search/", "text"),
+        "DuckDuckGo" => ("https://duckduckgo.com/", "q"),
+        _ => ("https://www.google.com/search", "q"),
+    };
+    Some(Url::parse_with_params(base, [(k, s)]).ok()?.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn addresses() {
+        assert_eq!(
+            resolve(" example.org/p?x=1 ", "Google").as_deref(),
+            Some("https://example.org/p?x=1")
+        );
+        assert_eq!(
+            resolve("localhost:8080", "Google").as_deref(),
+            Some("http://localhost:8080/")
+        );
+        assert!(resolve("пример.рф", "Google").unwrap().contains("xn--"));
+        assert!(resolve("rust & web", "Google")
+            .unwrap()
+            .ends_with("q=rust+%26+web"));
+        assert!(resolve("ищу в интернете", "Яндекс")
+            .unwrap()
+            .starts_with("https://ya.ru/search/?text="));
+    }
+    #[test]
+    fn unsafe_schemes() {
+        for s in [
+            "file:///c:/test",
+            "javascript:alert(1)",
+            "data:text/html,foo",
+            "https://user:pwd@foo.com",
+            "chrome://settings",
+            "",
+        ] {
+            assert_eq!(resolve(s, "Google"), None)
+        }
+    }
+    #[test]
+    fn migrated_profile() {
+        let sample = r##"{"show_bar":true,"show_pins":false,"accent":"#8cabe4","stars":[{"folders":["Папка"],"group":"bookmark_bar","title":"Example","url":"https://example.org/"}],"site_zoom":{"example.org":1.25}}"##;
+        let db: Library = serde_json::from_str(sample).unwrap();
+        assert!(db.show_bar && !db.show_pins);
+        assert_eq!(db.zoom("https://example.org/hello"), 1.25);
+        assert_eq!(db.zoom("https://other.example.org/"), 1.);
+        let restored: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
+        assert_eq!(restored.stars[0].folders[0], "Папка");
+        assert!(!restored.save_passwords);
+    }
+    #[test]
+    fn import_roundtrip() {
+        let Some(path) = std::env::var_os("LUMA_CHECK_LIBRARY") else {
+            return;
+        };
+        let db: Library =
+            serde_json::from_slice(&fs::read(path).unwrap()).expect("incompatible profile");
+        assert!(!db.stars.is_empty());
+        assert!(db
+            .stars
+            .iter()
+            .all(|v| safe_url(&v.url).is_some() && !v.title.is_empty()));
+        assert!(db.site_zoom.values().all(|z| (0.25..=5.).contains(z)));
+        let again: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
+        assert!(serde_json::to_vec(&db).unwrap() == serde_json::to_vec(&again).unwrap());
+        println!(
+            "Verified {} bookmarks and {} site scales.",
+            db.stars.len(),
+            db.site_zoom.len()
+        );
+    }
+    #[test]
+    fn bounded_history() {
+        let mut db = Library::default();
+        for i in 0..420 {
+            db.visit(Link::new("Test", &format!("https://example.org/{i}")))
+        }
+        db.visit(Link::new("New title", "https://example.org/400"));
+        assert_eq!(db.history.len(), 400);
+        assert_eq!(db.history[0].title, "New title");
+    }
+}

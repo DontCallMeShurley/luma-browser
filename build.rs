@@ -1,0 +1,92 @@
+use std::{env, fs, path::PathBuf, process::Command};
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    if !cfg!(windows) {
+        return;
+    }
+    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
+    let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];
+    let mut data = vec![];
+    for n in sizes {
+        let mask = ((n + 31) / 32) * 4 * n;
+        let bytes = 40 + 4 * n * n + mask;
+        ico.extend([n as u8, n as u8, 0, 0, 1, 0, 32, 0]);
+        ico.extend(bytes.to_le_bytes());
+        ico.extend(((6 + 16 * sizes.len() + data.len()) as u32).to_le_bytes());
+        for v in [40, n, n * 2, 0x00200001, 0, n * n * 4, 0, 0, 0, 0] {
+            data.extend(v.to_le_bytes())
+        }
+        for j in (0..n).rev() {
+            for i in 0..n {
+                let mut px = [0.0f64; 4];
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let x = ((i * 4 + sx) as f64 + 0.5) / (2 * n) as f64 - 1.;
+                        let y = ((j * 4 + sy) as f64 + 0.5) / (2 * n) as f64 - 1.;
+                        if x * x + y * y > 0.98 * 0.98 {
+                            continue;
+                        }
+                        let a = (x * 0.8 + y * 0.6 + 1.) * 0.5;
+                        let mut rgb = [82. + 82. * a, 193. - 114. * a, 252.];
+                        if (x - 0.22).hypot(y + 0.26) < 0.72 {
+                            rgb = [67. + 38. * a, 73. - 31. * a, 196. + 51. * a]
+                        }
+                        if (x + 0.03).hypot(y + 0.03) < 0.60 && (x - 0.22).hypot(y + 0.20) > 0.54 {
+                            rgb = [232., 251., 255.]
+                        }
+                        if ((x - 0.32).abs().sqrt() + (y + 0.32).abs().sqrt()) < 0.48 {
+                            rgb = [255.; 3]
+                        }
+                        px[0] += rgb[2];
+                        px[1] += rgb[1];
+                        px[2] += rgb[0];
+                        px[3] += 1.;
+                    }
+                }
+                for v in &px[..3] {
+                    data.push((v / px[3].max(1.)) as u8)
+                }
+                data.push((px[3] * 255. / 16.) as u8)
+            }
+        }
+        data.resize(data.len() + mask as usize, 0);
+    }
+    ico.extend(data);
+    fs::write(out.join("luma.ico"), ico).unwrap();
+    fs::write(
+        out.join("app.rc"),
+        r#"
+1 ICON "luma.ico"
+1 VERSIONINFO
+FILEVERSION 0,3,0,0
+PRODUCTVERSION 0,3,0,0
+FILETYPE 1
+BEGIN
+ BLOCK "StringFileInfo"
+ BEGIN
+ BLOCK "040904b0"
+ BEGIN
+ VALUE "FileDescription", "Luma Browser\0"
+ VALUE "InternalName", "luma\0"
+ VALUE "ProductName", "Luma\0"
+ VALUE "OriginalFilename", "Luma.exe\0"
+ VALUE "FileVersion", "0.3.0\0"
+ END
+ END
+ BLOCK "VarFileInfo"
+ BEGIN
+ VALUE "Translation", 0x409, 1200
+ END
+END
+"#,
+    )
+    .unwrap();
+    let status = Command::new("rc.exe")
+        .current_dir(&out)
+        .args(["/nologo", "/fo", "app.res", "app.rc"])
+        .status();
+    if status.is_ok_and(|s| s.success()) {
+        println!("cargo:rustc-link-arg={}", out.join("app.res").display());
+    }
+}
