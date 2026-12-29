@@ -263,7 +263,7 @@ function refresh() {
     tablist.innerHTML = state.tabs
       .map(
         (tab) =>
-          `<div role="tab" aria-selected="${tab.id === state.active}" class="tab" title="${esc(tab.title)}" data-tab="${tab.id}" draggable="true">${favicon(tab)}<span dir="auto">${esc(tab.title)}</span>${tab.mute ? icon("mute") : ""}<button class="close" title="Закрыть вкладку (Ctrl+W)" data-close="${tab.id}">${icon("cross")}</button></div>`,
+          `<div role="tab" aria-selected="${tab.id === state.active}" class="tab${tab.sleeping ? " sleeping" : ""}" title="${esc(tab.title)}${tab.sleeping ? " · Загрузится при выборе" : ""}" data-tab="${tab.id}" draggable="true">${favicon(tab)}<span dir="auto">${esc(tab.title)}</span>${tab.mute ? icon("mute") : ""}<button class="close" title="Закрыть вкладку (Ctrl+W)" data-close="${tab.id}">${icon("cross")}</button></div>`,
       )
       .join("");
     tabSize();
@@ -375,6 +375,7 @@ function menu() {
   show(
     "menu",
     item("plus", "Новая вкладка", "new", "Ctrl+T") +
+      (state.recovery ? item("restore", "Восстановить вкладки", "recovery", String(state.recovery)) : "") +
       item(
         "history",
         "Открыть закрытую вкладку",
@@ -437,6 +438,20 @@ function list(which) {
   fill();
   field.focus();
 }
+function recovery() {
+  const n = state.recovery;
+  if (!n) return;
+  const word = { one: "вкладку", few: "вкладки", many: "вкладок" }[new Intl.PluralRules("ru").select(n)];
+  show(
+    "recovery",
+    heading(`Восстановить ${n} ${word}?`) +
+      "<p>Luma закрылась неожиданно. Фоновые страницы загрузятся при выборе вкладки.</p>" +
+      '<div class="actions"><button data-action="discardTabs">Не открывать</button>' +
+      '<button class="primary" data-action="restoreTabs">Восстановить</button></div>',
+    { width: 354, top: db.show_bar ? 125 : 91 },
+  );
+  $("#panel [data-action=restoreTabs]").focus();
+}
 function prefs() {
   const themes = [
     ["system", "Как в Windows", "linear-gradient(90deg,#eee 50%,#222 50%)"],
@@ -460,7 +475,11 @@ function prefs() {
       ["Google", "Яндекс", "DuckDuckGo"]
         .map((e) => `<option ${db.engine === e ? "selected" : ""}>${e}</option>`)
         .join("") +
-      "</select><hr>" +
+      '</select><label for="startup">При запуске</label><select id="startup">' +
+      '<option value="new">Новая вкладка</option>' +
+      '<option value="recover">Предлагать вкладки после сбоя</option>' +
+      '<option value="continue">Открывать прошлые вкладки</option></select>' +
+      '<p id="startupNote" class="note">Для восстановления Luma хранит на компьютере до 64 адресов HTTPS без параметров. После сбоя всегда спрашивает, открыть ли их.</p><hr>' +
       optionSwitch("toggleBar", "Панель закладок", db.show_bar) +
       optionSwitch("togglePins", "Ярлыки на новой вкладке", db.show_pins !== false) +
       optionSwitch("toggleSave", "Предлагать сохранять пароли", db.save_passwords) +
@@ -472,6 +491,10 @@ function prefs() {
     { width: 341 },
   );
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
+  const startup = $("#startup");
+  startup.value = db.startup || "new";
+  startup.setAttribute("aria-describedby", "startupNote");
+  startup.onchange = () => send("startup", { value: startup.value });
 }
 function pinEditor(index) {
   const link = db.pins[index];
@@ -626,6 +649,9 @@ function action(cmd, id) {
       importGuide();
       send(cmd);
       break;
+    case "recovery":
+      recovery();
+      break;
     case "settings":
       prefs();
       break;
@@ -633,14 +659,14 @@ function action(cmd, id) {
       show(
         "clear",
         heading("Очистить историю?") +
-          '<p>Адреса посещённых страниц исчезнут из истории Luma. Закладки и данные сайтов сохранятся.</p><div class="actions"><button data-action="hide">Отмена</button><button class="primary" data-action="clearHistory">Очистить</button></div>',
+          '<p>Luma удалит историю и список вкладок для восстановления. Открытые страницы, закладки и данные сайтов сохранятся.</p><div class="actions"><button data-action="hide">Отмена</button><button class="primary" data-action="clearHistory">Очистить</button></div>',
       );
       break;
     case "about":
       show(
         "about",
         heading("Luma") +
-          "<p>Версия 0.3.1 · Windows x64</p><p>Управление вкладками на Rust. Отображение страниц в Microsoft Edge WebView2.</p><p>Тестовая версия с отдельным локальным профилем. Синхронизация Chrome и магазин расширений недоступны.</p>",
+          "<p>Версия LUMA_BUILD_VERSION · Windows x64</p><p>Управление вкладками на Rust. Отображение страниц в Microsoft Edge WebView2.</p><p>Тестовая версия с отдельным локальным профилем. Синхронизация Chrome и магазин расширений недоступны.</p>",
       );
       break;
     case "profile":
@@ -880,8 +906,10 @@ tablist.oncontextmenu = (e) => {
 };
 let captured = false,
   regionOK = false;
-let saveState = null;
+let saveState = null,
+  sessionStatus = null;
 function receive(m) {
+  if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "vault") passwords(m);
   if (m.kind === "vaultError") importGuide(m.message);
@@ -896,10 +924,12 @@ function receive(m) {
   if (m.kind === "captured") captured = m.ok;
   if (m.kind === "state") {
     state = m;
+    if (panel === "recovery" && !state.recovery) hide();
     refresh();
   }
   if (m.kind === "library") {
     db = m.data;
+    if ($("#startup")) $("#startup").value = db.startup || "new";
     library();
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,
@@ -1010,6 +1040,80 @@ async function check(url, online) {
     hide();
     send("theme", { value: "blue" });
     await wait("theme", () => document.documentElement.dataset.theme === "blue");
+    async function checkSession(label, views, stored) {
+      sessionStatus = null;
+      send("testSession");
+      await wait(label, () => sessionStatus?.views === views && sessionStatus.stored === stored);
+    }
+    async function startupMode(mode) {
+      action("settings");
+      const field = $("#startup");
+      field.value = mode;
+      field.dispatchEvent(new Event("change"));
+      await wait("startup " + mode, () => db.startup === mode && field.value === mode);
+      hide();
+    }
+    await checkSession("default startup stores no tabs", 1, false);
+    await startupMode("continue");
+    send("open", { url });
+    await wait("two open pages", () => current().title === "Luma First" && db.history[0]?.url === url && !current().busy);
+    await checkSession("session saved", 2, true);
+    const beforeRestart = state.active;
+    send("testRestart", { clean: true });
+    await wait("resume active tab", () =>
+      state.active !== beforeRestart && state.tabs.length === 2 && current().title === "Luma First" &&
+      !current().busy && !!state.tabs[0].sleeping && !state.recovery);
+    await checkSession("no background controller", 1, true);
+    send("select", { id: state.tabs[0].id });
+    await wait("wake tab on selection", () => current().title === "Luma Second" && !current().busy);
+    await checkSession("both controllers active", 2, true);
+    send("testRestart", { clean: false });
+    await wait("crash recovery prompt", () =>
+      state.home && panel === "recovery" && state.recovery === 2 && $("#panel h3").textContent.includes("2 вкладки"));
+    await checkSession("no requests before approval", 0, true);
+    captured = false;
+    send("capture", { recovery: true });
+    await wait("recovery preview", () => captured);
+    hide();
+    $("#menu").click();
+    $("#panel [data-action=recovery]").click();
+    $("#panel [data-action=restoreTabs]").click();
+    await wait("recover from menu", () => current().title === "Luma Second" && !current().busy &&
+      state.tabs[1]?.sleeping && !state.recovery);
+    send("forget", { url: url + "second" });
+    await wait("forget recovered page", () => !db.history.some((v) => v.url === url + "second"));
+    send("testRestart", { clean: false });
+    await wait("forgotten page excluded", () =>
+      panel === "recovery" && state.recovery === 1 && $("#panel h3").textContent.includes("1 вкладку"));
+    $("#panel [data-action=discardTabs]").click();
+    await wait("decline recovery", () => state.home && !state.recovery && state.tabs.length === 1);
+    await checkSession("decline clears snapshot", 0, false);
+    await startupMode("recover");
+    go(url);
+    await wait("recovery enabled", () => current().title === "Luma First" && !current().busy);
+    await checkSession("recovery file exists", 1, true);
+    send("open", { url: url + "second?code=example" });
+    await wait("query page", () => current().title === "Luma Second" && !current().busy);
+    send("testRestart", { clean: false });
+    await wait("exclude query page", () => panel === "recovery" && state.recovery === 1);
+    $("#panel [data-action=restoreTabs]").click();
+    await wait("blank if selected URL was excluded", () =>
+      state.home && !state.recovery && state.tabs.length === 2 && state.tabs[1].sleeping);
+    await checkSession("no active page means no requests", 0, true);
+    send("testRestart", { clean: true });
+    await wait("clean exit in recovery mode", () => state.home && state.tabs.length === 1 && !state.recovery);
+    await checkSession("clean exit drops snapshot", 0, false);
+    go(url);
+    await wait("fresh page after recovery", () => current().title === "Luma First" && !current().busy);
+    await checkSession("fresh session", 1, true);
+    send("clearHistory");
+    await wait("history cleared", () => !db.history.length);
+    await checkSession("no stale tabs after clear", 1, false);
+    go(url + "second");
+    await wait("store again after subsequent visit", () => db.history[0]?.url === url + "second");
+    await checkSession("new address recorded", 1, true);
+    await startupMode("new");
+    await checkSession("disabling removes existing snapshot", 1, false);
     if (online) {
       go("https://example.com/");
       await wait(

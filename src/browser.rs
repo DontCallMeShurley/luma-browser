@@ -28,6 +28,7 @@ fn interface_html() -> String {
     SHELL
         .replace("/*STYLE*/", STYLE)
         .replace("/*SCRIPT*/", SCRIPT)
+        .replace("LUMA_BUILD_VERSION", env!("CARGO_PKG_VERSION"))
         .replace("LUMA_BUILTIN_MARKS", &images.to_string())
 }
 
@@ -86,6 +87,7 @@ struct Tab {
     forward: bool,
     view: Option<View>,
     muted: bool,
+    resumable: bool,
     zoom: f64,
 }
 impl Tab {
@@ -101,23 +103,31 @@ impl Tab {
             forward: false,
             view: None,
             muted: false,
+            resumable: false,
             zoom: 1.,
         }
     }
-    unsafe fn update(&mut self) {
-        if let Some(v) = &self.view {
-            let src = read_str(|s| v.web.Source(s));
-            if let Some(url) = safe_url(&src) {
-                self.url = url
-            }
-            self.title = read_str(|s| v.web.DocumentTitle(s))
-                .chars()
-                .take(200)
-                .collect();
-            self.back = read_bit(|b| v.web.CanGoBack(b));
-            self.forward = read_bit(|b| v.web.CanGoForward(b));
-            let _ = v.ctl.ZoomFactor(&mut self.zoom);
+    fn suspended(&self) -> bool {
+        !self.home && self.view.is_none() && !self.busy
+    }
+    unsafe fn update(&mut self) -> bool {
+        let Some(v) = &self.view else { return false };
+        let src = read_str(|s| v.web.Source(s));
+        if src != self.url {
+            self.resumable = false;
+            let Some(url) = safe_url(&src) else {
+                return false;
+            };
+            self.url = url;
         }
+        self.title = read_str(|s| v.web.DocumentTitle(s))
+            .chars()
+            .take(200)
+            .collect();
+        self.back = read_bit(|b| v.web.CanGoBack(b));
+        self.forward = read_bit(|b| v.web.CanGoForward(b));
+        let _ = v.ctl.ZoomFactor(&mut self.zoom);
+        !self.url.is_empty()
     }
     fn name(&self) -> &str {
         if self.home {
@@ -147,6 +157,10 @@ pub struct Browser {
     testing: bool,
     video: bool,
     profile_notice: Option<&'static str>,
+    pending: Option<session::Snapshot>,
+    last_session: Option<session::Snapshot>,
+    session_write_failed: bool,
+    test_origin: Option<String>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -172,6 +186,10 @@ impl Browser {
             } else {
                 None
             },
+            pending: None,
+            last_session: None,
+            session_write_failed: false,
+            test_origin: None,
             db: loaded.library,
             dir: dir.to_path_buf(),
             rect: None,
@@ -179,6 +197,88 @@ impl Browser {
             testing,
             video: false,
         })
+    }
+    // Defer controller creation for restored background tabs until selection.
+    unsafe fn restore_pages(&mut self, pages: session::Snapshot) {
+        let initial = self.tabs.len() == 1 && self.active().home && self.active().url.is_empty();
+        let mut target = self.active;
+        if initial && pages.active.is_some() {
+            self.tabs.clear();
+        }
+        for (i, url) in pages.urls.into_iter().enumerate() {
+            self.seq += 1;
+            let mut t = Tab::new(self.seq);
+            t.title = host_name(&url).unwrap_or_default();
+            t.url = url;
+            t.home = false;
+            t.resumable = true;
+            if pages.active == Some(i) {
+                target = t.id;
+            }
+            self.tabs.push(t);
+        }
+        self.choose(target, true);
+    }
+    unsafe fn startup(&mut self) {
+        self.last_session = None;
+        self.pending = None;
+        match session::Snapshot::load(&self.dir, self.db.startup, self.test_origin.as_deref()) {
+            Ok(Some(s)) => {
+                self.last_session = Some(s.clone());
+                if s.clean {
+                    self.restore_pages(s);
+                } else {
+                    self.pending = Some(s);
+                }
+            }
+            Ok(None) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                self.notify("Список вкладок повреждён. Открыта новая вкладка.");
+                self.session_write_failed = session::store(&self.dir, None).is_err();
+            }
+            Err(_) => {
+                self.notify("Не удалось открыть файл вкладок");
+                self.session_write_failed = true;
+            }
+        }
+        self.resize();
+        self.sync();
+        if self.pending.is_some() {
+            self.ui_cmd("recovery");
+        } else if self.active().home {
+            self.ui_cmd("address");
+        }
+    }
+    fn checkpoint(&mut self, clean: bool) {
+        if !self.ready {
+            return;
+        }
+        let pages = self
+            .tabs
+            .iter()
+            .filter(|t| !t.home && t.resumable)
+            .map(|t| (t.id == self.active, t.url.as_str()));
+        // Keep the offer in memory if browsing has resumed. Closing the
+        // prompt alone should never stop checkpoints for the new session.
+        let mut next = session::Snapshot::capture(self.db.startup, clean, pages);
+        if next.is_none() && !clean {
+            next = self.pending.clone();
+        }
+        if next == self.last_session && !self.session_write_failed {
+            return;
+        }
+        match session::store(&self.dir, next.as_ref()) {
+            Ok(()) => {
+                self.last_session = next;
+                self.session_write_failed = false;
+            }
+            Err(_) => {
+                if !self.session_write_failed {
+                    self.notify("Не удалось обновить файл вкладок");
+                }
+                self.session_write_failed = true;
+            }
+        }
     }
     fn index(&self, id: u64) -> Option<usize> {
         self.tabs.iter().position(|t| t.id == id)
@@ -213,7 +313,7 @@ impl Browser {
             .iter()
             .map(|v| {
                 json!({"id":v.id,"title":v.name(),"url":if v.home{""}else{&v.url},
-            "busy":v.busy&&!v.home,"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
+            "busy":v.busy&&!v.home,"sleeping":v.suspended(),"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
             })
             .collect::<Vec<_>>();
         let _ = SetWindowTextW(
@@ -224,6 +324,7 @@ impl Browser {
             json!({"kind":"state","tabs":tabs,"active":self.active,"home":t.home,
             "back":!t.home,"forward":if t.home{!t.url.is_empty()}else{t.forward},
             "max":IsZoomed(self.frame.hwnd).as_bool(),"full":self.frame.full(),
+            "recovery":self.pending.as_ref().map_or(0, |s| s.urls.len()),
             "zoom":(100.*t.zoom).round() as i32,"reopen":!self.closed.is_empty()}),
         )
     }
@@ -248,10 +349,14 @@ impl Browser {
         }
     }
     unsafe fn choose(&mut self, id: u64, focus: bool) {
-        if self.index(id).is_none() {
-            return;
+        let Some(i) = self.index(id) else { return };
+        if self.tabs[i].suspended() {
+            self.tabs[i].busy = true;
+            if let Err(e) = create(&self.env, self.frame.content, id) {
+                post(Event::Error(id, e.to_string()));
+            }
         }
-        if self.active != id || self.tabs[self.index(id).unwrap()].home {
+        if self.active != id || self.tabs[i].home {
             self.frame.fullscreen(false);
             self.video = false;
         }
@@ -302,6 +407,9 @@ impl Browser {
         let tab = &mut self.tabs[idx];
         let init = tab.view.is_none() && !tab.busy;
         tab.home = false;
+        if tab.url != s {
+            tab.resumable = false;
+        }
         tab.url = s.clone();
         tab.busy = true;
         tab.title = String::new();
@@ -321,6 +429,7 @@ impl Browser {
     unsafe fn close(&mut self, id: u64) {
         let Some(i) = self.index(id) else { return };
         if self.tabs.len() == 1 {
+            self.tabs[i].resumable = false;
             post(Event::Quit);
             return;
         }
@@ -379,18 +488,42 @@ impl Browser {
                     self.notify(message)
                 }
                 self.library();
-                self.sync();
                 if self.testing {
-                    self.tell(json!({"kind":"check","url":smoke::server()?,"online":std::env::args_os().any(|s|s=="--online-test")}));
+                    self.test_origin = Some(smoke::server()?);
                 } else {
                     let _ = ShowWindow(self.frame.hwnd, SW_SHOW);
-                    self.ui_cmd("address");
                 }
+                self.startup();
+                if self.testing {
+                    self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
+                }
+            }
+            "testRestart" if self.testing => {
+                if m["clean"] == true {
+                    self.checkpoint(true);
+                }
+                self.seq += 1;
+                self.tabs = vec![Tab::new(self.seq)];
+                self.active = self.seq;
+                self.closed.clear();
+                self.db = profile::open(&self.dir)?.library;
+                self.library();
+                self.startup();
+            }
+            "testSession" if self.testing => {
+                self.tell(json!({"kind":"sessionStatus","views":self.tabs.iter().filter(|t| t.view.is_some()).count(),
+                    "stored":self.dir.join("tabs.json").exists()}));
             }
             "capture" if self.testing => {
                 use windows::Win32::UI::Shell::SHCreateStreamOnFileEx;
                 let site = m["page"].as_bool().unwrap_or(false);
-                let file = self.dir.join(if site { "page.png" } else { "Luma.png" });
+                let file = self.dir.join(if site {
+                    "page.png"
+                } else if m["recovery"] == true {
+                    "recovery.png"
+                } else {
+                    "Luma.png"
+                });
                 let stream = SHCreateStreamOnFileEx(
                     &HSTRING::from(file.as_os_str()),
                     STGM_CREATE.0 | STGM_WRITE.0 | STGM_SHARE_EXCLUSIVE.0,
@@ -508,6 +641,28 @@ impl Browser {
                     self.resize();
                 }
             }
+            "startup" => {
+                if let Ok(mode) = serde_json::from_value::<session::Startup>(m["value"].clone()) {
+                    self.db.startup = mode;
+                    if mode == session::Startup::New {
+                        self.pending = None;
+                    }
+                    self.save();
+                    self.sync();
+                }
+            }
+            "restoreTabs" | "discardTabs" => {
+                if let Some(s) = self.pending.take() {
+                    if name == "restoreTabs" {
+                        self.restore_pages(s);
+                    } else {
+                        self.sync();
+                        if self.active().home {
+                            self.ui_cmd("address");
+                        }
+                    }
+                }
+            }
             "new" => self.open(None)?,
             "reopen" => {
                 if let Some(s) = self.closed.pop() {
@@ -550,7 +705,9 @@ impl Browser {
             "mute" => {
                 if let Some(j) = self.index(id) {
                     let tab = &mut self.tabs[j];
-                    if let Some(v) = &tab.view {
+                    if tab.suspended() {
+                        tab.muted = !tab.muted;
+                    } else if let Some(v) = &tab.view {
                         if let Ok(w) = v.web.cast::<ICoreWebView2_8>() {
                             if w.SetIsMuted(!tab.muted).is_ok() {
                                 tab.muted = !tab.muted
@@ -647,11 +804,23 @@ impl Browser {
             }
             "forget" => {
                 self.db.history.retain(|t| t.url != url);
-                self.save()
+                self.closed.retain(|u| u != url);
+                for t in &mut self.tabs {
+                    if t.url == url {
+                        t.resumable = false
+                    }
+                }
+                self.pending = self.pending.take().and_then(|p| p.without(url));
+                self.save();
+                self.sync()
             }
             "clearHistory" => {
                 self.db.history.clear();
                 self.closed.clear();
+                self.pending = None;
+                for t in &mut self.tabs {
+                    t.resumable = false;
+                }
                 self.save();
                 self.sync()
             }
@@ -721,6 +890,17 @@ impl Browser {
         Ok(true)
     }
     pub unsafe fn on(&mut self, e: Event) -> Outcome<bool> {
+        let changed = matches!(
+            &e,
+            Event::Command(_) | Event::Visit(_) | Event::Update(_) | Event::Error(_, _)
+        );
+        let running = self.handle(e)?;
+        if !running || changed {
+            self.checkpoint(!running);
+        }
+        Ok(running)
+    }
+    unsafe fn handle(&mut self, e: Event) -> Outcome<bool> {
         match e {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
@@ -757,6 +937,13 @@ impl Browser {
                 };
                 let v = View::attach(c, id, self.db.save_passwords)?;
                 let url = self.tabs[i].url.clone();
+                if self.tabs[i].muted {
+                    self.tabs[i].muted = v
+                        .web
+                        .cast::<ICoreWebView2_8>()
+                        .and_then(|w| w.SetIsMuted(true))
+                        .is_ok();
+                }
                 self.tabs[i].view = Some(v);
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
@@ -783,8 +970,9 @@ impl Browser {
                     if let Event::Loading(_, busy) = e {
                         t.busy = busy
                     }
-                    t.update();
-                    if matches!(e, Event::Visit(_)) {
+                    let valid_page = t.update();
+                    if valid_page && matches!(e, Event::Visit(_)) {
+                        t.resumable = session::eligible(&t.url, self.test_origin.as_deref());
                         let target = self.db.zoom(&t.url);
                         if let Some(v) = &t.view {
                             if (t.zoom - target).abs() > 0.001

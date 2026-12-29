@@ -4,6 +4,7 @@ mod engine;
 mod frame;
 mod library;
 mod profile;
+mod session;
 mod smoke;
 mod vault;
 use browser::Browser;
@@ -118,7 +119,7 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
     };
     let env = environment(&dir.join("WebView2"), lang)?;
     if test {
-        SetTimer(Some(h), 44, 25000, None);
+        SetTimer(Some(h), 44, 45000, None);
     }
     let mut app = Browser::new(frame, env, dir, test, loaded)?;
     let mut msg = MSG::default();

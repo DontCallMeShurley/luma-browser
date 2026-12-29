@@ -40,7 +40,7 @@ fn temporary(dir: &Path, ext: &str) -> PathBuf {
     dir.join(format!("library-{}-{ticks}.{ext}", std::process::id()))
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("Путь к профилю недоступен"))?;
@@ -131,12 +131,12 @@ pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::library::Link;
-    struct Temp(PathBuf);
+    pub(crate) struct Temp(pub(crate) PathBuf);
     impl Temp {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             static COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
             let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let path = temporary(&std::env::temp_dir(), &format!("luma-test-{n}"));

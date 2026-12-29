@@ -191,6 +191,10 @@ button:disabled {
   align-items: end;
   position: relative;
 }
+.tab.sleeping > svg:first-child {
+  opacity: 0.6;
+  stroke-dasharray: 3 2;
+}
 .tab {
   width: 237px;
   min-width: 0;
@@ -724,6 +728,11 @@ nav .icon svg {
   border: 1px solid var(--line);
   width: calc(100% - 28px);
   font-size: 14px;
+}
+#panel .actions button:focus-visible,
+#panel select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 #panel .input:focus {
   border-color: var(--accent);

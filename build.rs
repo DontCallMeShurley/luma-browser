@@ -54,13 +54,23 @@ fn main() {
     }
     ico.extend(data);
     fs::write(out.join("luma.ico"), ico).unwrap();
+    let version = env!("CARGO_PKG_VERSION");
+    let numbers = concat!(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        ",",
+        env!("CARGO_PKG_VERSION_MINOR"),
+        ",",
+        env!("CARGO_PKG_VERSION_PATCH"),
+        ",0"
+    );
     fs::write(
         out.join("app.rc"),
-        r#"
+        format!(
+            r#"
 1 ICON "luma.ico"
 1 VERSIONINFO
-FILEVERSION 0,3,1,0
-PRODUCTVERSION 0,3,1,0
+FILEVERSION {numbers}
+PRODUCTVERSION {numbers}
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -71,7 +81,8 @@ BEGIN
  VALUE "InternalName", "luma\0"
  VALUE "ProductName", "Luma\0"
  VALUE "OriginalFilename", "Luma.exe\0"
- VALUE "FileVersion", "0.3.1\0"
+ VALUE "FileVersion", "{version}\0"
+ VALUE "ProductVersion", "{version}\0"
  END
  END
  BLOCK "VarFileInfo"
@@ -79,7 +90,8 @@ BEGIN
  VALUE "Translation", 0x409, 1200
  END
 END
-"#,
+"#
+        ),
     )
     .unwrap();
     let status = Command::new("rc.exe")

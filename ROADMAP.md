@@ -6,10 +6,14 @@
 - A separate local profile with an optional password import from a user-selected CSV.
 - Atomic library updates and a single writer per profile. Recovery restores bookmarks and preferences without copying the browsing history.
 
+## In development · 0.4.0
+
+- [x] Add opt-in tab recovery. After a crash, ask before loading pages. On a normal restart, optionally reopen the active page and defer background tabs until selected.
+- [x] Limit the snapshot to 64 eligible addresses. Skip queries, fragments and common sign-in paths. Verify clean exits, interrupted sessions and history deletion with an isolated test profile.
+
 ## Next
 
-- [ ] Offer crash recovery and optional session restore. Load background tabs on demand and exclude sign-in flows, form data and sensitive URLs.
-- [ ] Pin, reorder and search tabs. Keep the active tab visible in narrow windows.
+- [ ] Add pinned tabs and keep the active tab visible in narrow windows. Test reordering, search and restore with a crowded tab strip.
 - [ ] Show a useful error page and retry action when a site fails to load.
 - [ ] Search and edit bookmarks, manage folders and delete individual history items.
 - [ ] Check interrupted downloads, cancellation, printing and find-in-page.
