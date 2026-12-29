@@ -3,6 +3,7 @@ mod browser;
 mod engine;
 mod frame;
 mod library;
+mod profile;
 mod smoke;
 mod vault;
 use browser::Browser;
@@ -90,11 +91,26 @@ fn main() {
 }
 
 unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
+    let Some(_owner) = profile::acquire(dir)? else {
+        if !test {
+            if let Ok(existing) = FindWindowW(w!("Luma.Native.Browser.1"), PCWSTR::null()) {
+                if IsWindowVisible(existing).as_bool() {
+                    if IsIconic(existing).as_bool() {
+                        let _ = ShowWindow(existing, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(existing);
+                    return Ok(());
+                }
+            }
+        }
+        return Err("Этот профиль уже открыт в Luma. Дождитесь запуска или закрытия окна.".into());
+    };
+    let loaded = profile::open(dir)?;
     CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     let frame = Frame::create()?;
     let h = frame.hwnd;
     OWNER.with(|o| o.set(h));
-    let langs = Library::read(dir).languages;
+    let langs = &loaded.library.languages;
     let lang = if test {
         Some("ru-RU")
     } else {
@@ -104,7 +120,7 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
     if test {
         SetTimer(Some(h), 44, 25000, None);
     }
-    let mut app = Browser::new(frame, env, dir, test)?;
+    let mut app = Browser::new(frame, env, dir, test, loaded)?;
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
         let _ = TranslateMessage(&msg);

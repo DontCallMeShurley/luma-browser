@@ -26,3 +26,9 @@
 /dist/
 /WebView2/
 /profiles/
+!/LICENSE
+!/THIRD_PARTY.md
+!/docs/*.md
+!/scripts/*.ps1
+!/.github/ISSUE_TEMPLATE/*.yml
+!/.github/pull_request_template.md

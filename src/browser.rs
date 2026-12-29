@@ -146,6 +146,7 @@ pub struct Browser {
     ready: bool,
     testing: bool,
     video: bool,
+    profile_notice: Option<&'static str>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -153,6 +154,7 @@ impl Browser {
         env: ICoreWebView2Environment,
         dir: &Path,
         testing: bool,
+        loaded: profile::Opened,
     ) -> Outcome<Self> {
         create(&env, frame.bar, 0)?;
         Ok(Self {
@@ -163,7 +165,14 @@ impl Browser {
             active: 1,
             seq: 1,
             closed: Vec::new(),
-            db: Library::read(dir),
+            profile_notice: if loaded.recovered {
+                Some("Восстановлены закладки и настройки. История не вошла в копию.")
+            } else if !loaded.recovery_ready {
+                Some("Не удалось обновить резервную копию настроек")
+            } else {
+                None
+            },
+            db: loaded.library,
             dir: dir.to_path_buf(),
             rect: None,
             ready: false,
@@ -190,7 +199,7 @@ impl Browser {
     }
     fn save(&self) {
         if self.db.save(&self.dir).is_err() {
-            self.notify("Не удалось сохранить данные профиля")
+            self.notify("Не удалось сохранить профиль или обновить его резервную копию")
         }
         self.library();
     }
@@ -366,6 +375,9 @@ impl Browser {
             "ready" if !self.ready => {
                 self.ready = true;
                 self.resize();
+                if let Some(message) = self.profile_notice.take() {
+                    self.notify(message)
+                }
                 self.library();
                 self.sync();
                 if self.testing {

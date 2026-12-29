@@ -1,8 +1,8 @@
 [CmdletBinding()]
-param([switch]$Test,[switch]$Online)
+param([switch]$Test,[switch]$Online,[switch]$Package)
 $ErrorActionPreference = 'Stop'
 $toolsDir = Join-Path $env:LOCALAPPDATA 'LumaBuild'
-$names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS')
+$names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS')
 $before = @{}
 foreach($name in $names){ $before[$name] = [Environment]::GetEnvironmentVariable($name) }
 Push-Location -LiteralPath $PSScriptRoot
@@ -26,6 +26,15 @@ try {
     }
     $env:CARGO_BUILD_JOBS = '2'
     $env:CARGO_TARGET_DIR = Join-Path $toolsDir 'target'
+    if($Package){
+        $Test = $true
+        $env:CARGO_TARGET_DIR = Join-Path $toolsDir 'portable'
+        $env:CARGO_ENCODED_RUSTFLAGS = @(
+            "--remap-path-prefix=$PSScriptRoot=/luma"
+            "--remap-path-prefix=$env:USERPROFILE=/build"
+            "-Clink-arg=/PDBALTPATH:%_PDB%"
+        ) -join [char]31
+    }
     if($Test -or $Online){
         cargo.exe test --release --locked
         if($LASTEXITCODE){throw 'Unit tests failed'}
@@ -42,6 +51,10 @@ try {
         $result = Get-Content -Raw -LiteralPath "$dir\result.json" | ConvertFrom-Json
         if(-not $result.ok){throw "Test failed. See $dir"}
         Write-Output "$($result.passed.Count) checks passed. See $dir"
+    }
+    if($Package){
+        & (Join-Path $PSScriptRoot 'scripts\package.ps1') -Exe $exe
+        return
     }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $PSScriptRoot 'Luma.exe')
     Get-Item -LiteralPath '.\Luma.exe' | Select-Object FullName,Length

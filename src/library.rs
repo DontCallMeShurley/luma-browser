@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
+use std::fs;
 use std::{
-    fs,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -88,16 +89,8 @@ impl Library {
             .unwrap_or(1.0)
             .clamp(0.25, 5.0)
     }
-    pub fn read(dir: &Path) -> Self {
-        fs::read(dir.join("library.json"))
-            .ok()
-            .and_then(|v| serde_json::from_slice(&v).ok())
-            .unwrap_or_default()
-    }
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
-        let tmp = dir.join(format!("library.{}.tmp", std::process::id()));
-        fs::write(&tmp, serde_json::to_vec(self)?)?;
-        fs::rename(tmp, dir.join("library.json"))
+        crate::profile::save(dir, self)
     }
     pub fn visit(&mut self, link: Link) {
         if link.url.len() > 4096 || safe_url(&link.url).is_none() {

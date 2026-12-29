@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible problem in Luma for Windows.
+body:
+  - type: markdown
+    attributes:
+      value: This issue is public. Use a test profile and omit private URLs, logins, password exports and raw logs.
+  - type: input
+    id: environment
+    attributes:
+      label: Luma version, Windows build and display scale
+      placeholder: Luma 0.3.1, Windows 11, 125%
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with a new window and a public test page if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true

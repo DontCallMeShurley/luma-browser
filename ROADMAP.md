@@ -1,25 +1,22 @@
-# План развития Luma
+# Luma roadmap
 
-Функция считается готовой после проверки на тестовом профиле Windows. Каждый этап должен сохранять ранее доступные сценарии. Основные требования к выпуску — надёжное хранение профиля, предсказуемость управления, доступность и понятные ограничения.
+## Available in 0.3.1
 
-## Базовая сборка 0.3
+- Tabs, bookmark folders, history, site zoom, themes and new tab shortcuts.
+- A separate local profile with an optional password import from a user-selected CSV.
+- Atomic library updates and a single writer per profile. Recovery restores bookmarks and preferences without copying the browsing history.
 
-- [x] Интерфейс на русском, адресная строка, вкладки, поиск и переходы.
-- [x] Закладки с папками, история, масштаб, темы и ярлыки.
-- [x] Импорт CSV по выбору пользователя в отдельное локальное хранилище.
-- [x] Проверки Rust и сценарий WebView2 с временным профилем.
+## Next
 
-## Следующие этапы
+- [ ] Offer crash recovery and optional session restore. Load background tabs on demand and exclude sign-in flows, form data and sensitive URLs.
+- [ ] Pin, reorder and search tabs. Keep the active tab visible in narrow windows.
+- [ ] Show a useful error page and retry action when a site fails to load.
+- [ ] Search and edit bookmarks, manage folders and delete individual history items.
+- [ ] Check interrupted downloads, cancellation, printing and find-in-page.
+- [ ] Review keyboard focus, contrast, both themes and high DPI. Keep a single title bar.
+- [ ] Add an English interface while keeping Russian as the default.
+- [ ] Measure idle work and memory use with a repeatable local workload.
 
-1. **Надёжность профиля.** Не терять закладки при обрыве записи, не перезаписывать повреждённые данные, исключить одновременную запись из разных процессов. Проверить обновление с 0.3 и восстановление.
-2. **Восстановление вкладок.** Предложить восстановление после сбоя. Сделать продолжение работы настраиваемым, не загружать все фоновые сайты сразу и исключить чувствительные переходы. Не сохранять формы, пароли и токены.
-3. **Вкладки и навигация.** Закрепление и перемещение вкладок, переполнение полосы, быстрый поиск, понятная ошибка загрузки с повтором. Проверить фокус и клавиатуру в адресной строке.
-4. **Данные пользователя.** Редактирование и поиск закладок, управление папками, фильтры и удаление истории, явное разделение истории и данных сайтов.
-5. **Файлы и повседневные действия.** Проверить загрузки, отмену и ошибки, поиск на странице, печать, масштаб и обработку ссылок.
-6. **Визуальная проверка.** Устранить перекрытия на маленьких окнах, при высоком DPI и в полноэкранном режиме. Проверить контраст, видимый фокус, светлую и тёмную темы. Сохранить единую строку вкладок.
-7. **Производительность.** Снизить ненужные перерисовки и работу неактивных вкладок. Сравнить на воспроизводимом локальном сценарии, зафиксировать методику и ограничения.
-8. **Подготовка выпуска.** Проверить сборку из чистого дерева, автономные тесты, состав дистрибутива, контрольные суммы, обновление и откат. Обновить документацию и отметить непроверенные сценарии.
+## Release checks
 
-## Условия выпуска
-
-Выпуск для тестирования должен собираться из зафиксированных зависимостей. Публикация не должна содержать личных профилей, журналов, локальных адресов разработчика или пользовательских скриншотов. Для рекомендации как основного браузера требуется независимая проверка безопасности и совместимости.
+Build from a clean checkout using the lockfile. Run Rust and WebView2 tests with synthetic data, verify upgrades and recovery, and compare the published archive against its checksum. Document any gaps. Luma still needs an independent security review and broader compatibility testing.

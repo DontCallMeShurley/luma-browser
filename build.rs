@@ -59,8 +59,8 @@ fn main() {
         r#"
 1 ICON "luma.ico"
 1 VERSIONINFO
-FILEVERSION 0,3,0,0
-PRODUCTVERSION 0,3,0,0
+FILEVERSION 0,3,1,0
+PRODUCTVERSION 0,3,1,0
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -71,7 +71,7 @@ BEGIN
  VALUE "InternalName", "luma\0"
  VALUE "ProductName", "Luma\0"
  VALUE "OriginalFilename", "Luma.exe\0"
- VALUE "FileVersion", "0.3.0\0"
+ VALUE "FileVersion", "0.3.1\0"
  END
  END
  BLOCK "VarFileInfo"
