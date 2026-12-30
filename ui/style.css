@@ -925,7 +925,17 @@ nav .icon svg {
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
 #bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
-#folderChoice + .actions { flex-wrap: wrap; }
+.folderOrder {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  margin: 6px 14px 10px;
+}
+#panel #folderChoice { flex: 1; min-width: 0; margin: 0; }
+.folderOrder .icon { color: var(--accent); background: var(--hover); }
+.folderOrder .icon:hover:enabled { background: var(--hover2); }
+#bookmarkForm .folderOrder .icon:disabled { opacity: .38; }
+#bookmarkForm .actions { flex-wrap: wrap; }
 #panel .row#openFolder, #folderCount { color: var(--accent); font-weight: 600; }
 #folderPath { max-height: 6em; overflow: auto; overflow-wrap: anywhere; }
 .folderStats { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
@@ -963,6 +973,25 @@ nav .icon svg {
 #panel .input:focus {
   border-color: var(--accent);
 }
+#panel #startupPages {
+  font: inherit;
+  color: var(--fg);
+  line-height: 1.45;
+  user-select: text;
+  resize: vertical;
+  max-height: min(240px, 42vh);
+  scrollbar-width: thin;
+  margin-bottom: 7px;
+}
+#startupPages::placeholder { color: var(--dim); }
+#panel #startupEditor .actions {
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 14px 8px 17px;
+}
+#startupPagesStatus { font-size: 12px; color: var(--accent); }
+#panel #startupPagesError { border-left: 3px solid #ef8264; padding-left: 9px; }
+#saveStartupPages:disabled { opacity: .6; }
 .recentLink {
   flex: 0 1 auto;
   min-width: 0;
@@ -1059,13 +1088,17 @@ nav .icon svg {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-.historyFilters {
+.historyFilters, .tabFilters {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 8px;
   margin: 0 14px 10px;
 }
-#panel .historyFilters select {
+.tabFilters {
+  grid-template-columns: minmax(0, 1fr) 43%;
+  margin-top: 6px;
+}
+#panel .historyFilters select, #panel .tabFilters select, #panel .tabFilters .input {
   margin: 0;
   width: 100%;
   min-width: 0;

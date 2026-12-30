@@ -1,4 +1,5 @@
 """Offline traversal protocol checks. No sockets, browser processes or real profiles."""
+import json
 import unittest
 from unittest.mock import Mock, patch
 
@@ -47,6 +48,38 @@ class TraversalTest(unittest.TestCase):
         self.assertEqual(s.extra_waits, [0] * 13)
         with self.assertRaises(ValueError):
             s.finish()
+
+    def test_restore_diagnostics_are_optional_and_never_decide_restores(self):
+        self.seed()
+        cases = [
+            ("unsupported", "unsupported", []),
+            (None, "null", []),
+            ([], "empty", []),
+            (["masked", "unload-listener"], "reported", ["masked", "unload-listener"]),
+            (["private", {"url": "private"}, "fetch", "masked", "lock"],
+             "reported", ["other", "other", "fetch", "masked"]),
+            ({"children": ["private"]}, "unavailable", []),
+            ("restored", "unavailable", []),
+            (["unload-listener"], "restored", []),
+        ]
+        for i, (value, status, reasons) in enumerate(cases):
+            data = self.report(restored=i == 7, fetch=False)
+            self.accept(dict(data, notRestoredReasons=value))
+            self.assertEqual(self.seq.diagnostics[i], dict(status=status, reasons=reasons))
+        self.seq.finish()
+        self.assertEqual(self.seq.timings, list(range(9, 17)))
+        self.assertEqual(self.seq.restored, [False] * 7 + [True])
+        self.assertNotIn("private", json.dumps(self.seq.diagnostics))
+
+    def test_reason_budget_fits_layout_report(self):
+        self.assertNotIn(b"REASON_CODES", traversal.PAGE)
+        self.assertNotIn(b"REASON_LIMIT", traversal.PAGE)
+        self.seed()
+        longest = max(traversal.REASON_CODES, key=len)
+        self.assertIn(longest.encode(), traversal.PAGE)
+        data = dict(self.report(), key="k" * 128, origin=1730000000000.123,
+                    notRestoredReasons=[longest] * traversal.REASON_LIMIT)
+        self.assertLess(len(json.dumps(data).encode()), 1024)
 
     def test_restores_use_most_recent_document_origin(self):
         self.seed()
@@ -139,6 +172,9 @@ class TraversalTest(unittest.TestCase):
             traversal.run("luma", "fake", row)
         self.assertEqual([row[k] for k in ("median_ms", "back_median_ms", "forward_median_ms")],
                          [12.5, 10.5, 14.5])
+        self.assertEqual(row["not_restored_reasons"],
+                         [dict(status="restored", reasons=[])] * 3 +
+                         [dict(status="unavailable", reasons=[])] * 5)
         other = dict(row, pair=2, median_ms=14.5)
         summary = traversal.summarize([row, other, dict(row, browser="chrome")], "luma")
         self.assertEqual(summary["combined"], dict(median_ms=13.5, min_ms=12.5, max_ms=14.5, restores=6))

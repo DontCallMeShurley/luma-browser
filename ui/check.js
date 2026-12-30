@@ -4,11 +4,13 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
-let warmSelection = 0, completedRow = 0, opening = null;
+let warmSelection = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
 
 function receiveCheck(m) {
-  if (m.kind === "state" && opening && m.tabs.length === opening.size && !opening.first)
-    opening.first = {id:m.active, home:m.home, url:current().url};
+  if ((m.kind === "state" || m.kind === "tabInserted") && opening && state.tabs.length === opening.size && !opening.first)
+    opening.first = {id:m.active, home:m.home, url:current().url, kind:m.kind, index:m.index, count:m.count};
+  if (m.kind === "tabRemoved" && state.revision === m.revision && state.tabs.length === m.count &&
+      !state.tabs.some(t => t.id === m.id)) closedRow = m;
   if (m.kind === "tabUpdated" && m.tab.id === m.active && !m.tab.busy &&
       state.revision === m.revision && current().id === m.tab.id && current().title === m.tab.title &&
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === m.tab.url)
@@ -16,6 +18,8 @@ function receiveCheck(m) {
   if (m.kind === "selection" && state.active === m.active && state.revision === m.revision &&
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === current().url)
     warmSelection = m.active;
+  if (m.kind === "tabMoved" && m.revision === state.revision && state.tabs[m.to]?.id === m.id)
+    movedRow = m;
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "memoryTargets") memoryTargets = m.targets;
   if (m.kind === "testFrame") frameValid = m.ok;
@@ -150,6 +154,23 @@ async function checkBookmarkEdits(wait, url) {
     db.stars[0].url === url && db.stars[0].folders?.[0] === "Open pages" &&
     db.stars[1].title === "First page");
   action("stars");
+  $("#chooseFolder").click();
+  const moving = pathOf(db.stars[0]), chooser = $("#folderChoice");
+  chooser.value = [...chooser.options].find(o => o.textContent === moving).value;
+  chooser.dispatchEvent(new Event("change"));
+  if (!$("#moveFolderUp").disabled || $("#moveFolderDown").disabled)
+    throw Error("Check folder boundaries before moving");
+  $("#moveFolderDown").click();
+  await wait("move a folder down and keep it selected", () =>
+    db.stars[1].folders?.[0] === "Open pages" && $("#moveFolderDown")?.disabled &&
+    !$("#moveFolderUp").disabled && $("#folderChoice").selectedOptions[0]?.textContent === moving);
+  $("#moveFolderUp").click();
+  await wait("restore folder order and keep the selected path", () =>
+    db.stars[0].folders?.[0] === "Open pages" && db.stars[1].title === "First page" &&
+    $("#moveFolderUp")?.disabled && !$("#moveFolderDown").disabled &&
+    $("#folderChoice").selectedOptions[0]?.textContent === moving);
+  hide();
+  action("stars");
   $("#panel [data-action=addBookmark]").click();
   $("#bookmarkTitle").value = "On the bar";
   $("#bookmarkUrl").value = url;
@@ -228,12 +249,30 @@ async function checkTabGroups(wait) {
   await wait("new tab after pinned group", () => state.tabs.length === 3 && state.tabs[0].id === keep &&
     state.tabs[1].id === state.active && !current().pinned && state.tabs[2].id === last);
   const middle = state.active;
+  $("#tabmenu").click();
+  const filterMode = $("#tabFilterMode");
+  const filterTabsBy = value => {
+    filterMode.value = value;
+    filterMode.dispatchEvent(new Event("change"));
+    return [...$$("#rows [data-select]")].map(row => +row.dataset.select);
+  };
+  await wait("filter pinned tabs by identity", () => {
+    const ids = filterTabsBy("pinned");
+    return ids.length === 1 && ids[0] === keep;
+  });
+  if (filterTabsBy("duplicates").length || filterTabsBy("sleeping").length ||
+      filterTabsBy("all").length !== 3 || state.active !== middle)
+    throw Error("Empty tabs must not appear as duplicate or sleeping pages");
+  hide();
+  movedRow = null;
   choose(last, "moveLeft", ["moveRight"]);
   await wait("move background tab left", () => state.active === middle &&
-    state.tabs[1].id === last && state.tabs[2].id === middle);
+    state.tabs[1].id === last && state.tabs[2].id === middle &&
+    movedRow?.id === last && movedRow.target === middle && movedRow.to === 1 && movedRow.from === 2);
   choose(last, "moveRight", ["moveLeft"]);
   await wait("move background tab right", () => state.active === middle &&
-    state.tabs[1].id === middle && state.tabs[2].id === last);
+    state.tabs[1].id === middle && state.tabs[2].id === last &&
+    movedRow?.id === last && movedRow.target === middle && movedRow.to === 2 && movedRow.from === 1);
   choose(middle, "newRight", ["moveLeft"]);
   await wait("new tab between regular tabs", () => state.tabs.length === 4 && state.tabs[1].id === middle &&
     state.tabs[2].id === state.active && !current().pinned && state.tabs[3].id === last);
@@ -259,6 +298,24 @@ async function checkTabGroups(wait) {
       bubbles:true, cancelable:true, button:0, metaKey:isMac, ctrlKey:!isMac,
     }));
   }
+  const ordered = ids => ids.every((id, index) => state.tabs[index].id === id &&
+    tablist.children[index].dataset.tab === String(id)) && state.active === c &&
+    markedTabs.size === 2 && markedTabs.has(a) && markedTabs.has(b) && state.tabs[0].pinned;
+  mark(b, a);
+  choose(b, "moveMarkedRight", ["moveMarkedLeft"]);
+  await wait("move two marked tabs right without changing selection", () => ordered([keep, c, a, b]));
+  choose(a, "moveMarkedLeft", ["moveMarkedRight"]);
+  await wait("move marked tabs back to pin boundary", () => ordered([keep, a, b, c]));
+  const drag = (from, to) => {
+    tablist.ondragstart({target:tabNodes.get(from), dataTransfer:{setData() {}}});
+    tablist.ondrop({target:tabNodes.get(to), preventDefault() {}, stopPropagation() {}});
+    tablist.ondragend();
+  };
+  drag(a, c);
+  await wait("drop marked tabs together", () => ordered([keep, c, a, b]));
+  drag(b, c);
+  await wait("reverse marked drag", () => ordered([keep, a, b, c]));
+  clearMarks();
   const order = [keep, a, c, b];
   mark(c, a);
   choose(c, "pinMarked", []);
@@ -275,8 +332,10 @@ async function checkTabGroups(wait) {
   $("#confirmMarked").click();
   await wait("close marked tabs except pins and select nearest survivor", () =>
     !markedTabs.size && state.active === b && state.tabs.length === 2 && state.tabs[0].id === keep && state.tabs[0].pinned);
+  closedRow = null;
   send("close", {id:b});
-  await wait("return to pinned tab", () => state.tabs.length === 1 && state.active === keep);
+  await wait("return to pinned tab", () => state.tabs.length === 1 && state.active === keep &&
+    closedRow?.id === b && closedRow.count === 1 && closedRow.index === 1);
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
@@ -409,6 +468,8 @@ async function checkUnloadTab(wait, url) {
   const id = state.active;
   await wait("new tab publishes the destination without a blank Home", () =>
     opening.first?.id === id && !opening.first.home && opening.first.url === url);
+  await wait("insert one busy page row", () => opening.first.kind === "tabInserted" &&
+    opening.first.count === count + 1 && opening.first.index === count);
   opening = null;
   await wait("single-row update completes the visible tab", () => completedRow === id);
   const target = () => state.tabs.find(t => t.id === id);
@@ -430,8 +491,10 @@ async function checkUnloadTab(wait, url) {
   await wait("reload discarded page", () => state.active === id && !current().sleeping &&
     !current().busy && current().url === url && current().title === "Luma First");
   send("select", { id: original });
+  closedRow = null;
   send("close", { id });
-  await wait("close restored page", () => state.active === original && state.tabs.length === count && !target());
+  await wait("close restored page", () => state.active === original && state.tabs.length === count && !target() &&
+    closedRow?.id === id && closedRow.index === count && closedRow.count === count);
 }
 async function checkReloadBypass(wait, url) {
   const probe = url + "reload-probe", original = state.active, count = state.tabs.length;
@@ -534,6 +597,33 @@ async function checkDesktop(url) {
     send("finishCheck", { ok: false, error: String(e) });
   }
 }
+async function checkWindowsShell(wait) {
+  if (top !== self || document.URL !== "about:blank" ||
+      document.doctype?.name !== "html" || document.compatMode !== "CSS1Compat")
+    throw Error("Unexpected Windows shell document");
+  if (!$('#head #tabs[role="tablist"]') || !$("#head input#address") || !$("#home") || !$("#panel"))
+    throw Error("Incomplete Windows shell markup");
+  const policy = $('meta[http-equiv="Content-Security-Policy"]')?.content;
+  if (!policy?.includes("script-src 'none'")) throw Error("Missing Windows shell script policy");
+
+  const probe = document.createElement("script");
+  probe.textContent = "document.currentScript.dataset.ran = 'yes'";
+  probe.addEventListener("error", e => e.stopPropagation());
+  let blocked = false;
+  const violation = e => {
+    if (e.disposition === "enforce" && e.blockedURI === "inline" &&
+        (e.effectiveDirective === "script-src-elem" || e.effectiveDirective === "script-src")) blocked = true;
+  };
+  document.addEventListener("securitypolicyviolation", violation);
+  try {
+    document.head.append(probe);
+    if (probe.dataset.ran) throw Error("Windows shell allowed an inline script");
+    await wait("Windows shell CSP blocks inline scripts", () => blocked);
+  } finally {
+    document.removeEventListener("securitypolicyviolation", violation);
+    probe.remove();
+  }
+}
 async function check(url, online) {
   const passed = [];
   try {
@@ -547,6 +637,7 @@ async function check(url, online) {
       }
       throw Error(label + " timed out");
     }
+    if (isWindows) await checkWindowsShell(wait);
     await wait("English default", () => locale === "en" && document.documentElement.lang === "en" &&
       current().title === "New tab" && addr.placeholder === "Search Google or type a URL" &&
       $("#theme").textContent.includes("Customize Luma") && !/\p{Script=Cyrillic}/u.test(document.body.innerText));
@@ -756,6 +847,35 @@ async function check(url, online) {
     await checkSession("new address recorded", 1, true);
     await startupMode("new");
     await checkSession("disabling removes existing snapshot", 1, false);
+    action("settings");
+    const startup = $("#startup");
+    startup.value = "pages";
+    startup.dispatchEvent(new Event("change"));
+    const sites = $("#startupPages");
+    if (sites.value || db.startup !== "new") throw Error("Unexpected startup draft");
+    sites.value = "https://example.org/login";
+    $("#saveStartupPages").click();
+    await wait("reject sign-in path without changing startup", () => db.startup === "new" &&
+      $("#startupPagesError").textContent.length && sites.value.endsWith("/login"));
+    sites.value = "https://one.example\nhttps://two.example/help";
+    $("#saveStartupPages").click();
+    await wait("save startup sites without opening them", () => db.startup === "pages" &&
+      db.startup_pages?.[0] === "https://one.example/" && db.startup_pages?.[1] === "https://two.example/help" &&
+      $("#startupPagesStatus").textContent === "Startup pages saved." && state.tabs.length === 1);
+    hide();
+    // Replace the example addresses with the isolated test server before restarting.
+    send("startup", {value:"pages", pages:[url, url + "second"]});
+    await wait("use only fixture pages", () => db.startup_pages?.[0] === url && db.startup_pages[1] === url + "second");
+    send("testRestart", { clean: true });
+    await wait("first startup page loads and second stays asleep", () =>
+      state.tabs.length === 2 && current().url === url && !current().busy && current().title === "Luma First" &&
+      state.tabs[1].sleeping && !state.tabs.some(t => t.pinned) && !state.recovery);
+    await checkSession("custom startup creates no tab snapshot", 1, false);
+    send("select", { id: state.tabs[1].id });
+    await wait("select second startup page", () => current().title === "Luma Second" && !current().busy);
+    await checkSession("custom pages stay out of recovery", 2, false);
+    await startupMode("new");
+    await wait("clear saved startup sites", () => !db.startup_pages?.length);
     if (online) {
       go("https://example.com/");
       await wait(

@@ -252,7 +252,9 @@ impl App {
         // Platform accelerators can precede the first ready message.
         let mode = if self.ready { mode } else { SyncMode::Full };
         let t = self.current();
-        native("title", 0, &format!("{} — Luma", t.label()));
+        if !matches!(mode, SyncMode::Move { .. }) {
+            native("title", 0, &format!("{} — Luma", t.label()));
+        }
         tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
             active: self.active,
@@ -303,9 +305,12 @@ impl App {
         self.language();
         self.library();
         let mut restored = false;
-        match Snapshot::load(&self.dir, self.db.startup, None) {
+        match self.db.startup_snapshot(&self.dir, None) {
             Ok(Some(s)) => {
-                self.cached = Some(s.clone());
+                // Configured pages are a launch list, never a tabs.json checkpoint.
+                if self.db.startup != Startup::Pages {
+                    self.cached = Some(s.clone());
+                }
                 if s.clean {
                     self.restore(s);
                     restored = true;
@@ -314,13 +319,18 @@ impl App {
                 }
             }
             Ok(None) => {}
-            Err(_) => {
-                self.session_file = if self.db.startup == Startup::New {
+            Err(e) => {
+                self.session_file = if matches!(self.db.startup, Startup::New | Startup::Pages) {
                     SessionFile::NeedsWrite
                 } else {
                     SessionFile::Unreadable
                 };
-                notice("Could not open the tab file");
+                if self.db.startup == Startup::Pages && e.kind() == std::io::ErrorKind::InvalidData
+                {
+                    notice("The tab list is damaged. Opened a new tab.");
+                } else {
+                    notice("Could not open the tab file");
+                }
             }
         }
         // Restoring a clean session already selected, laid out and focused the active tab.
@@ -411,14 +421,18 @@ impl App {
         self.open_at(self.tabs.len(), url)
     }
     fn open_at(&mut self, index: usize, url: Option<String>) {
-        self.seq += 1;
-        self.tabs.insert(index, Tab::new(self.seq));
-        self.active = self.seq;
+        let mut tab = Tab::new(self.seq + 1);
         if let Some(address) = url {
-            self.navigate(&address)
-        } else {
-            self.select(self.seq)
+            let Some(url) = safe_url(&address) else {
+                return;
+            };
+            tab.url = url;
+            tab.home = false;
         }
+        self.seq = tab.id;
+        self.tabs.insert(index, tab);
+        // Start the view before publishing the new row, including its busy flag.
+        self.select_with(self.seq, SyncMode::Insert(index));
     }
     fn navigate(&mut self, address: &str) {
         let Some(url) = safe_url(address) else { return };
@@ -472,8 +486,11 @@ impl App {
         let t = self.tabs.remove(i);
         self.closed.push(&t.url);
         native("close", id, "");
+        let mode = SyncMode::Remove { index: i, id };
         if id == self.active {
-            self.select(self.tabs[i.min(self.tabs.len() - 1)].id)
+            self.select_with(self.tabs[i.min(self.tabs.len() - 1)].id, mode);
+        } else {
+            self.sync_with(mode);
         }
     }
     fn page(
@@ -574,7 +591,7 @@ impl App {
                 self.size();
                 return;
             }
-            "new" => self.open(None),
+            "new" => return self.open(None),
             "newRight" => {
                 if let Some(at) = m["id"].as_u64().and_then(|anchor| {
                     crate::tab_order::right_of(&self.tabs, anchor, |t| (t.id, t.pinned))
@@ -584,7 +601,7 @@ impl App {
                 return;
             }
             "select" => return self.select_with(id, SyncMode::Selection),
-            "close" => self.close(id),
+            "close" => return self.close(id),
             "closeWindow" => native("quit", 0, ""),
             "next" | "prev" | "number" => {
                 let target = match cmd {
@@ -602,6 +619,7 @@ impl App {
                 if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
                     self.open((!t.home).then(|| t.url.clone()));
                 }
+                return;
             }
             "recentTabs" => return tell(self.closed.list(&m)),
             "reopen" | "reopenRecent" => {
@@ -634,20 +652,16 @@ impl App {
                     crate::tab_order::toggle(&mut self.tabs, index, |t| &mut t.pinned);
                 }
             }
-            "move" => {
-                if let (Some(from), Some(to)) =
-                    (self.index(id), m["to"].as_u64().and_then(|j| self.index(j)))
-                {
-                    crate::tab_order::move_to(&mut self.tabs, from, to, |t| t.pinned);
-                }
-            }
-            "moveLeft" | "moveRight" => {
-                let Some(anchor) = m.get("id").map_or(Some(self.active), Value::as_u64) else {
+            "move" | "moveLeft" | "moveRight" => {
+                let Some((from, to)) =
+                    crate::tab_order::move_single(&mut self.tabs, self.active, &m)
+                else {
                     return;
                 };
-                if !crate::tab_order::move_one(&mut self.tabs, anchor, cmd == "moveRight", |t| {
-                    (t.id, t.pinned)
-                }) {
+                return self.sync_with(SyncMode::Move { from, to });
+            }
+            "moveMarked" => {
+                if !crate::tab_order::move_marked(&mut self.tabs, &m) {
                     return;
                 }
             }
@@ -673,10 +687,9 @@ impl App {
             "go" | "open" => {
                 if let Some(s) = resolve(url, &self.db.engine) {
                     if cmd == "open" {
-                        self.open(Some(s))
-                    } else {
-                        self.navigate(&s)
+                        return self.open(Some(s));
                     }
+                    return self.navigate(&s);
                 } else {
                     notice("Enter an HTTP or HTTPS address or a search query")
                 }
@@ -791,7 +804,11 @@ impl App {
                 }
                 return;
             }
-            "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
+            "saveBookmark"
+            | "saveAllBookmarks"
+            | "saveMarkedBookmarks"
+            | "renameFolder"
+            | "moveFolder" => {
                 let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);
                 match crate::profile::change_bookmarks(
                     &self.dir,
@@ -810,6 +827,9 @@ impl App {
                         tell(json!({"kind":"bookmarkResult","ok":false,"error":tr(error)}))
                     }
                 }
+                // The library update already refreshes bookmark indicators.
+                // Editing folders or links never changes the tab strip.
+                return;
             }
             "star" if !self.current().home => {
                 let link = self.current().link();
@@ -931,21 +951,34 @@ impl App {
                 self.save()
             }
             "startup" => {
-                if let Ok(mode) = serde_json::from_value::<Startup>(m["value"].clone()) {
-                    self.db.startup = mode;
-                    if mode == Startup::New {
-                        self.previous = None;
-                        if self.session_file == SessionFile::Unreadable {
-                            self.session_file = SessionFile::NeedsWrite;
-                        }
+                let backup = match crate::profile::save_startup(&self.dir, &mut self.db, &m, None) {
+                    Ok(backup) => backup,
+                    Err(error) if val == "pages" => {
+                        return tell(json!({"kind":"startupResult","ok":false,"error":error}))
                     }
-                    self.save()
+                    Err(_) => {
+                        self.library();
+                        return notice("Could not save the profile or update its backup");
+                    }
+                };
+                if matches!(self.db.startup, Startup::New | Startup::Pages) {
+                    self.previous = None;
+                    if self.session_file == SessionFile::Unreadable {
+                        self.session_file = SessionFile::NeedsWrite;
+                    }
+                }
+                self.library();
+                if val == "pages" {
+                    tell(json!({"kind":"startupResult","ok":true}));
+                }
+                if !backup {
+                    notice("Could not update the settings backup");
                 }
             }
             "restoreTabs" | "discardTabs" => {
                 if let Some(s) = self.previous.take() {
                     if cmd == "restoreTabs" {
-                        self.restore(s)
+                        return self.restore(s);
                     }
                 }
             }
@@ -1343,26 +1376,130 @@ mod tests {
         assert_eq!(app.db.history.len(), 2);
     }
 
+    fn one_tab_update(app: &mut App, cmd: Value) -> Value {
+        let mut updates = messages(|| app.command(cmd))
+            .into_iter()
+            .filter(|m| m.get("revision").is_some());
+        let update = updates.next().unwrap();
+        assert!(updates.next().is_none());
+        update
+    }
+
     #[test]
-    fn accelerators_before_ready_and_structural_choices_use_full_rows() {
+    fn accelerators_before_ready_and_complex_changes_use_full_rows() {
         let mut app = background_tabs();
         app.sync();
         let early = messages(|| app.command(json!({"cmd":"next"})));
         assert_eq!(early[1]["kind"], "state");
         assert_eq!(early[1]["revision"], 2);
+        let moved = messages(|| app.command(json!({"cmd":"moveLeft","id":5})));
+        assert_eq!(moved[0]["kind"], "state");
+        assert_eq!(moved[0]["tabs"][3]["id"], 5);
+        for cmd in [json!({"cmd":"new"}), json!({"cmd":"close","id":6})] {
+            assert_eq!(one_tab_update(&mut app, cmd)["kind"], "state");
+        }
         app.ready = true;
         for cmd in [
-            json!({"cmd":"new"}),
-            json!({"cmd":"close","id":6}),
-            json!({"cmd":"moveLeft","id":5}),
             json!({"cmd":"togglePinned","id":3}),
             json!({"cmd":"go","url":"https://example.org/new"}),
+            json!({"cmd":"closeRight","id":2,"targets":[5,4]}),
         ] {
-            let sent = messages(|| app.command(cmd));
-            assert!(sent.iter().any(|m| m["kind"] == "state"));
-            assert!(!sent
-                .iter()
-                .any(|m| m["kind"] == "selection" || m["kind"] == "tabUpdated"));
+            assert_eq!(one_tab_update(&mut app, cmd)["kind"], "state");
+        }
+    }
+
+    #[test]
+    fn single_tab_changes_publish_one_row_or_removal_with_the_final_selection() {
+        let mut app = background_tabs();
+        app.ready = true;
+        app.sync();
+        let right = messages(|| app.command(json!({"cmd":"newRight","id":1})));
+        assert_eq!(right.len(), 3);
+        assert_eq!(right[0]["kind"], "dismiss");
+        assert_eq!(right[1]["kind"], "tabInserted");
+        assert_eq!(right[1]["revision"], 2);
+        assert_eq!(right[1]["count"], 6);
+        assert_eq!(right[1]["index"], 1);
+        assert_eq!(right[1]["active"], 6);
+        assert_eq!(right[1]["home"], true);
+        assert_eq!(right[1]["tab"]["url"], "");
+        assert_eq!(right[1]["tab"]["pinned"], false);
+        assert_eq!(right[2]["cmd"], "address");
+
+        let duplicate = one_tab_update(&mut app, json!({"cmd":"duplicate","id":1}));
+        assert_eq!(duplicate["kind"], "tabInserted");
+        assert_eq!(duplicate["revision"], 3);
+        assert_eq!(duplicate["index"], 6);
+        assert_eq!(duplicate["tab"]["id"], 7);
+        assert_eq!(duplicate["tab"]["url"], "https://example.org/1");
+        assert_eq!(duplicate["tab"]["busy"], true);
+        assert_eq!(duplicate["tab"]["sleeping"], false);
+        assert_eq!(duplicate["tab"]["pinned"], false);
+        assert!(duplicate.get("tabs").is_none());
+
+        // Closing in the background leaves the busy active tab untouched.
+        let closed = messages(|| app.command(json!({"cmd":"close","id":1})));
+        assert_eq!(
+            closed,
+            [
+                json!({"kind":"tabRemoved","revision":4,"index":0,"count":6,"id":1,
+                "active":7,"home":false,"back":true,"forward":false,"max":false,
+                "full":false,"recovery":0,"zoom":100,"reopen":true})
+            ]
+        );
+        let warm = one_tab_update(&mut app, json!({"cmd":"close"}));
+        assert_eq!(warm["kind"], "tabRemoved");
+        assert_eq!(warm["revision"], 5);
+        assert_eq!(warm["index"], 5);
+        assert_eq!(warm["id"], 7);
+        assert_eq!(warm["count"], 5);
+        assert_eq!(warm["active"], 5);
+        assert_eq!(warm["zoom"], 125);
+        assert!(
+            messages(|| app.page(7, String::new(), String::new(), false, false, false, true))
+                .is_empty()
+        );
+
+        let reopened = one_tab_update(&mut app, json!({"cmd":"reopen"}));
+        assert_eq!(reopened["kind"], "tabInserted");
+        assert_eq!(reopened["revision"], 6);
+        assert_eq!(reopened["reopen"], true);
+        let recent = recent_list(&mut app);
+        let chosen = one_tab_update(
+            &mut app,
+            json!({"cmd":"reopenRecent","revision":recent["revision"],"index":0}),
+        );
+        assert_eq!(chosen["kind"], "tabInserted");
+        assert_eq!(chosen["active"], 9);
+        assert_eq!(chosen["reopen"], false);
+        let new = one_tab_update(&mut app, json!({"cmd":"new"}));
+        assert_eq!(new["kind"], "tabInserted");
+        assert_eq!(new["index"], 7);
+        let open = one_tab_update(&mut app, json!({"cmd":"open","url":"example.org/test"}));
+        assert_eq!(open["kind"], "tabInserted");
+        assert_eq!(open["tab"]["url"], "https://example.org/test");
+        let home = one_tab_update(&mut app, json!({"cmd":"close"}));
+        assert_eq!(home["kind"], "tabRemoved");
+        assert_eq!(home["active"], new["active"]);
+        assert_eq!(home["home"], true);
+    }
+
+    #[test]
+    fn closing_into_a_cold_or_busy_neighbor_sends_one_full_snapshot() {
+        for loaded in [false, true] {
+            let mut app = background_tabs();
+            app.tabs[3].loaded = loaded;
+            app.tabs[3].busy = loaded;
+            app.ready = true;
+            app.sync();
+            let next = one_tab_update(&mut app, json!({"cmd":"close","id":3}));
+            assert_eq!(next["kind"], "state");
+            assert_eq!(next["revision"], 2);
+            assert_eq!(next["active"], 4);
+            assert_eq!(next["tabs"][2]["id"], 4);
+            assert_eq!(next["tabs"][2]["sleeping"], false);
+            assert_eq!(next["tabs"][2]["busy"], true);
+            assert_eq!(next["tabs"].as_array().unwrap().len(), 4);
         }
     }
 
@@ -1462,8 +1599,12 @@ mod tests {
         assert_eq!(early[0]["revision"], 2);
         app.ready = true;
         let moved = messages(|| app.command(json!({"cmd":"moveRight","id":2})));
-        assert_eq!(moved[0]["kind"], "state");
-        assert_eq!(moved[0]["tabs"][2]["id"], 2);
+        assert_eq!(
+            moved,
+            [json!({"kind":"tabMoved","revision":3,"from":1,"to":2,
+            "id":2,"target":3,"active":3,"home":false,"back":true,"forward":true,
+            "max":false,"full":false,"recovery":0,"zoom":125,"reopen":false})]
+        );
         let change = update(&mut app, 2);
         assert_eq!(change.len(), 1);
         assert_eq!(change[0]["kind"], "tabUpdated");
@@ -1778,6 +1919,46 @@ mod tests {
     }
 
     #[test]
+    fn single_moves_keep_selection_and_send_one_compact_message() {
+        let mut app = background_tabs();
+        app.tabs[1].loaded = false;
+        app.ready = true;
+        app.sync();
+        for (cmd, revision, from, to, id, target) in [
+            (json!({"cmd":"move","id":2,"to":5}), 2, 1, 4, 2, 5),
+            (json!({"cmd":"move","id":2,"to":3}), 3, 4, 1, 2, 3),
+            (json!({"cmd":"moveLeft"}), 4, 2, 1, 3, 2),
+            (json!({"cmd":"moveRight"}), 5, 1, 2, 3, 2),
+        ] {
+            let sent = messages(|| app.command(cmd));
+            assert_eq!(
+                sent,
+                [
+                    json!({"kind":"tabMoved","revision":revision,"from":from,"to":to,
+                "id":id,"target":target,"active":3,"home":false,"back":true,"forward":true,
+                "max":false,"full":false,"recovery":0,"zoom":125,"reopen":false})
+                ]
+            );
+            assert_eq!(app.index(id), Some(to));
+            assert!(!app.tabs[app.index(2).unwrap()].loaded);
+        }
+        for cmd in [
+            json!({"cmd":"move","id":2,"to":2}),
+            json!({"cmd":"move","id":1,"to":2}),
+            json!({"cmd":"move","id":"3","to":2}),
+            json!({"cmd":"move","to":2}),
+            json!({"cmd":"move","id":2,"to":null}),
+            json!({"cmd":"moveLeft","id":2}),
+            json!({"cmd":"moveRight","id":5}),
+        ] {
+            assert!(messages(|| app.command(cmd)).is_empty());
+        }
+        let selected = messages(|| app.command(json!({"cmd":"select","id":4})));
+        assert_eq!(selected[1]["kind"], "selection");
+        assert_eq!(selected[1]["revision"], 5);
+    }
+
+    #[test]
     fn adjacent_commands_preserve_sleeping_tabs_and_select_only_new_tabs() {
         let d = crate::profile::tests::Temp::new();
         let mut app = App::new(d.0.clone(), Library::default(), false);
@@ -1818,6 +1999,40 @@ mod tests {
                 json!({"id":id,"pinned":row.pinned,"url":row.url})
             })
             .collect()
+    }
+
+    #[test]
+    fn marked_moves_send_full_rows_without_selecting_or_waking_pages() {
+        let mut app = background_tabs();
+        app.tabs[1].pinned = true;
+        app.tabs[3].loaded = false;
+        app.tabs[4].home = true;
+        app.ready = true;
+        app.sync();
+        let targets = marked_targets(&app, &[2, 4, 5]);
+        let left = json!({"cmd":"moveMarked","direction":"left","targets":targets});
+        let step = messages(|| app.command(left.clone()));
+        assert_eq!(step.len(), 1);
+        assert_eq!(step[0]["kind"], "state");
+        assert_eq!(step[0]["revision"], 2);
+        assert_eq!(
+            order(&app),
+            [(2, true), (1, true), (4, false), (5, false), (3, false)]
+        );
+        assert!(messages(|| app.command(left)).is_empty());
+
+        let targets = marked_targets(&app, &[4, 5]);
+        let drag =
+            messages(|| app.command(json!({"cmd":"moveMarked","id":5,"to":3,"targets":targets})));
+        assert_eq!(drag.len(), 1);
+        assert_eq!(drag[0]["kind"], "state");
+        assert_eq!(drag[0]["revision"], 3);
+        assert_eq!(
+            order(&app),
+            [(2, true), (1, true), (3, false), (4, false), (5, false)]
+        );
+        assert_eq!(app.active, 3);
+        assert!(app.tabs[0].muted && !app.tabs[3].loaded && app.tabs[4].home);
     }
 
     #[test]
@@ -1904,6 +2119,8 @@ mod tests {
             assert!(messages(|| {
                 app.command(json!({"cmd":"pinMarked","pinned":true,"targets":targets}));
                 app.command(json!({"cmd":"closeMarked","id":3,"targets":targets}));
+                app.command(json!({"cmd":"moveMarked","direction":"right","targets":targets}));
+                app.command(json!({"cmd":"moveMarked","id":2,"to":5,"targets":targets}));
             })
             .is_empty());
         }
@@ -1913,6 +2130,14 @@ mod tests {
             app.command(json!({"cmd":"closeMarked","id":3,"targets":pinned}));
             app.command(json!({"cmd":"closeMarked","id":5,"targets":valid}));
             app.command(json!({"cmd":"closeMarked","targets":valid}));
+            app.command(json!({"cmd":"moveMarked","direction":"up","targets":valid}));
+            app.command(
+                json!({"cmd":"moveMarked","direction":"right","id":2,"to":3,"targets":valid}),
+            );
+            app.command(json!({"cmd":"moveMarked","direction":null,"id":2,"to":3,"targets":valid}));
+            app.command(json!({"cmd":"moveMarked","id":2,"to":99,"targets":valid}));
+            app.command(json!({"cmd":"moveMarked","id":2,"to":"3","targets":valid}));
+            app.command(json!({"cmd":"moveMarked","id":2,"targets":valid}));
         })
         .is_empty());
         assert_eq!(order(&app), original);
@@ -2036,6 +2261,42 @@ mod tests {
         );
         assert_eq!(app.revision.get(), 2);
         assert_eq!(app.db.stars[0].folders, ["Work", "Drafts"]);
+        assert_eq!(order(&app), [(1, false)]);
+    }
+
+    #[test]
+    fn moving_a_folder_publishes_the_order_first_and_rejects_stale_reversals() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        for name in ["Read", "Work"] {
+            let mut link = Link::new(name, "https://example.org/");
+            link.folders.push(name.into());
+            app.db.stars.push(link);
+        }
+        app.start();
+        let mut m = json!({"cmd":"moveFolder","revision":app.revision.get(),"count":1,
+            "folder":{"group":"bookmark_bar","folders":["Read"]},
+            "direction":"down","neighbor":"Work"});
+        let saved = messages(|| app.command(m.clone()));
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0]["kind"], "library");
+        assert_eq!(saved[0]["revision"], 2);
+        assert_eq!(saved[0]["data"]["stars"][0]["title"], "Work");
+        assert_eq!(
+            saved[1],
+            json!({"kind":"bookmarkResult","ok":true,"count":1,"backup":true})
+        );
+
+        m["direction"] = json!("up");
+        let stale = messages(|| app.command(m));
+        assert_eq!(stale.len(), 1);
+        assert_eq!(
+            stale[0],
+            json!({"kind":"bookmarkResult","ok":false,
+            "error":tr("This folder no longer exists")})
+        );
+        assert_eq!(app.revision.get(), 2);
+        assert_eq!(app.db.stars[0].title, "Work");
         assert_eq!(order(&app), [(1, false)]);
     }
 
@@ -2189,6 +2450,108 @@ mod tests {
         assert_eq!(app.db.stars[1].folders, ["Work"]);
         assert!(!app.tabs[1].loaded);
         assert_eq!(app.active, active);
+    }
+
+    #[test]
+    fn startup_pages_replace_recovery_only_after_save_and_load_lazily_on_launch() {
+        let d = crate::profile::tests::Temp::new();
+        let recovery = Snapshot {
+            clean: false,
+            active: Some(0),
+            pinned: 1,
+            urls: vec!["https://example.org/old".into()],
+        };
+        session::store(&d.0, Some(&recovery)).unwrap();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.db.startup = Startup::Continue;
+        app.start();
+        let pages = ["https://example.org/first", "https://example.org/second"];
+        let request = json!({"cmd":"startup","value":"pages","pages":pages});
+        let mut invalid = request.clone();
+        invalid["pages"][1] = json!("https://example.org/login");
+        let rejected = messages(|| app.command(invalid));
+        assert_eq!(
+            rejected,
+            [json!({"kind":"startupResult","ok":false,"error":session::PAGE_URL_ERROR})]
+        );
+        app.dir = d.0.join("missing");
+        let failed = messages(|| app.command(request.clone()));
+        assert_eq!(
+            failed,
+            [json!({"kind":"startupResult","ok":false,"error":"Could not save startup pages."})]
+        );
+        app.dir = d.0.clone();
+        app.checkpoint(false);
+        assert_eq!(app.db.startup, Startup::Continue);
+        assert!(app.db.startup_pages.is_empty());
+        assert_eq!(app.previous.as_ref(), Some(&recovery));
+        assert_eq!(app.cached.as_ref(), Some(&recovery));
+        assert_eq!(
+            Snapshot::load(&d.0, Startup::Continue, None).unwrap(),
+            Some(recovery.clone())
+        );
+
+        let saved = messages(|| app.command(request));
+        assert_eq!(saved[0]["kind"], "library");
+        assert_eq!(saved[0]["data"]["startup_pages"], json!(pages));
+        assert_eq!(saved[1], json!({"kind":"startupResult","ok":true}));
+        assert_eq!(saved[2]["recovery"], 0);
+        assert!(app.previous.is_none());
+        assert!(app.current().home);
+        app.checkpoint(false);
+        let file = d.0.join("tabs.json");
+        assert!(!file.exists());
+
+        // A leftover recovery file must never override the configured list.
+        session::store(&d.0, Some(&recovery)).unwrap();
+        let db = crate::profile::open(&d.0).unwrap().library;
+        let mut next = App::new(d.0.clone(), db, false);
+        next.start();
+        assert_eq!(order(&next), [(2, false), (3, false)]);
+        assert_eq!(next.current().url, pages[0]);
+        assert!(next.current().loaded);
+        assert_eq!(next.tabs[1].url, pages[1]);
+        assert!(!next.tabs[1].loaded);
+        assert!(next.previous.is_none() && next.cached.is_none());
+        assert!(!file.exists());
+        next.select(3);
+        assert!(next.current().loaded);
+        next.checkpoint(false);
+        next.checkpoint(true);
+        assert!(!file.exists());
+
+        next.dir = d.0.join("missing");
+        let failed = messages(|| next.command(json!({"cmd":"startup","value":"new"})));
+        assert!(!failed.iter().any(|m| m["kind"] == "startupResult"));
+        assert_eq!(next.db.startup, Startup::Pages);
+        assert_eq!(next.db.startup_pages, pages);
+    }
+
+    #[test]
+    fn startup_pages_keep_primary_after_backup_error_and_retry_old_checkpoint_removal() {
+        let d = crate::profile::tests::Temp::new();
+        let file = d.0.join("tabs.json");
+        fs::create_dir(&file).unwrap();
+        fs::create_dir(d.0.join("library.recovery.json")).unwrap();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.db.startup = Startup::Recover;
+        app.start();
+        assert!(app.session_file == SessionFile::Unreadable);
+        let sent = messages(|| {
+            app.command(json!({"cmd":"startup","value":"pages","pages":["https://example.org/"]}))
+        });
+        assert_eq!(sent[0]["data"]["startup"], "pages");
+        assert_eq!(sent[1], json!({"kind":"startupResult","ok":true}));
+        assert_eq!(sent[2]["kind"], "notice");
+        assert!(app.session_file == SessionFile::NeedsWrite);
+        let db = crate::profile::open(&d.0).unwrap().library;
+        assert_eq!(db.startup, Startup::Pages);
+        assert_eq!(db.startup_pages, ["https://example.org/"]);
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, b"stale").unwrap();
+        app.checkpoint(false);
+        assert!(!file.exists());
+        assert!(app.session_file == SessionFile::Current);
     }
 
     #[test]

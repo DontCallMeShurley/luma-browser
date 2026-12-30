@@ -15,6 +15,49 @@ pub enum Startup {
     New,
     Recover,
     Continue,
+    Pages,
+}
+
+pub const PAGE_COUNT_ERROR: &str = "Enter 1 to 16 different HTTPS addresses.";
+pub const PAGE_URL_ERROR: &str =
+    "Use simple HTTPS addresses without sign-in paths, queries or fragments.";
+
+pub fn startup_pages<'a>(
+    entries: impl ExactSizeIterator<Item = &'a str>,
+    test_origin: Option<&str>,
+) -> Result<Vec<String>, &'static str> {
+    if !(1..=16).contains(&entries.len()) {
+        return Err(PAGE_COUNT_ERROR);
+    }
+    let mut pages = Vec::with_capacity(entries.len());
+    for raw in entries {
+        let raw = raw.trim();
+        let https = raw
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("https://"));
+        let fixture = test_origin.is_some_and(|origin| raw.starts_with(origin));
+        let authority = raw
+            .split_once("://")
+            .and_then(|(_, tail)| tail.split('/').next())
+            .unwrap_or_default();
+        if raw.len() > MAX_URL
+            || (!https && !fixture)
+            || authority.is_empty()
+            || authority.contains('@')
+            || raw.contains('\\')
+            || raw.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return Err(PAGE_URL_ERROR);
+        }
+        let url = safe_url(raw)
+            .filter(|url| eligible(url, test_origin))
+            .ok_or(PAGE_URL_ERROR)?;
+        if pages.contains(&url) {
+            return Err(PAGE_COUNT_ERROR);
+        }
+        pages.push(url);
+    }
+    Ok(pages)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -174,6 +217,13 @@ pub fn checkpoint<'a>(
             Checkpoint::Write(next.cloned())
         }
     };
+    if mode == Startup::Pages {
+        return if retry || cached.is_some() {
+            Checkpoint::Write(None)
+        } else {
+            Checkpoint::Unchanged
+        };
+    }
     if mode == Startup::New || (clean && mode == Startup::Recover) {
         return empty();
     }
@@ -261,7 +311,7 @@ impl Snapshot {
 
     pub fn load(dir: &Path, mode: Startup, test_origin: Option<&str>) -> io::Result<Option<Self>> {
         let path = dir.join(FILE);
-        if mode == Startup::New {
+        if matches!(mode, Startup::New | Startup::Pages) {
             return store(dir, None).map(|()| None);
         }
         let file = match fs::File::open(&path) {
@@ -318,7 +368,7 @@ mod tests {
         let mut active = None;
         let mut pinned: usize = 0;
         let mut urls = Vec::new();
-        if mode != Startup::New && !(clean && mode == Startup::Recover) {
+        if !matches!(mode, Startup::New | Startup::Pages) && !(clean && mode == Startup::Recover) {
             for (current, pin, url) in pages {
                 if urls.len() == MAX_TABS {
                     if !current {
@@ -342,7 +392,7 @@ mod tests {
             pinned,
             urls,
         });
-        if !clean && next.is_none() {
+        if !clean && mode != Startup::Pages && next.is_none() {
             next = previous.cloned();
         }
         if next.as_ref() == cached && !retry {
@@ -377,7 +427,12 @@ mod tests {
                     .map(move |(i, s)| (i == active, i < pins, s.as_str()))
             };
             let live = Snapshot::capture_tabs(Startup::Continue, false, pages());
-            for mode in [Startup::New, Startup::Recover, Startup::Continue] {
+            for mode in [
+                Startup::New,
+                Startup::Recover,
+                Startup::Continue,
+                Startup::Pages,
+            ] {
                 for clean in [false, true] {
                     for previous in [None, Some(&pending)] {
                         for cached in [None, live.as_ref(), Some(&pending)] {

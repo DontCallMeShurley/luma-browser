@@ -305,7 +305,7 @@ pub struct Browser {
     startup_notice: Option<&'static str>,
     // Only one restored page can load before the first native UI snapshot.
     startup_event: Option<Event>,
-    shell_html: Option<(HSTRING, HSTRING)>,
+    shell_html: Option<engine::ShellDocument>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -315,7 +315,6 @@ impl Browser {
         testing: bool,
         loaded: profile::Opened,
     ) -> Outcome<Self> {
-        create(&env, frame.bar, 0)?;
         let mut app = Self {
             startup_notice: None,
             startup_event: None,
@@ -373,13 +372,7 @@ impl Browser {
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
-        let prepare = |html: &str| {
-            let (markup, script) = crate::shell::split_interface(html);
-            (
-                HSTRING::from(markup.as_str()),
-                HSTRING::from(script.as_str()),
-            )
-        };
+        let prepare = engine::ShellDocument::new;
         app.shell_html = Some(if app.memory_test {
             let script = include_str!("../bench/memory-shell.js");
             let shell =
@@ -431,11 +424,14 @@ impl Browser {
                 urls: vec![url.clone()],
             }))
         } else {
-            session::Snapshot::load(&self.dir, self.db.startup, self.test_origin.as_deref())
+            self.db
+                .startup_snapshot(&self.dir, self.test_origin.as_deref())
         };
         match initial {
             Ok(Some(s)) => {
-                self.last_session = Some(s.clone());
+                if self.db.startup != session::Startup::Pages {
+                    self.last_session = Some(s.clone());
+                }
                 if s.clean {
                     self.restore_pages(s);
                 } else {
@@ -556,7 +552,8 @@ impl Browser {
             return;
         }
         let t = self.active();
-        if !matches!(mode, SyncMode::Update(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
+        if !matches!(mode, SyncMode::Move { .. })
+            && !matches!(mode, SyncMode::Update(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
         {
             let _ = SetWindowTextW(
                 self.frame.hwnd,
@@ -656,7 +653,7 @@ impl Browser {
         self.tabs.insert(index, tab);
         // choose starts a controller for the new address. Publish the tab
         // once with its real URL so the shell never renders a temporary Home.
-        self.choose(id, true);
+        self.choose_with(id, true, SyncMode::Insert(index));
         Ok(())
     }
     unsafe fn navigate(&mut self, url: String) -> Outcome<()> {
@@ -717,10 +714,11 @@ impl Browser {
         }
         let t = self.tabs.remove(i);
         self.closed.push(&t.url);
+        let mode = SyncMode::Remove { index: i, id };
         if id == self.active {
-            self.choose(self.tabs[i.min(self.tabs.len() - 1)].id, true)
+            self.choose_with(self.tabs[i.min(self.tabs.len() - 1)].id, true, mode)
         } else {
-            self.sync()
+            self.sync_with(mode)
         }
     }
     fn password_panel(&self) {
@@ -803,8 +801,12 @@ impl Browser {
         let url = m["url"].as_str().unwrap_or("");
         let i = self.index(self.active).unwrap();
         match name {
+            "ready" if self.ready && self.testing => return Err("Duplicate shell ready".into()),
             "ready" if !self.ready => {
                 startup::mark("shell_ready");
+                if !self.testing {
+                    let _ = KillTimer(Some(self.frame.hwnd), 44);
+                }
                 self.ready = true;
                 self.send_locale();
                 if self.ui.as_ref().is_some_and(View::supports_memory_control) {
@@ -1054,13 +1056,30 @@ impl Browser {
                 }
             }
             "startup" => {
-                if let Ok(mode) = serde_json::from_value::<session::Startup>(m["value"].clone()) {
-                    self.db.startup = mode;
-                    if mode == session::Startup::New {
+                let pages = m["value"] == "pages";
+                let saved =
+                    profile::save_startup(&self.dir, &mut self.db, &m, self.test_origin.as_deref());
+                if let Ok(backup) = saved {
+                    if matches!(
+                        self.db.startup,
+                        session::Startup::New | session::Startup::Pages
+                    ) {
                         self.pending = None;
                     }
-                    self.save();
+                    if !backup {
+                        self.notify("Could not update the settings backup");
+                    }
                     self.sync();
+                } else if !pages {
+                    self.notify("Could not save the profile or update its backup");
+                }
+                if saved.is_ok() || !pages {
+                    self.library();
+                }
+                if pages {
+                    self.tell(
+                        json!({"kind":"startupResult","ok":saved.is_ok(),"error":saved.err()}),
+                    );
                 }
             }
             "restoreTabs" | "discardTabs" => {
@@ -1134,21 +1153,13 @@ impl Browser {
                     self.sync();
                 }
             }
-            "move" => {
-                if let (Some(a), Some(b)) =
-                    (self.index(id), m["to"].as_u64().and_then(|n| self.index(n)))
-                {
-                    tab_order::move_to(&mut self.tabs, a, b, |t| t.pinned);
-                    self.sync()
+            "move" | "moveLeft" | "moveRight" => {
+                if let Some((from, to)) = tab_order::move_single(&mut self.tabs, self.active, &m) {
+                    self.sync_with(SyncMode::Move { from, to });
                 }
             }
-            "moveLeft" | "moveRight" => {
-                let Some(anchor) = m.get("id").map_or(Some(self.active), Value::as_u64) else {
-                    return Ok(true);
-                };
-                if tab_order::move_one(&mut self.tabs, anchor, name == "moveRight", |t| {
-                    (t.id, t.pinned)
-                }) {
+            "moveMarked" => {
+                if tab_order::move_marked(&mut self.tabs, &m) {
                     self.sync();
                 }
             }
@@ -1341,7 +1352,11 @@ impl Browser {
                     self.tell(reply.message);
                 }
             }
-            "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
+            "saveBookmark"
+            | "saveAllBookmarks"
+            | "saveMarkedBookmarks"
+            | "renameFolder"
+            | "moveFolder" => {
                 let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);
                 match crate::profile::change_bookmarks(
                     &self.dir,
@@ -1526,7 +1541,11 @@ impl Browser {
         match e {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
-            Event::Timeout => return Err("The interface test timed out".into()),
+            Event::Timeout if self.testing => return Err("The interface test timed out".into()),
+            Event::Timeout if !self.ready => {
+                return Err("The interface did not start in time".into())
+            }
+            Event::Timeout => (), // A timer message can already be queued when ready arrives.
             Event::Resize => {
                 self.resize();
                 self.sync();
@@ -1548,10 +1567,13 @@ impl Browser {
             Event::Command(m) => return self.command(m),
             Event::Created(0, c) => {
                 let v = View::attach(c, 0, self.db.save_passwords)?;
-                let (markup, script) = self.shell_html.take().ok_or("Unexpected second shell")?;
+                let shell = self.shell_html.take().ok_or("Unexpected second shell")?;
                 self.ui = Some(v);
                 self.resize();
-                self.ui.as_ref().unwrap().load_interface(&markup, script)?;
+                let fallback = self.testing
+                    && self.benchmark_url.is_none()
+                    && std::env::args_os().any(|s| s == "--test-shell-fallback");
+                self.ui.as_ref().unwrap().load_interface(shell, fallback)?;
                 // Overlap the selected page's navigation with parsing the local UI.
                 // A crash prompt never creates a page until the user chooses Restore.
                 if matches!(self.startup_event, Some(Event::Created(..))) {

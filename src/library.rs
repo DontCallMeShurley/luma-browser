@@ -52,6 +52,8 @@ pub struct Library {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reduce_background_memory: bool,
     pub startup: crate::session::Startup,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub startup_pages: Vec<String>,
     pub accent: String,
     pub languages: Vec<String>,
     pub locale: crate::i18n::Locale,
@@ -78,6 +80,7 @@ impl Default for Library {
             save_passwords: false,
             reduce_background_memory: false,
             startup: crate::session::Startup::default(),
+            startup_pages: vec![],
             accent: String::new(),
             languages: vec![],
             locale: crate::i18n::Locale::default(),
@@ -104,6 +107,56 @@ impl Library {
             pins: profile.pins,
             ..profile.settings
         })
+    }
+
+    pub fn set_startup(
+        &mut self,
+        message: &serde_json::Value,
+        test_origin: Option<&str>,
+    ) -> Result<(), &'static str> {
+        use crate::session::{self, Startup};
+        let mode: Startup = serde_json::from_value(message["value"].clone())
+            .map_err(|_| "Invalid startup setting")?;
+        let pages = if mode == Startup::Pages {
+            let items = message["pages"]
+                .as_array()
+                .ok_or(session::PAGE_COUNT_ERROR)?;
+            session::startup_pages(
+                items.iter().map(|v| v.as_str().unwrap_or_default()),
+                test_origin,
+            )?
+        } else {
+            if message.get("pages").is_some() {
+                return Err("Invalid startup setting");
+            }
+            vec![]
+        };
+        self.startup_pages = pages;
+        self.startup = mode;
+        Ok(())
+    }
+
+    pub fn startup_snapshot(
+        &self,
+        dir: &Path,
+        test_origin: Option<&str>,
+    ) -> std::io::Result<Option<crate::session::Snapshot>> {
+        use crate::session::{self, Snapshot, Startup};
+        if self.startup != Startup::Pages {
+            return Snapshot::load(dir, self.startup, test_origin);
+        }
+        // Recheck stored settings before opening anything. Never persist a
+        // custom page list as browsing history or as a recovery snapshot.
+        let urls =
+            session::startup_pages(self.startup_pages.iter().map(String::as_str), test_origin)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        session::store(dir, None)?;
+        Ok(Some(Snapshot {
+            clean: true,
+            active: Some(0),
+            pinned: 0,
+            urls,
+        }))
     }
 
     // Migrate only built-in names. Preserve custom shortcut labels and all bookmarks.

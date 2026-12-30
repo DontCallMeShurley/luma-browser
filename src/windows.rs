@@ -150,7 +150,7 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
             "This profile is already open in Luma. Wait for the window to open or close.".into(),
         );
     };
-    let loaded = profile::open(dir)?;
+    let (mut loaded, backup) = profile::open_for_startup(dir)?;
     startup::mark("profile_ready");
     CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
     Frame::init_dpi();
@@ -158,9 +158,14 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
     let lang = Some(loaded.library.locale.web());
     let (env, frame) = environment(&dir.join("WebView2"), lang)?;
     let h = frame.hwnd;
-    if test {
-        SetTimer(Some(h), 44, 45000, None);
+    // Cancel the startup watchdog on ready. Smoke runs keep it until exit.
+    if SetTimer(Some(h), 44, 45000, None) == 0 {
+        return Err("Could not start the interface timer".into());
     }
+    // Start the shell controller while checking the recovery copy. Messages
+    // are dispatched only after the check, before the first profile change.
+    create(&env, frame.bar, 0)?;
+    backup.finish(dir, &mut loaded);
     let mut app = Browser::new(frame, env, dir, test, loaded)?;
     let mut msg = MSG::default();
     while GetMessageW(&mut msg, None, 0, 0).0 > 0 {

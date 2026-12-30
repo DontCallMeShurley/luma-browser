@@ -60,6 +60,45 @@ pub fn move_one<T>(
     true
 }
 
+fn index<T: Describe>(tabs: &[T], id: u64) -> Option<usize> {
+    tabs.iter().position(|t| t.describe().id == id)
+}
+
+fn drag_indices<T: Describe>(tabs: &[T], message: &Value) -> Option<(usize, usize)> {
+    let from = index(tabs, message["id"].as_u64()?)?;
+    let to = index(tabs, message["to"].as_u64()?)?;
+    (from != to && tabs[from].describe().pinned == tabs[to].describe().pinned).then_some((from, to))
+}
+
+/// Return the two original indices only when the move changed the order.
+pub fn move_single<T: Describe>(
+    tabs: &mut Vec<T>,
+    active: u64,
+    message: &Value,
+) -> Option<(usize, usize)> {
+    let right = match message["cmd"].as_str()? {
+        "move" => {
+            let (from, to) = drag_indices(tabs, message)?;
+            move_to(tabs, from, to, |t| t.describe().pinned);
+            return Some((from, to));
+        }
+        "moveLeft" => false,
+        "moveRight" => true,
+        _ => return None,
+    };
+    let anchor = message.get("id").map_or(Some(active), Value::as_u64)?;
+    let from = index(tabs, anchor)?;
+    let to = from.checked_add_signed(if right { 1 } else { -1 })?;
+    // Restrict the existing step operation to the adjacent pair to avoid
+    // looking up the same anchor twice across a large strip.
+    let pair = tabs.get_mut(from.min(to)..=from.max(to))?;
+    move_one(pair, anchor, right, |t| {
+        let row = t.describe();
+        (row.id, row.pinned)
+    })
+    .then_some((from, to))
+}
+
 /// Match only the fields shown by the shell, including the empty URL on Home.
 /// A single forward scan rejects missing, duplicated and reordered target IDs.
 fn marked<T: Describe>(tabs: &[T], message: &Value) -> Option<Vec<bool>> {
@@ -78,6 +117,66 @@ fn marked<T: Describe>(tabs: &[T], message: &Value) -> Option<Vec<bool>> {
         selected[i] = true;
     }
     Some(selected)
+}
+
+pub fn move_marked<T: Describe>(tabs: &mut Vec<T>, message: &Value) -> bool {
+    if message["cmd"] != "moveMarked" {
+        return false;
+    }
+    let Some(mut selected) = marked(tabs, message) else {
+        return false;
+    };
+    if let Some(direction) = message.get("direction") {
+        if message.get("id").is_some() || message.get("to").is_some() {
+            return false;
+        }
+        let right = match direction.as_str() {
+            Some("left") => false,
+            Some("right") => true,
+            _ => return false,
+        };
+        // Walk from the leading edge. Swapping the marks with their tabs
+        // lets every member of a movable run follow its neighbour once.
+        let n = tabs.len();
+        let mut changed = false;
+        for i in 1..n {
+            let (from, to) = if right {
+                (n - i - 1, n - i)
+            } else {
+                (i, i - 1)
+            };
+            if selected[from]
+                && !selected[to]
+                && tabs[from].describe().pinned == tabs[to].describe().pinned
+            {
+                tabs.swap(from, to);
+                selected.swap(from, to);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    let Some((from, to)) = drag_indices(tabs, message) else {
+        return false;
+    };
+    let pinned = tabs[to].describe().pinned;
+    if !selected[from]
+        || selected[to]
+        || tabs
+            .iter()
+            .zip(&selected)
+            .any(|(t, &marked)| marked && t.describe().pinned != pinned)
+    {
+        return false;
+    }
+    // Locate the unmarked destination in the remaining strip. A rightward
+    // drag lands after it, a leftward drag before it, even for split marks.
+    let at = selected[..to].iter().filter(|&&m| !m).count() + usize::from(from < to);
+    let count = selected.iter().filter(|&&m| m).count();
+    let group = remove_group(tabs, count, |i, _| selected[i]);
+    tabs.splice(at..at, group);
+    true
 }
 
 pub fn pin_marked<T: Describe>(
@@ -186,6 +285,145 @@ fn remove_group<T>(tabs: &mut Vec<T>, count: usize, target: impl Fn(usize, &T) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct Row {
+        id: u64,
+        pinned: bool,
+    }
+
+    impl Describe for Row {
+        fn describe(&self) -> crate::tab_state::Summary<'_> {
+            crate::tab_state::Summary {
+                id: self.id,
+                pinned: self.pinned,
+                title: "Home",
+                url: "",
+                busy: false,
+                sleeping: false,
+                mute: false,
+                icon: "",
+            }
+        }
+    }
+
+    // Reverse the IDs so the movement direction cannot be inferred from them.
+    fn strips() -> impl Iterator<Item = Vec<Row>> {
+        (1..=6).flat_map(|n| {
+            (0..=n).map(move |pins| {
+                (0..n)
+                    .map(|i| Row {
+                        id: (n - i) as u64,
+                        pinned: i < pins,
+                    })
+                    .collect()
+            })
+        })
+    }
+
+    #[test]
+    fn single_moves_report_original_indices_only_on_success() {
+        for rows in strips() {
+            for (from, source) in rows.iter().enumerate() {
+                for (to, target) in rows.iter().enumerate() {
+                    let mut expected = rows.clone();
+                    let moved = from != to && source.pinned == target.pinned;
+                    if moved {
+                        expected.remove(from);
+                        expected.insert(to, *source);
+                    }
+                    let mut commands = vec![json!({"cmd":"move","id":source.id,"to":target.id})];
+                    if from.abs_diff(to) == 1 {
+                        let cmd = if from < to { "moveRight" } else { "moveLeft" };
+                        commands.extend([json!({"cmd":cmd}), json!({"cmd":cmd,"id":source.id})]);
+                    }
+                    for message in commands {
+                        let mut tabs = rows.clone();
+                        assert_eq!(
+                            move_single(&mut tabs, source.id, &message),
+                            moved.then_some((from, to))
+                        );
+                        assert_eq!(tabs, expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_mark_pattern_moves_whole_runs_or_drops_in_display_order() {
+        for rows in strips() {
+            let n = rows.len();
+            for mask in 0..(1usize << n) {
+                let selected = |i: usize| mask & (1 << i) != 0;
+                let group: Vec<_> = (0..n).filter(|&i| selected(i)).map(|i| rows[i]).collect();
+                let targets: Vec<_> = group
+                    .iter()
+                    .map(|r| json!({"id":r.id, "pinned":r.pinned, "url":""}))
+                    .collect();
+                let check = |message: Value, expected: &[Row]| {
+                    let mut tabs = rows.clone();
+                    assert_eq!(
+                        move_marked(&mut tabs, &message),
+                        expected != rows.as_slice(),
+                        "{message}"
+                    );
+                    assert_eq!(tabs, expected, "{message}");
+                };
+                for direction in ["left", "right"] {
+                    // Reference result: rotate each original run with its
+                    // neighbouring gap, treating the pin boundary as an edge.
+                    let mut expected = rows.clone();
+                    let mut i = 0;
+                    while i < n {
+                        let start = i;
+                        i += 1;
+                        if !selected(start) {
+                            continue;
+                        }
+                        let pin = rows[start].pinned;
+                        while i < n && selected(i) && rows[i].pinned == pin {
+                            i += 1;
+                        }
+                        if direction == "left" && start > 0 && rows[start - 1].pinned == pin {
+                            expected[start - 1..i].rotate_left(1);
+                        } else if direction == "right" && i < n && rows[i].pinned == pin {
+                            expected[start..=i].rotate_right(1);
+                        }
+                    }
+                    check(
+                        json!({"cmd":"moveMarked","direction":direction,"targets":targets}),
+                        &expected,
+                    );
+                }
+                for (from, source) in rows.iter().enumerate() {
+                    for (to, target) in rows.iter().enumerate() {
+                        let mut expected = rows.clone();
+                        if selected(from)
+                            && !selected(to)
+                            && group.iter().all(|r| r.pinned == target.pinned)
+                        {
+                            expected.clear();
+                            for (i, row) in rows.iter().enumerate().filter(|(i, _)| !selected(*i)) {
+                                if i == to && from > to {
+                                    expected.extend_from_slice(&group);
+                                }
+                                expected.push(*row);
+                                if i == to && from < to {
+                                    expected.extend_from_slice(&group);
+                                }
+                            }
+                        }
+                        check(
+                            json!({"cmd":"moveMarked","id":source.id,"to":target.id,"targets":targets}),
+                            &expected,
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn new_tab_follows_the_anchor_or_the_last_pin() {

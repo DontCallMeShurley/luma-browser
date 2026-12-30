@@ -11,7 +11,20 @@ import navigation
 
 
 HERE = Path(__file__).resolve().parent
-PAGE = (HERE / "traversal.html").read_bytes()
+# Only these top-frame codes may leave the document or enter a benchmark report.
+REASON_CODES = (
+    "back-forward-cache-disabled", "broadcastchannel", "cache-control-no-store",
+    "cache-disabled", "cache-flushed", "cache-limit", "fetch", "internal-error",
+    "lock", "masked", "navigation-failure", "non-trivial-browsing-context-group",
+    "outstanding-network-request", "related-active-contents", "request-method-not-get",
+    "response-cache-control-no-store", "serviceworker-added", "serviceworker-claimed",
+    "serviceworker-messaged", "serviceworker-version-activated", "timeout",
+    "unload-handler", "unload-listener", "unspecified", "websocket", "webtransport",
+)
+REASON_LIMIT = 4
+PAGE = ((HERE / "traversal.html").read_bytes()
+        .replace(b"REASON_CODES", json.dumps(REASON_CODES).encode("ascii"))
+        .replace(b"REASON_LIMIT", str(REASON_LIMIT).encode("ascii")))
 PAGES = [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4]
 PATHS = [f"/step/{i}" if i else "/" for i in PAGES] + ["/finish"]
 LIMITS = (
@@ -19,11 +32,30 @@ LIMITS = (
     "four times. Each interval includes a sessionStorage timestamp handoff and ends at "
     "verified layout after pageshow and font readiness. Documents allow private caching for two minutes. "
     "Restores use pageshow.persisted. Other traversals must report back_forward. "
+    "After timing, misses record up to four top-frame notRestoredReasons codes "
+    "(unknown codes become other). These diagnostics never determine restores. "
     "Settling, layout reporting and Luma shell/history confirmation waits are outside the timer. "
     "Hidden Luma and headless Chrome measure neither native button input nor presentation. "
     "Each process uses a fresh profile. Eight correlated timings give one median per process "
     "and one per direction. Restore counts sum measured launches only."
 )
+
+
+def restore_diagnostic(restored, value):
+    # A restored document can retain the original navigation entry's stale reasons.
+    reasons = []
+    if restored:
+        status = "restored"
+    elif value == "unsupported":
+        status = "unsupported"
+    elif value is None:
+        status = "null"
+    elif isinstance(value, list):
+        status = "reported" if value else "empty"
+        reasons = [code if code in REASON_CODES else "other" for code in value[:REASON_LIMIT]]
+    else:
+        status = "unavailable"
+    return dict(status=status, reasons=reasons)
 
 
 class Sequence(navigation.Sequence):
@@ -34,6 +66,7 @@ class Sequence(navigation.Sequence):
         self.restored = []
         self.fetched = []
         self.types = []
+        self.diagnostics = []
 
     def page(self, path):
         self.claim("GET " + path)
@@ -98,6 +131,7 @@ class Sequence(navigation.Sequence):
                 self.restored.append(restored)
                 self.fetched.append(fetched)
                 self.types.append(kind)
+                self.diagnostics.append(restore_diagnostic(restored, data.get("notRestoredReasons", "unavailable")))
         if step < 5:
             self.keys.append(key)
         self.origins[page] = origin
@@ -143,7 +177,8 @@ class Handler(navigation.Handler):
 def run(name, exe, sample):
     seq = Sequence()
     sample.update(traversal_ms=seq.timings, restored=seq.restored, fetched=seq.fetched,
-                  navigation_type=seq.types, extra_wait_ms=seq.extra_waits)
+                  navigation_type=seq.types, extra_wait_ms=seq.extra_waits,
+                  not_restored_reasons=seq.diagnostics)
     navigation.launch(name, exe, sample, seq, Handler, "--benchmark-traversal")
     sample.update(median_ms=median(seq.timings), back_median_ms=median(seq.timings[:4]),
                   forward_median_ms=median(seq.timings[4:]), restores=sum(seq.restored),

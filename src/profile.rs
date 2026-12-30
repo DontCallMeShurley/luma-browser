@@ -110,23 +110,42 @@ fn snapshot(dir: &Path, library: &Library, primary: &[u8]) -> io::Result<()> {
 }
 
 pub fn open(dir: &Path) -> io::Result<Opened> {
+    let (mut loaded, backup) = open_for_startup(dir)?;
+    backup.finish(dir, &mut loaded);
+    Ok(loaded)
+}
+
+/// Finish on the same locked profile before using recovery_ready or changing
+/// the library. Only a successfully decoded primary needs a backup check.
+#[must_use]
+pub struct StartupBackup {
+    pending: bool,
+}
+
+impl StartupBackup {
+    pub fn finish(self, dir: &Path, loaded: &mut Opened) {
+        if self.pending {
+            let library = &loaded.library;
+            loaded.recovery_ready = serde_json::to_vec(library)
+                .is_ok_and(|bytes| snapshot(dir, library, &bytes).is_ok());
+        }
+    }
+}
+
+pub fn open_for_startup(dir: &Path) -> io::Result<(Opened, StartupBackup)> {
     let path = dir.join(PRIMARY);
     let backup = dir.join(BACKUP);
-    match load(&path) {
-        Ok(library) => {
-            let recovery_ready = serde_json::to_vec(&library)
-                .is_ok_and(|bytes| snapshot(dir, &library, &bytes).is_ok());
-            Ok(Opened {
-                library,
-                recovered: false,
-                recovery_ready,
-            })
-        }
-        Err(e) if e.kind() == io::ErrorKind::NotFound && !backup.try_exists()? => Ok(Opened {
+    let loaded = match load(&path) {
+        Ok(library) => Opened {
+            library,
+            recovered: false,
+            recovery_ready: false,
+        },
+        Err(e) if e.kind() == io::ErrorKind::NotFound && !backup.try_exists()? => Opened {
             library: Library::default(),
             recovered: false,
             recovery_ready: true,
-        }),
+        },
         Err(e)
             if matches!(
                 e.kind(),
@@ -141,14 +160,18 @@ pub fn open(dir: &Path) -> io::Result<Opened> {
                 atomic_write(&temporary(dir, "damaged"), &original)?;
             }
             atomic_write(&path, &serde_json::to_vec(&library)?)?;
-            Ok(Opened {
+            Opened {
                 library,
                 recovered: true,
                 recovery_ready: true,
-            })
+            }
         }
-        Err(e) => Err(e),
-    }
+        Err(e) => return Err(e),
+    };
+    let check = StartupBackup {
+        pending: !loaded.recovery_ready,
+    };
+    Ok((loaded, check))
 }
 
 fn write_primary(dir: &Path, library: &Library) -> io::Result<Vec<u8>> {
@@ -160,6 +183,23 @@ fn write_primary(dir: &Path, library: &Library) -> io::Result<Vec<u8>> {
 pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
     let primary = write_primary(dir, library)?;
     snapshot(dir, library, &primary)
+}
+
+/// Roll back only if the primary failed. A stale recovery copy is reported
+/// separately so the UI can still reflect the setting that will take effect.
+pub fn save_startup(
+    dir: &Path,
+    library: &mut Library,
+    message: &serde_json::Value,
+    test_origin: Option<&str>,
+) -> Result<bool, &'static str> {
+    let prior = (library.startup, library.startup_pages.clone());
+    library.set_startup(message, test_origin)?;
+    let Ok(bytes) = write_primary(dir, library) else {
+        (library.startup, library.startup_pages) = prior;
+        return Err("Could not save startup pages.");
+    };
+    Ok(snapshot(dir, library, &bytes).is_ok())
 }
 
 pub struct RemovedHistory {
@@ -259,6 +299,104 @@ pub(crate) mod tests {
     use super::*;
     use crate::library::Link;
     use serde_json::json;
+
+    #[test]
+    fn startup_pages_are_canonical_ordered_and_separate_from_recovery() {
+        use crate::session::{Snapshot, Startup};
+        let dir = Temp::new();
+        let mut db = Library::default();
+        let sites =
+            json!({"value":"pages", "pages":["https://ONE.example"," https://two.example/blog "]});
+        assert_eq!(save_startup(&dir.0, &mut db, &sites, None), Ok(true));
+        let restored = open(&dir.0).unwrap().library;
+        assert_eq!(restored.startup, Startup::Pages);
+        let temp = Snapshot {
+            clean: false,
+            pinned: 1,
+            active: Some(0),
+            urls: vec!["https://prior.example/".into()],
+        };
+        crate::session::store(&dir.0, Some(&temp)).unwrap();
+        let pages = restored.startup_snapshot(&dir.0, None).unwrap().unwrap();
+        assert_eq!(
+            pages.urls,
+            ["https://one.example/", "https://two.example/blog"]
+        );
+        assert_eq!(
+            (pages.clean, pages.active, pages.pinned),
+            (true, Some(0), 0)
+        );
+        assert!(Snapshot::load(&dir.0, Startup::Continue, None)
+            .unwrap()
+            .is_none());
+        assert!(restored.history.is_empty());
+        for entry in [
+            json!([]),
+            json!(["https://one.example/", "https://ONE.example"]),
+            json!([5]),
+            json!(["https://two.example/", "http://one.example/"]),
+            json!(["https://login.example/"]),
+            json!(["https://u:p@one.example/"]),
+            json!(["https://@one.example/"]),
+            json!(["https:///one.example/"]),
+            json!(["https://one.example/?s=token"]),
+            json!(["https://one.example/#section"]),
+            json!(["https://127.0.0.1/"]),
+            json!(["https://example.org/signin"]),
+            json!(["https://example.org/a\\b"]),
+            json!((0..17)
+                .map(|i| format!("https://one.example/{i}"))
+                .collect::<Vec<_>>()),
+        ] {
+            assert!(
+                save_startup(
+                    &dir.0,
+                    &mut db,
+                    &json!({"value":"pages","pages":entry}),
+                    None
+                )
+                .is_err(),
+                "{entry:?}"
+            );
+            assert_eq!(db.startup_pages, pages.urls);
+        }
+        assert_eq!(open(&dir.0).unwrap().library.startup_pages, pages.urls);
+        db.startup_pages.push("https://one.example/?unsafe".into());
+        assert!(db.startup_snapshot(&dir.0, None).is_err());
+        assert_eq!(
+            save_startup(&dir.0, &mut db, &json!({"value":"new"}), None),
+            Ok(true)
+        );
+        assert!(open(&dir.0).unwrap().library.startup_pages.is_empty());
+        for file in [PRIMARY, BACKUP] {
+            assert!(!fs::read_to_string(dir.0.join(file))
+                .unwrap()
+                .contains("one.example"));
+        }
+    }
+
+    #[test]
+    fn startup_settings_roll_back_only_before_primary_commit() {
+        use crate::session::Startup;
+        let dir = Temp::new();
+        let mut db = Library::default();
+        let sites = json!({"value":"pages","pages":["https://work.example/"]});
+        let primary = dir.0.join(PRIMARY);
+        fs::create_dir(&primary).unwrap();
+        assert!(save_startup(&dir.0, &mut db, &sites, None).is_err());
+        assert_eq!(db.startup, Startup::New);
+        assert!(db.startup_pages.is_empty());
+        fs::remove_dir(&primary).unwrap();
+        fs::create_dir(dir.0.join(BACKUP)).unwrap();
+        assert_eq!(save_startup(&dir.0, &mut db, &sites, None), Ok(false));
+        assert_eq!(db.startup, Startup::Pages);
+        assert_eq!(
+            Library::from_profile(&fs::read_to_string(primary).unwrap())
+                .unwrap()
+                .startup_pages,
+            ["https://work.example/"]
+        );
+    }
 
     #[test]
     fn filtered_history_is_atomic_and_keeps_unrelated_entries() {
@@ -468,6 +606,37 @@ pub(crate) mod tests {
         assert_recovery(&tmp.0, &db);
     }
 
+    #[test]
+    fn reordering_folders_survives_reload_and_rolls_back_on_write_failure() {
+        let tmp = Temp::new();
+        let mut db = Library::default();
+        let mut a = Link::new("First", "https://example.org/1");
+        a.folders = vec!["Work".into()];
+        let mut b = Link::new("Second", "https://example.org/2");
+        b.folders = vec!["Read".into(), "Later".into()];
+        let mut c = Link::new("Third", "https://example.org/3");
+        c.folders = vec!["Read".into()];
+        db.stars = vec![a, b, c];
+        db.visit(Link::new("Private", "https://history.invalid/"));
+        db.save(&tmp.0).unwrap();
+        let old = json!(db);
+        let m = json!({"cmd":"moveFolder","revision":9,"count":2,"direction":"up",
+            "neighbor":"Work","folder":{"group":"bookmark_bar","folders":["Read"]}});
+        let primary = tmp.0.join(PRIMARY);
+        assert!(change_bookmarks(&tmp.0, &mut db, 10, &m, []).is_err());
+        assert!(change_bookmarks(&primary, &mut db, 9, &m, []).is_err());
+        assert_eq!(json!(db), old);
+        assert_eq!(json!(load(&primary).unwrap()), old);
+        assert_recovery(&tmp.0, &db);
+
+        assert_eq!(change_bookmarks(&tmp.0, &mut db, 9, &m, []), Ok((2, true)));
+        let stars = &old["stars"];
+        assert_eq!(json!(db.stars), json!([stars[1], stars[2], stars[0]]));
+        assert_eq!(json!(db.history), old["history"]);
+        assert_eq!(json!(open(&tmp.0).unwrap().library), json!(db));
+        assert_recovery(&tmp.0, &db);
+    }
+
     pub(crate) struct Temp(pub(crate) PathBuf);
     impl Temp {
         pub(crate) fn new() -> Self {
@@ -496,6 +665,77 @@ pub(crate) mod tests {
         drop(first);
         assert!(acquire(&tmp.0).unwrap().is_some());
     }
+
+    #[test]
+    fn startup_checks_a_valid_primary_only_at_finish_and_matches_open() {
+        let tmp = Temp::new();
+        let _owner = acquire(&tmp.0).unwrap().unwrap();
+        let primary = tmp.0.join(PRIMARY);
+        let backup = tmp.0.join(BACKUP);
+        let bytes =
+            br#"{"pins":[],"history":[{"title":"Private"}],"stars":[{"title":"Keep"}],"future":1}"#;
+        fs::write(&primary, bytes).unwrap();
+        fs::write(&backup, b"stale").unwrap();
+        let (mut loaded, check) = open_for_startup(&tmp.0).unwrap();
+        assert!(!loaded.recovered && !loaded.recovery_ready);
+        assert_eq!(loaded.library.history[0].title, "Private");
+        assert_eq!(fs::read(&backup).unwrap(), b"stale");
+        assert!(acquire(&tmp.0).unwrap().is_none());
+        check.finish(&tmp.0, &mut loaded);
+        assert!(loaded.recovery_ready);
+        assert_recovery(&tmp.0, &loaded.library);
+        let repaired = fs::read(&backup).unwrap();
+
+        fs::remove_file(&backup).unwrap();
+        let regular = open(&tmp.0).unwrap();
+        assert!(regular.recovery_ready && !regular.recovered);
+        assert_eq!(json!(regular.library), json!(loaded.library));
+        assert_eq!(fs::read(&backup).unwrap(), repaired);
+        assert_eq!(fs::read(&primary).unwrap(), bytes);
+    }
+
+    #[test]
+    fn startup_defaults_and_recovery_finish_before_controller_creation() {
+        let tmp = Temp::new();
+        let primary = tmp.0.join(PRIMARY);
+        let backup = tmp.0.join(BACKUP);
+        let (mut fresh, check) = open_for_startup(&tmp.0).unwrap();
+        assert!(fresh.recovery_ready && !fresh.recovered);
+        check.finish(&tmp.0, &mut fresh);
+        assert!(!primary.exists() && !backup.exists());
+
+        fs::write(&primary, b"{").unwrap();
+        assert!(open_for_startup(&tmp.0).is_err());
+        assert_eq!(fs::read(&primary).unwrap(), b"{");
+        let saved = br#"{"stars":[{"title":"Keep"}],"pins":[],"history":[]}"#;
+        fs::write(&backup, saved).unwrap();
+        for missing in [false, true] {
+            if missing {
+                fs::remove_file(&primary).unwrap();
+            }
+            let (mut restored, check) = open_for_startup(&tmp.0).unwrap();
+            assert!(restored.recovered && restored.recovery_ready);
+            assert_eq!(load(&primary).unwrap().stars[0].title, "Keep");
+            check.finish(&tmp.0, &mut restored);
+            assert_eq!(fs::read(&backup).unwrap(), saved);
+        }
+    }
+
+    #[test]
+    fn startup_backup_failure_preserves_the_primary_and_reports_the_warning() {
+        let tmp = Temp::new();
+        let bytes = write_primary(&tmp.0, &Library::default()).unwrap();
+        let backup = tmp.0.join(BACKUP);
+        fs::create_dir(&backup).unwrap();
+        let (mut loaded, check) = open_for_startup(&tmp.0).unwrap();
+        check.finish(&tmp.0, &mut loaded);
+        assert!(!loaded.recovered && !loaded.recovery_ready);
+        assert!(!open(&tmp.0).unwrap().recovery_ready);
+        assert_eq!(fs::read(tmp.0.join(PRIMARY)).unwrap(), bytes);
+        fs::remove_dir(&backup).unwrap();
+        assert!(open(&tmp.0).unwrap().recovery_ready);
+    }
+
     #[test]
     fn broken_profile_is_never_overwritten_without_backup() {
         let tmp = Temp::new();

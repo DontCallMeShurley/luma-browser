@@ -90,7 +90,133 @@ fn sender(navigation: &Rc<Cell<Navigation>>) -> impl Fn(Event) + 'static {
     move |event| post_from(event, Some(source.clone()))
 }
 
+/// Only the shell controller has a gate. No page can acquire one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ShellPhase {
+    Initial,
+    Fallback,
+    Loading(u64),
+    Running,
+}
+
+impl ShellPhase {
+    fn allow_navigation(gate: &Cell<Self>, id: u64, url: &str, redirect: bool) -> bool {
+        if gate.get() != Self::Fallback || redirect {
+            return false;
+        }
+        // Some runtimes report the encoded document in NavigationStarting.
+        // The smoke and benchmark drivers change only the separate script.
+        if url != "about:blank" {
+            use base64::{engine::general_purpose::STANDARD, Engine};
+            let Some(data) = url.strip_prefix("data:text/html;charset=utf-8;base64,") else {
+                return false;
+            };
+            let (markup, _) = crate::shell::split_interface(crate::shell::interface_html());
+            if data != STANDARD.encode(markup) {
+                return false;
+            }
+        }
+        gate.set(Self::Loading(id));
+        true
+    }
+}
+
+pub struct ShellDocument {
+    bootstrap: HSTRING,
+    markup: HSTRING,
+    script: HSTRING,
+}
+
+impl ShellDocument {
+    pub fn new(html: &str) -> Self {
+        let (markup, script) = crate::shell::split_interface(html);
+        // Only static embedded markup enters the first call. If the initial
+        // document isn't usable, no application code or messages have run.
+        let quoted = serde_json::to_string(&markup).expect("Embedded shell markup");
+        let bootstrap = format!(
+            r#"(() => {{
+            if (top !== self || location.href !== "about:blank" || document.body?.children.length) return false;
+            document.open();
+            document.write({quoted});
+            document.close();
+            return document.compatMode === "CSS1Compat" &&
+                !!document.getElementById("tabs") && !!document.getElementById("address") &&
+                typeof window.chrome?.webview?.postMessage === "function" &&
+                typeof window.chrome?.webview?.addEventListener === "function";
+        }})()"#
+        );
+        Self {
+            bootstrap: HSTRING::from(bootstrap.as_str()),
+            markup: HSTRING::from(markup.as_str()),
+            script: HSTRING::from(script.as_str()),
+        }
+    }
+}
+
+fn shell_error() {
+    post(Event::Error(
+        0,
+        "Could not initialize the local interface".into(),
+    ));
+}
+
+// Never fall back or retry once the application script has been submitted.
+unsafe fn start_shell(web: &ICoreWebView2, gate: &Cell<ShellPhase>, script: &HSTRING) {
+    if read_str(|s| web.Source(s)) != "about:blank" {
+        return shell_error();
+    }
+    if gate.replace(ShellPhase::Running) == ShellPhase::Running {
+        return;
+    }
+    let done = ExecuteScriptCompletedHandler::create(Box::new(|result, value| {
+        if result.is_err() || value != "true" {
+            shell_error();
+        }
+        Ok(())
+    }));
+    if web.ExecuteScript(script, &done).is_err() {
+        shell_error();
+    }
+}
+
+// Older runtimes may not have a usable initial document. Allow just one
+// host-initiated local navigation and match its completion by navigation ID.
+unsafe fn fallback_shell(
+    web: &ICoreWebView2,
+    gate: Rc<Cell<ShellPhase>>,
+    doc: &ShellDocument,
+) -> windows::core::Result<()> {
+    if gate.get() != ShellPhase::Initial {
+        return Ok(());
+    }
+    gate.set(ShellPhase::Fallback);
+    trace("Shell fallback");
+    let pending = Cell::new(Some(doc.script.clone()));
+    let mut token = 0;
+    web.add_NavigationCompleted(
+        &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut id = 0;
+            args.NavigationId(&mut id)?;
+            if gate.get() != ShellPhase::Loading(id) {
+                return Ok(());
+            }
+            if let Some(script) = pending.take() {
+                if let Some(web) = sender.filter(|_| read_bit(|ok| args.IsSuccess(ok))) {
+                    start_shell(&web, &gate, &script);
+                } else {
+                    shell_error();
+                }
+            }
+            Ok(())
+        })),
+        &mut token,
+    )?;
+    web.NavigateToString(&doc.markup)
+}
+
 pub struct View {
+    shell: Option<Rc<Cell<ShellPhase>>>,
     visibility: Applied<bool>,
     reduced_memory: Applied<bool>,
     bounds: Applied<RECT>,
@@ -288,18 +414,22 @@ impl View {
             })),
             &mut token,
         )?;
-        let initial = std::cell::Cell::new(true);
+        let shell = (id == 0).then(|| Rc::new(Cell::new(ShellPhase::Initial)));
+        let guard = shell.clone();
         let starting = Rc::downgrade(&navigation);
         web.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
                     let url = read_str(|s| a.Uri(s));
-                    if id == 0 {
-                        trace("UI navigate");
-                        if !initial.replace(false)
-                            || !(url == "about:blank"
-                                || url.starts_with("data:text/html;charset=utf-8;base64,"))
-                        {
+                    if let Some(gate) = &guard {
+                        let mut nav = 0;
+                        a.NavigationId(&mut nav)?;
+                        if !ShellPhase::allow_navigation(
+                            gate,
+                            nav,
+                            &url,
+                            read_bit(|b| a.IsRedirected(b)),
+                        ) {
                             a.SetCancel(true)?;
                         }
                     } else if safe_url(&url).is_none() && url != "about:blank" {
@@ -315,7 +445,7 @@ impl View {
             })),
             &mut token,
         )?;
-        if id == 0 {
+        if let Some(phase) = shell.clone() {
             settings.SetAreDevToolsEnabled(false)?;
             settings.SetAreDefaultContextMenusEnabled(false)?;
             settings.SetIsStatusBarEnabled(false)?;
@@ -330,7 +460,9 @@ impl View {
             web.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(a) = args {
-                        if read_str(|s| a.Source(s)) != "about:blank" {
+                        if phase.get() != ShellPhase::Running
+                            || read_str(|s| a.Source(s)) != "about:blank"
+                        {
                             return Ok(());
                         }
                         let msg = read_str(|s| a.WebMessageAsJson(s));
@@ -435,6 +567,7 @@ impl View {
             }
         }
         Ok(Self {
+            shell,
             web,
             ctl,
             navigation,
@@ -449,45 +582,41 @@ impl View {
         matches!(self.navigation.get(), Navigation::Succeeded(_))
             && read_str(|s| self.web.Source(s)) == url
     }
-    /// Only the shell controller calls this. Its navigation guard permits one
-    /// local document. Never replay the script on another navigation.
     pub unsafe fn load_interface(
         &self,
-        markup: &HSTRING,
-        script: HSTRING,
+        doc: ShellDocument,
+        force_fallback: bool,
     ) -> windows::core::Result<()> {
-        let pending = Cell::new(Some(script));
-        let mut token = 0;
-        self.web.add_NavigationCompleted(
-            &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
-                let Some(script) = pending.take() else {
-                    return Ok(());
-                };
-                let success = args.is_some_and(|args| read_bit(|ok| args.IsSuccess(ok)));
-                let Some(web) =
-                    sender.filter(|web| success && read_str(|s| web.Source(s)) == "about:blank")
-                else {
-                    post(Event::Error(0, "Could not load the local interface".into()));
-                    return Ok(());
-                };
-                let complete = ExecuteScriptCompletedHandler::create(Box::new(|result, value| {
-                    if result.is_err() || value != "true" {
-                        post(Event::Error(
-                            0,
-                            "Could not initialize the local interface".into(),
-                        ));
-                    }
-                    Ok(())
-                }));
-                if let Err(error) = web.ExecuteScript(&script, &complete) {
-                    post(Event::Error(0, error.to_string()));
-                }
-                Ok(())
-            })),
-            &mut token,
-        )?;
+        let gate = self
+            .shell
+            .as_ref()
+            .expect("Only the shell loads local markup");
         startup::mark("shell_nav");
-        self.web.NavigateToString(markup)
+        let doc = Rc::new(doc);
+        let web = self.web.clone();
+        let phase = gate.clone();
+        let data = doc.clone();
+        let done = ExecuteScriptCompletedHandler::create(Box::new(move |result, value| {
+            if phase.get() == ShellPhase::Initial {
+                if result.is_ok() && value == "true" && read_str(|s| web.Source(s)) == "about:blank"
+                {
+                    trace("Shell initial");
+                    start_shell(&web, &phase, &data.script);
+                } else if fallback_shell(&web, phase.clone(), &data).is_err() {
+                    shell_error();
+                }
+            }
+            Ok(())
+        }));
+        let bootstrap = if force_fallback {
+            w!("false")
+        } else {
+            PCWSTR(doc.bootstrap.as_ptr())
+        };
+        if self.web.ExecuteScript(bootstrap, &done).is_err() {
+            fallback_shell(&self.web, gate.clone(), &doc)?;
+        }
+        Ok(())
     }
     pub fn navigation_error(&self, id: u64) {
         sender(&self.navigation)(Event::Error(id, "Address unavailable".into()));
@@ -579,6 +708,54 @@ impl View {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn shell_navigation_is_closed_except_for_a_single_local_fallback() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let (markup, _) = crate::shell::split_interface(crate::shell::interface_html());
+        let data = format!(
+            "data:text/html;charset=utf-8;base64,{}",
+            STANDARD.encode(markup)
+        );
+        for uri in ["about:blank", &data] {
+            let gate = Cell::new(ShellPhase::Initial);
+            let attempt =
+                |id, url, redirect| ShellPhase::allow_navigation(&gate, id, url, redirect);
+            assert!(!attempt(5, uri, false));
+            gate.set(ShellPhase::Fallback);
+            for bad in [
+                "https://example.org",
+                "about:blank#new",
+                "data:text/plain,abc",
+                "data:text/html;charset=utf-8;base64,Zm9v",
+            ] {
+                assert!(!attempt(6, bad, false));
+            }
+            assert!(!attempt(7, uri, true));
+            assert!(attempt(8, uri, false));
+            assert!(!attempt(9, uri, false));
+            assert_eq!(gate.get(), ShellPhase::Loading(8));
+            gate.set(ShellPhase::Running);
+            assert!(!attempt(10, uri, false));
+        }
+    }
+
+    #[test]
+    fn first_document_cannot_start_the_application() {
+        for html in [crate::shell::interface_html(), &crate::shell::smoke_html()] {
+            let doc = ShellDocument::new(html);
+            let setup = doc.bootstrap.to_string_lossy();
+            let (_, tail) = setup.split_once("document.write(").unwrap();
+            let (json, _) = tail.split_once(");\n            document.close()").unwrap();
+            assert_eq!(
+                serde_json::from_str::<String>(json).unwrap(),
+                doc.markup.to_string_lossy()
+            );
+            assert!(!setup.contains("<script") && !setup.contains("send("));
+            assert!(setup.contains("script-src 'none'"));
+            assert!(doc.script.to_string_lossy().contains("send(\"ready\")"));
+        }
+    }
 
     fn token(view: &Rc<Cell<Navigation>>, id: u64) -> NavigationToken {
         NavigationToken::new(&Rc::downgrade(view), id)

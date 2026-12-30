@@ -65,25 +65,32 @@ try {
     if($LASTEXITCODE){throw 'Build failed'}
     $exe = Join-Path $env:CARGO_TARGET_DIR 'release\luma.exe'
     if($Test -or $Online){
-        $options = @('--self-test')
-        if($Online){$options += '--online-test'}
-        # Windows can recycle a PID while a previous test's files still exist.
-        $sandbox = Join-Path ([IO.Path]::GetTempPath()) ("LumaTest-" + [guid]::NewGuid().ToString("N"))
-        [void][IO.Directory]::CreateDirectory($sandbox)
-        $previousTemp = $env:TEMP
-        $previousTmp = $env:TMP
-        try {
-            $env:TEMP = $env:TMP = $sandbox
-            $proc = Start-Process -FilePath $exe -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
-        } finally {
-            $env:TEMP = $previousTemp
-            $env:TMP = $previousTmp
+        # Exercise the initial document and force a pre-script fallback.
+        foreach($fallback in $false,$true){
+            $options = @('--self-test')
+            if($fallback){$options += '--test-shell-fallback'}
+            elseif($Online){$options += '--online-test'}
+            # Windows can recycle a PID while a previous test's files still exist.
+            $sandbox = Join-Path ([IO.Path]::GetTempPath()) ("LumaTest-" + [guid]::NewGuid().ToString("N"))
+            [void][IO.Directory]::CreateDirectory($sandbox)
+            $previousTemp = $env:TEMP
+            $previousTmp = $env:TMP
+            try {
+                $env:TEMP = $env:TMP = $sandbox
+                $proc = Start-Process -FilePath $exe -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+            } finally {
+                $env:TEMP = $previousTemp
+                $env:TMP = $previousTmp
+            }
+            $dir = Join-Path $sandbox "LumaCheck-$($proc.Id)"
+            if($proc.ExitCode){throw "Test failed. See $dir"}
+            $result = Get-Content -Raw -LiteralPath "$dir\result.json" | ConvertFrom-Json
+            if(-not $result.ok){throw "Test failed. See $dir"}
+            $path = if($fallback){'Shell fallback'}else{'Shell initial'}
+            $starts = @(Get-Content -LiteralPath "$dir\trace.txt" | Where-Object { $_ -in 'Shell fallback','Shell initial' })
+            if($starts.Count -ne 1 -or $starts[0] -ne $path){throw "Unexpected startup path. See $dir"}
+            Write-Output "$($result.passed.Count) checks passed. $path. See $dir"
         }
-        $dir = Join-Path $sandbox "LumaCheck-$($proc.Id)"
-        if($proc.ExitCode){throw "Test failed. See $dir"}
-        $result = Get-Content -Raw -LiteralPath "$dir\result.json" | ConvertFrom-Json
-        if(-not $result.ok){throw "Test failed. See $dir"}
-        Write-Output "$($result.passed.Count) checks passed. See $dir"
     }
     if($Package){
         & (Join-Path $PSScriptRoot 'scripts\package.ps1') -Exe $exe

@@ -12,6 +12,23 @@
 const run = "RUN_TOKEN";
 const link = document.querySelector("a");
 
+function restoreReasons(nav) {
+  try {
+    const details = nav.notRestoredReasons;
+    if (details === undefined) return "unsupported";
+    if (details === null) return null;
+    const reasons = details.reasons;
+    if (!Array.isArray(reasons)) return "unavailable";
+    const allowed = REASON_CODES;
+    return reasons.slice(0, REASON_LIMIT).map(item => {
+      const code = typeof item === "string" ? item : item?.reason;
+      return allowed.includes(code) ? code : "other";
+    });
+  } catch {
+    return "unavailable";
+  }
+}
+
 // A restored document fires pageshow again, without another load or script evaluation.
 addEventListener("pageshow", async event => {
   await document.fonts.ready;
@@ -26,6 +43,7 @@ addEventListener("pageshow", async event => {
       prior: sessionStorage.getItem("handoff"), key: entry?.key, index: entry?.index,
       length: history.length, restored: event.persisted, type: nav.type,
       origin: performance.timeOrigin, elapsed, loaded: nav.loadEventStart,
+      notRestoredReasons: !event.persisted && nav.type === "back_forward" ? restoreReasons(nav) : undefined,
       valid: event.isTrusted && window === top && entry?.url === location.href &&
         document.readyState === "complete" && document.fonts.status === "loaded" &&
         rect.width === 320 && rect.height === 32 && rect.left >= 0 && rect.top >= 0 &&

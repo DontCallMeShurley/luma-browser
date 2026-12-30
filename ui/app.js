@@ -170,6 +170,17 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
 // A versioned snapshot can serve many selections. Index long strips once,
 // keeping the small and legacy snapshots on the allocation-free path.
 let tabPositions = null;
+function indexTabs(tabs, start = 0) {
+  if (tabs.length <= 128) {
+    tabPositions = null;
+    return;
+  }
+  if (!tabPositions) {
+    tabPositions = new Map();
+    start = 0;
+  }
+  for (let i = start; i < tabs.length; i++) tabPositions.set(tabs[i].id, i);
+}
 function tabIndex(id, tabs = state.tabs) {
   if (tabPositions && tabs === state.tabs) return tabPositions.get(id) ?? -1;
   return tabs.findIndex(t => t.id === id);
@@ -526,6 +537,9 @@ function paintMark(node, marked) {
 }
 function drawMarks() {
   for (const [id, node] of tabNodes) paintMark(node, markedTabs.has(id));
+  reportMarks();
+}
+function reportMarks() {
   $("#markStatus").textContent = markedTabs.size ? tr("Tabs marked: {count}", {count:markedTabs.size}) : "";
 }
 function clearMarks() {
@@ -559,6 +573,12 @@ function reconcileMarks() {
 }
 let strip = null;
 
+function updateTabTotal(node) {
+  if (node.total !== strip.count) {
+    node.total = strip.count;
+    node.setAttribute("aria-setsize", strip.count);
+  }
+}
 function updateTab(tab, index) {
   let node = tabNodes.get(tab.id);
   if (!node) {
@@ -595,10 +615,7 @@ function updateTab(tab, index) {
     node.ordinal = index;
     node.setAttribute("aria-posinset", index + 1);
   }
-  if (node.total !== strip.count) {
-    node.total = strip.count;
-    node.setAttribute("aria-setsize", strip.count);
-  }
+  updateTabTotal(node);
   const left = strip.windowed ? tabLeft(index) : null;
   if (node.position !== left) {
     node.position = left;
@@ -661,17 +678,29 @@ function renderStrip(reveal = -1) {
     next = node.nextElementSibling;
   }
 }
-function refreshTabs(selection) {
+function refreshTabs(selection, change, first) {
   if (dragging) return;
   const { tabs, active } = state;
   const count = tabs.length, windowed = count > 128;
   const selected = tabIndex(active);
-  let pinned = selection && strip?.tabs === tabs ? strip.pinned : 0;
+  let pinned = (selection || change) && strip?.tabs === tabs ? strip.pinned : 0;
+  if (change?.kind === "tabRemoved" && change.index < pinned) pinned--;
   while (pinned < count && tabs[pinned].pinned) pinned++;
   const switched = strip?.active !== active;
   const moved = switched || selected !== strip.selected || pinned !== strip.pinned;
   const resize = moved || strip.count !== count;
-  const focused = +document.activeElement?.dataset.tab;
+  const focus = document.activeElement, focused = +focus?.closest("[data-tab]")?.dataset.tab;
+  if (change?.kind === "tabMoved" && !windowed && strip?.tabs === tabs) {
+    // Move one DOM node and renumber only the tabs it passed.
+    const move = change;
+    strip.selected = selected;
+    const source = tabNodes.get(move.id), target = tabNodes.get(move.target);
+    tablist.insertBefore(source, move.from < move.to ? target.nextElementSibling : target);
+    for (let i = Math.min(move.from, move.to); i <= Math.max(move.from, move.to); i++) updateTab(tabs[i], i);
+    if (source.contains(focus)) focus.focus({preventScroll:true});
+    if (moved) tabSize();
+    return;
+  }
   // A warm switch preserves every row and its position on a short strip.
   // Long strips also move the window of rendered tabs when selection changes.
   if (selection && !windowed && strip?.tabs === tabs &&
@@ -687,7 +716,25 @@ function refreshTabs(selection) {
     }
     return;
   }
+  const edit = (change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
+    !windowed && !strip?.windowed && strip?.tabs === tabs;
   strip = { tabs, active, count, selected, pinned, windowed };
+  if (edit) {
+    // The complete short strip is already in DOM order. Only one node
+    // enters or leaves, but every accessible row needs the new set size.
+    if (change.kind === "tabInserted") {
+      const row = updateTab(tabs[selected], selected);
+      tablist.insertBefore(row, tablist.children[selected] ?? null);
+    } else {
+      tabNodes.get(change.id).remove();
+      tabNodes.delete(change.id);
+    }
+    for (let i = 0; i < count; i++) {
+      const node = tabNodes.get(tabs[i].id);
+      if (node.ordinal !== i || node.selectedTab !== (i === selected)) updateTab(tabs[i], i);
+      else updateTabTotal(node);
+    }
+  }
   if (resize) {
     tablist.classList.toggle("windowed", windowed);
     if (windowed) {
@@ -695,19 +742,24 @@ function refreshTabs(selection) {
       tablist.style.setProperty("--extent", tabLeft(count) + "px");
     } else tablist.style.removeProperty("--extent");
   }
-  renderStrip(moved ? selected : -1);
-  if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
-  if (resize && !windowed) tabSize();
+  if (!edit) renderStrip(moved ? selected : -1);
+  if (change && !switched && focus?.isConnected && tablist.contains(focus)) focus.focus({preventScroll:true});
+  else if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
+  if (resize && !windowed && !first) tabSize();
 }
 function toolbarIcon(button, name) {
   if (button.currentIcon === name) return;
   button.currentIcon = name;
   button.innerHTML = name === "google" ? img("g") : icon(name);
 }
-function refresh(selection = false, update = null, toolbar = true) {
-  if (!update) refreshTabs(selection);
-  else if (!dragging && tabNodes.has(update.tab.id)) updateTab(update.tab, update.index);
+function refresh(selection = false, change = null, toolbar = true) {
+  // Batch the initial strip and toolbar writes before reading the strip width.
+  // A windowed strip already measured its viewport to choose which tabs to draw.
+  const first = !strip;
+  if (change?.kind !== "tabUpdated") refreshTabs(selection, change, first);
+  else if (!dragging && tabNodes.has(change.tab.id)) updateTab(change.tab, change.index);
   if (toolbar) refreshToolbar();
+  if (first && strip && !strip.windowed) tabSize();
   if (panel === "tabs" && !selection) refreshTabSearch();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
@@ -1220,7 +1272,7 @@ function refreshTabSearch() {
   const focus = document.activeElement, row = focus?.closest("#rows .tabChoice");
   const scroll = pop.scrollTop, id = row?.querySelector("[data-select]").dataset.select;
   const index = row && [...row.parentNode.children].indexOf(row);
-  list("tabs", true);
+  $("#rows").reload();
   if (row || (focus === $("#moreTabs") && focus.hidden)) {
     const items = $$("#rows .tabChoice");
     const target = items.find(item => item.querySelector("[data-select]").dataset.select === id) ||
@@ -1255,89 +1307,163 @@ function tabSearchKeys(field, rows, more) {
     }
   };
 }
-function list(which, reuse = false, filter = "") {
-  const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
-  const title = tabs ? tr("Search tabs") : tr("Bookmarks");
-  const a = tabs ? state.tabs : db.stars;
+function showTabSearch(filter) {
+  const title = tr("Search tabs");
+  const option = (value, label) => `<option value="${value}">${esc(label)}</option>`;
+  show("tabs", heading(title, true) +
+    `<div class="tabFilters"><input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(filter)}" aria-label="${esc(title)}" aria-controls="rows">` +
+    `<select id="tabFilterMode" aria-label="${esc(tr("Filter tabs"))}" aria-controls="rows">` +
+    option("all", tr("All tabs")) + option("duplicates", tr("Duplicates")) +
+    option("pinned", tr("Pinned")) + option("sleeping", tr("Sleeping")) +
+    `</select></div><div id="rows"></div><button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>${esc(tr("Show more tabs"))}</button>`,
+    {top:40, left:7, width:370});
+  const field = $("#filter"), mode = $("#tabFilterMode"), rows = $("#rows"), more = $("#moreTabs");
+  // The panel owns this cache. Metadata updates replace a row object, so the
+  // old text can be collected without re-folding unchanged titles and URLs.
+  const words = new WeakMap();
+  let query = "", cursor = 0, matches = [], visible, duplicates;
+  function matchesQuery(index) {
+    if (!query) return true;
+    const tab = state.tabs[index];
+    if (!words.has(tab)) words.set(tab, [tab.title, tab.url, ""].join(" ").toLowerCase());
+    return words.get(tab).includes(query);
+  }
+  function fill(limit, append = false) {
+    const tabs = state.tabs, kind = mode.value, previous = query;
+    query = field.value.toLowerCase();
+    // A longer query can only narrow the scanned prefix. Resume at the first
+    // untested row and stop after one extra hit to decide whether to show More.
+    if (!query.startsWith(previous)) {
+      cursor = 0;
+      matches = [];
+    } else if (previous !== query) matches = matches.filter(matchesQuery);
+    if (kind === "duplicates" && !duplicates) {
+      const seen = new Set();
+      duplicates = new Set();
+      for (const {url} of tabs) {
+        if (!/^https?:\/\/[^/?#\s]/i.test(url) || duplicates.has(url)) continue;
+        if (!seen.has(url)) seen.add(url);
+        else if (exactHost(url)) duplicates.add(url);
+      }
+    }
+    while (cursor < tabs.length && matches.length <= limit) {
+      const index = cursor++, tab = tabs[index];
+      if (kind === "duplicates" && !duplicates.has(tab.url) ||
+          kind === "pinned" && !tab.pinned || kind === "sleeping" && !tab.sleeping) continue;
+      if (matchesQuery(index)) matches.push(index);
+    }
+    rows.dataset.limit = limit;
+    more.hidden = matches.length <= limit;
+    const next = matches.slice(0, limit);
+    if (visible && next.length === visible.length && next.every((i, j) => visible[j] === i)) return;
+    // Narrowing a query keeps matching rows in strip order. Leave those
+    // controls in place and append only matches beyond the previous page.
+    let start = 0;
+    if (append) {
+      start = visible.length;
+    } else if (visible?.length && query.startsWith(previous)) {
+      const children = rows.children;
+      for (const index of visible) {
+        if (index === next[start]) start++;
+        else children[start].remove();
+      }
+    } else {
+      rows.replaceChildren();
+    }
+    visible = next;
+    const html = [];
+    for (let i = start; i < next.length; i++) {
+      const tab = tabs[next[i]], close = esc(tr("Close tab") + " · " + tab.title);
+      html.push(`<div class="tabChoice">` +
+        `<button class="row" data-select="${esc(tab.id)}" title="${esc(tab.url)}">` +
+        `${favicon(tab)}<span class="ellipsis">${esc(tab.title)}<small>${esc(urlHost(tab.url))}</small></span></button>` +
+        `<button class="icon" data-close="${esc(tab.id)}" title="${close}" aria-label="${close}">${icon("cross")}</button></div>`);
+    }
+    if (!next.length) html.push(`<p role="status">${esc(tr("No matches"))}</p>`);
+    rows.insertAdjacentHTML("beforeend", html.join(""));
+    if (append) rows.children[start].querySelector("[data-select]").focus();
+    bounds();
+  }
+  rows.reload = () => {
+    cursor = 0;
+    matches = [];
+    visible = duplicates = null;
+    fill(Number(rows.dataset.limit) || bookmarkBatch);
+  };
+  field.oninput = () => { pop.scrollTop = 0; fill(bookmarkBatch); };
+  mode.onchange = () => {
+    pop.scrollTop = 0;
+    rows.dataset.limit = bookmarkBatch;
+    rows.reload();
+  };
+  more.onclick = () => fill(Number(rows.dataset.limit) + bookmarkBatch, true);
+  tabSearchKeys(field, rows, more);
+  rows.reload();
+  field.focus();
+}
+function list(which, filter = "") {
   const old = panel === which ? $("#filter")?.value || "" : filter;
-  if (hist) return showHistory(old);
-  const files = stars ? '<span class="bookmarkFiles">' +
+  if (which === "history") return showHistory(old);
+  if (which === "tabs") return showTabSearch(old);
+  const a = db.stars;
+  const files = '<span class="bookmarkFiles">' +
     '<button id="importBookmarks" aria-haspopup="dialog" title="' + esc(tr("Import bookmarks from Chrome or Netscape HTML")) + '">' +
       esc(tr("Import HTML")) + '</button>' +
     '<button id="exportBookmarks" aria-haspopup="dialog" title="' + esc(tr("Export all bookmarks to a new HTML file")) + '"' +
-      (a.length ? "" : " disabled") + '>' + esc(tr("Export HTML")) + '</button></span>' : "";
-  const tools = stars ? '<div class="bookmarkTools">' +
+      (a.length ? "" : " disabled") + '>' + esc(tr("Export HTML")) + '</button></span>';
+  const tools = '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
     '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button>' +
-    (a.some(l => l.folders?.[0]?.trim()) ? '<button id="chooseFolder" data-action="chooseFolder" aria-haspopup="dialog" title="' +
-      esc(tr("Open or rename a folder")) + '">' +
-      folderMark + esc(tr("Folders")) + '</button>' : "") + '</div>' : "";
-  if (!reuse) show(
-    which,
-    heading(title, tabs, files) + tools +
-      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
+    (a.some(l => l.folders?.length && folderName(l.folders[0])) ? '<button id="chooseFolder" data-action="chooseFolder" aria-haspopup="dialog" title="' +
+      esc(tr("Manage folders")) + '">' +
+      folderMark + esc(tr("Folders")) + '</button>' : "") + '</div>';
+  show(
+    "stars",
+    heading(tr("Bookmarks"), false, files) + tools +
+      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}" aria-controls="rows">` +
       '<div id="rows"></div>' +
-      (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
-      (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : ""),
-    tabs ? { top: 40, left: 7, width: 370 } : { width: 434 },
+      '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>',
+    { width: 434 },
   );
-  const field = $("#filter"), rows = $("#rows"), more = $(tabs ? "#moreTabs" : "#moreBookmarks");
-  if (stars) {
-    $("#importBookmarks").onclick = () => {
-      if (field.isConnected && !bookmarkFile)
-        requestBookmarkFile({action:"import", filter:field.value}, "chooseBookmarkFile");
-    };
-    $("#exportBookmarks").onclick = () => {
-      if (field.isConnected && !bookmarkFile && db.stars.length)
-        reviewBookmarks({action:"export", filter:field.value, count:db.stars.length});
-    };
-  }
+  const field = $("#filter"), rows = $("#rows"), more = $("#moreBookmarks");
+  $("#importBookmarks").onclick = () => {
+    if (field.isConnected && !bookmarkFile)
+      requestBookmarkFile({action:"import", filter:field.value}, "chooseBookmarkFile");
+  };
+  $("#exportBookmarks").onclick = () => {
+    if (field.isConnected && !bookmarkFile && db.stars.length)
+      reviewBookmarks({action:"export", filter:field.value, count:db.stars.length});
+  };
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
-  function fill(append = false, limit = bookmarkBatch) {
+  function fill(append = false) {
     const q = field.value.toLowerCase();
     if (!append) {
       rows.replaceChildren();
       cursor = 0;
     }
-    if (tabs) rows.dataset.limit = append ? Number(rows.dataset.limit) + limit : limit;
     const previous = rows.lastElementChild;
     const html = [];
     for (; cursor < a.length; cursor++) {
       const l = a[cursor];
-      if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
-      if (more && html.length === limit) break;
-      if (tabs) {
-        const close = esc(tr("Close tab") + " · " + l.title);
-        html.push(`<div class="tabChoice">` +
-          `<button class="row" data-select="${esc(l.id)}" title="${esc(l.url)}">` +
-          `${favicon(l)}<span class="ellipsis">${esc(l.title)}<small>${esc(urlHost(l.url))}</small></span></button>` +
-          `<button class="icon" data-close="${esc(l.id)}" title="${close}" aria-label="${close}">${icon("cross")}</button></div>`);
-        continue;
-      }
+      if (q && ![l.title, l.url, pathOf(l)].join(" ").toLowerCase().includes(q)) continue;
+      if (html.length === bookmarkBatch) break;
       const id = `data-go="${esc(l.url)}"`;
       const remove = `data-remove="unstar" data-target="${esc(l.url)}" data-index="${cursor}"`;
       const edit = `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>`;
       html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${icon("star")}<span class="ellipsis">${esc(l.title)}<small>${esc(pathOf(l))} · ${esc(urlHost(l.url))}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
     }
-    if (more) more.hidden = cursor >= a.length;
+    more.hidden = cursor >= a.length;
     if (!append && !html.length)
       html.push(`<p>${esc(q ? tr("No matches") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
     rows.insertAdjacentHTML("beforeend", html.join(""));
-    if (append) {
-      const next = previous?.nextElementSibling;
-      (tabs ? next?.querySelector("[data-select]") : next)?.focus();
-    }
+    if (append) previous?.nextElementSibling?.focus();
     bounds();
   }
-  field.oninput = () => {
-    if (tabs) pop.scrollTop = 0;
-    fill();
-  };
-  if (more) more.onclick = () => fill(true);
-  if (tabs) tabSearchKeys(field, rows, more);
-  fill(false, tabs && reuse ? Number(rows.dataset.limit) : bookmarkBatch);
-  if (!reuse) field.focus();
+  field.oninput = () => fill();
+  more.onclick = () => fill(true);
+  fill();
+  field.focus();
 }
 // Only one native file request can be in flight. The chooser owns the path.
 let bookmarkFile = null, bookmarkReview = null, lastImportToken = 0;
@@ -1348,7 +1474,7 @@ function requestBookmarkFile(request, cmd) {
   send(cmd, request.token ? {token:request.token} : {});
 }
 function returnToBookmarks(request, message = "", error = false) {
-  list("stars", false, request.filter);
+  list("stars", request.filter);
   if (message) {
     const status = document.createElement("p");
     status.id = "bookmarkMessage";
@@ -1417,44 +1543,103 @@ function receiveBookmarkFile(m) {
   const result = tr(m.action === "import" ? "Bookmarks imported: {count}" : "Bookmarks exported: {count}", {count:m.count});
   returnToBookmarks(request, result + (warning ? " " + tr("Bookmarks saved. Could not update the backup.") : ""), warning);
 }
-// Keep original paths separate from the localized option text. Imported names can
-// contain slashes and other characters that must not be parsed as separators.
-function bookmarkFolders() {
-  const found = new Map();
-  for (const link of db.stars) {
+// Match the native Unicode whitespace test, without trimming actual names.
+function folderName(name) {
+  return /\P{White_Space}/u.test(name);
+}
+// Only build the tree when a picker opens. Keep counts and sibling names off
+// the plain folder objects sent to the host, including for imported paths.
+let folderCache;
+function folderIndex() {
+  const stars = db.stars;
+  if (folderCache && folderCache.stars === stars && folderCache.revision === libraryRevision) return folderCache;
+  const roots = new Map(), folders = [], choices = [];
+  for (const link of stars) {
     const group = link.group || "bookmark_bar", path = link.folders || [];
-    for (let depth = group === "bookmark_bar" ? 1 : 0; depth <= path.length; depth++) {
-      const entry = {group, folders: path.slice(0, depth)};
-      const key = JSON.stringify(entry);
-      if (found.has(key)) continue;
-      found.set(key, entry);
+    let parent = roots.get(group);
+    if (!parent) {
+      parent = {visible:true};
+      roots.set(group, parent);
+      if (group !== "bookmark_bar") folders.push({group, folders:[]});
+    }
+    for (let i = 0; i < path.length; i++) {
+      const name = path[i], children = parent.children ??= new Map();
+      let node = children.get(name);
+      if (!node) {
+        const folder = {group, folders:path.slice(0, i + 1)};
+        folders.push(folder);
+        node = {folder, count:0, visible:parent.visible && folderName(name)};
+        children.set(name, node);
+        if (node.visible) {
+          if (parent.last) {
+            node.up = parent.last.folder.folders[i];
+            parent.last.down = name;
+          }
+          parent.last = node;
+          node.index = choices.length;
+          choices.push(node);
+        }
+      }
+      node.count++;
+      parent = node;
     }
   }
-  return [...found.values()];
+  return folderCache = {stars, revision:libraryRevision, roots, folders, choices};
 }
-function chooseFolder() {
-  const revision = libraryRevision, stars = db.stars;
-  const folders = bookmarkFolders().filter(folder => folder.folders.length && folder.folders.every(part => part.trim()));
-  if (!folders.length) return;
-  const title = tr("Open or rename a folder");
+function bookmarkFolders() {
+  return folderIndex().folders;
+}
+function chooseFolder(move, backup) {
+  const {revision, roots, choices} = folderIndex();
+  const message = backup === false ? tr("Bookmarks saved. Could not update the backup.") : tr("Folder moved");
+  if (!choices.length) {
+    if (move) { hide(); notify(message); }
+    return;
+  }
+  const title = tr("Manage folders");
+  const arrow = (id, direction, label) =>
+    `<button type="button" class="icon" id="${id}" aria-controls="folderChoice" title="${esc(label)}" aria-label="${esc(label)}">${icon(direction)}</button>`;
   show("folderChoice", `<div role="dialog" aria-label="${esc(title)}">` + heading(title) +
-    `<label for="folderChoice">${esc(tr("Folder"))}</label><select id="folderChoice">` +
-    folders.map((folder, i) => `<option value="${i}">${esc(pathOf(folder))}</option>`).join("") +
-    `</select><div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
-    `<button id="renameFolder" aria-haspopup="dialog">${esc(tr("Rename"))}</button>` +
-    `<button class="primary" id="openFolder" aria-haspopup="dialog">${esc(tr("Open all"))}</button></div></div>`,
+    `<form id="bookmarkForm"><label for="folderChoice">${esc(tr("Folder"))}</label>` +
+    `<div class="folderOrder"><select id="folderChoice" aria-describedby="bookmarkError">` +
+    choices.map(({folder}, i) => `<option value="${i}">${esc(pathOf(folder))}</option>`).join("") +
+    `</select>` + arrow("moveFolderUp", "up", tr("Move up")) + arrow("moveFolderDown", "down", tr("Move down")) +
+    `</div><p role="alert" id="bookmarkError" hidden></p>` +
+    (move ? `<p role="${backup === false ? "alert" : "status"}" id="bookmarkMessage">${esc(message)}</p>` : "") +
+    `<div class="actions"><button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button type="button" id="renameFolder" aria-haspopup="dialog">${esc(tr("Rename"))}</button>` +
+    `<button type="button" class="primary" id="openFolder" aria-haspopup="dialog">${esc(tr("Open all"))}</button></div></form></div>`,
     { width: 420 });
-  const picker = $("#folderChoice");
-  picker.focus();
-  const choose = next => {
-    const folder = folders[picker.selectedIndex];
-    if (!picker.isConnected || !folder) return;
-    let count = 0;
-    for (const link of stars) {
-      if ((link.group || "bookmark_bar") === folder.group &&
-          folder.folders.every((part, i) => link.folders?.[i] === part)) count++;
+  const picker = $("#folderChoice"), up = $("#moveFolderUp"), down = $("#moveFolderDown");
+  const current = () => choices[picker.selectedIndex];
+  picker.onchange = () => {
+    up.disabled = picker.disabled || !current()?.up;
+    down.disabled = picker.disabled || !current()?.down;
+  };
+  let focus = picker;
+  if (move) {
+    let node = roots.get(move.folder.group);
+    for (const part of move.folder.folders) node = node?.children?.get(part);
+    if (node?.visible) {
+      picker.selectedIndex = node.index;
+      if (node[move.direction]) focus = move.direction === "up" ? up : down;
     }
-    if (count) next(folder, count, revision);
+  }
+  picker.onchange();
+  focus.focus();
+  const shift = direction => {
+    const node = current();
+    if (!picker.isConnected || picker.disabled || !node?.[direction]) return;
+    $("#bookmarkMessage")?.remove();
+    if (!Number.isSafeInteger(revision) || revision <= 0 || revision !== libraryRevision)
+      return bookmarkError(tr("Bookmarks changed. Choose the folder again."));
+    submitBookmarks("moveFolder", {revision, folder:node.folder, count:node.count, direction, neighbor:node[direction]});
+  };
+  up.onclick = () => shift("up");
+  down.onclick = () => shift("down");
+  const choose = next => {
+    const node = current();
+    if (picker.isConnected && !picker.disabled && node) next(node.folder, node.count, revision);
   };
   $("#openFolder").onclick = () => choose(confirmFolder);
   $("#renameFolder").onclick = () => choose(renameFolder);
@@ -1579,6 +1764,7 @@ function bookmarkError(message) {
   error.textContent = message;
   error.hidden = false;
   if (panel === "renameFolder") $("#newFolder").focus();
+  if (panel === "folderChoice") $("#folderChoice").focus();
   bounds();
 }
 // Bookmark edits receive the same untagged reply. Keep one in flight and
@@ -1591,7 +1777,7 @@ function submitBookmarks(cmd, fields) {
     return bookmarkError(rename ? tr("This folder path is too long to rename") :
       tr("This bookmark request is too large"));
   const form = $("#bookmarkForm");
-  pendingBookmark = {form, rename, marked:cmd === "saveMarkedBookmarks"};
+  pendingBookmark = {form, rename, marked:cmd === "saveMarkedBookmarks", move:cmd === "moveFolder" && fields};
   $("#bookmarkError").hidden = true;
   form.setAttribute("aria-busy", "true");
   for (const field of form.elements) field.disabled = true;
@@ -1599,7 +1785,7 @@ function submitBookmarks(cmd, fields) {
 }
 function bookmarkResult(m) {
   if (!pendingBookmark) return;
-  const {form, rename, marked} = pendingBookmark;
+  const {form, rename, marked, move} = pendingBookmark;
   pendingBookmark = null;
   if (!form.isConnected) {
     if (!m.ok && !panel) notify(m.error);
@@ -1609,8 +1795,10 @@ function bookmarkResult(m) {
   if (!m.ok) {
     form.removeAttribute("aria-busy");
     for (const field of form.elements) field.disabled = false;
+    if (move) $("#folderChoice").onchange();
     return bookmarkError(m.error);
   }
+  if (move) return chooseFolder(move, m.backup);
   if (marked) clearMarks();
   hide();
   notify(m.backup === false ? tr("Bookmarks saved. Could not update the backup.") :
@@ -1630,7 +1818,110 @@ function recovery() {
   );
   $("#panel [data-action=restoreTabs]").focus();
 }
+// The library remains authoritative. An unsaved draft belongs only to its editor.
+let pendingStartup = null;
+function showStartupMode() {
+  const mode = $("#startup"), pages = mode.value === "pages";
+  $("#startupEditor").hidden = !pages;
+  $("#startupNote").hidden = !["recover", "continue"].includes(mode.value);
+  if (mode.value === "new") mode.removeAttribute("aria-describedby");
+  else mode.setAttribute("aria-describedby", pages ? "startupPagesNote" : "startupNote");
+}
+function syncStartupMode() {
+  const field = $("#startupPages");
+  if (!field || field.draft) return;
+  $("#startup").value = db.startup || "new";
+  const saved = db.startup === "pages" ? (db.startup_pages || []).join("\n") : "";
+  if (field.value !== saved) field.value = saved;
+  showStartupMode();
+}
+function startupError(message) {
+  const field = $("#startupPages"), error = $("#startupPagesError");
+  error.hidden = !message;
+  error.textContent = message ? tr(message) : "";
+  const status = $("#startupPagesStatus"), label = field.draft ? tr("Not saved") : "";
+  if (status.textContent !== label) status.textContent = label;
+  if (!message) return field.removeAttribute("aria-invalid");
+  field.setAttribute("aria-invalid", "true");
+  field.focus();
+  error.scrollIntoView({block:"nearest"});
+}
+function startupBusy(busy) {
+  $("#startup").disabled = $("#saveStartupPages").disabled = $("#startupPages").readOnly = busy;
+}
+function saveStartupPages() {
+  const field = $("#startupPages");
+  if (pendingStartup || $("#startup").value !== "pages") return;
+  const pages = field.value.split("\n").map(line => line.trim()).filter(Boolean);
+  const countError = "Enter 1 to 16 different HTTPS addresses.";
+  const addressError = "Use simple HTTPS addresses without sign-in paths, queries or fragments.";
+  if (!pages.length || pages.length > 16) return startupError(countError);
+  const seen = new Set(), encoder = new TextEncoder();
+  for (const raw of pages) {
+    if (encoder.encode(raw).length > 1024) return startupError("Each address can be up to 1,024 bytes.");
+    if (!/^https:\/\/[^/]/i.test(raw) || /[\s\\?#\x00-\x1f\x7f]/.test(raw) ||
+        raw.split("/")[2].includes("@")) return startupError(addressError);
+    let url;
+    try { url = new URL(raw); } catch { return startupError(addressError); }
+    if (seen.has(url.href)) return startupError(countError);
+    seen.add(url.href);
+  }
+  // The host normalizes the list and applies the full recovery URL restrictions.
+  if (encoder.encode(JSON.stringify({cmd:"startup", value:"pages", pages})).length >= 32768)
+    return startupError(addressError);
+  startupError("");
+  field.draft = true;
+  pendingStartup = {field, revision:libraryRevision};
+  startupBusy(true);
+  send("startup", {value:"pages", pages});
+}
+function startupResult(message) {
+  if (!pendingStartup) return;
+  const {field, revision} = pendingStartup;
+  pendingStartup = null;
+  if ($("#startupPages")) startupBusy(false);
+  if (!field.isConnected) return;
+  if (!message.ok) return startupError(message.error || "Could not save startup pages.");
+  field.draft = false;
+  if (revision !== libraryRevision && db.startup === "pages") syncStartupMode();
+  $("#startupPagesStatus").textContent = tr("Startup pages saved.");
+}
+function setupStartup(previous) {
+  const mode = $("#startup"), field = $("#startupPages"), save = $("#saveStartupPages");
+  if (previous?.draft) {
+    mode.value = "pages";
+    field.value = previous.value;
+    field.draft = true;
+    if (pendingStartup?.field === previous) pendingStartup.field = field;
+    showStartupMode();
+    startupError("");
+  } else syncStartupMode();
+  if (pendingStartup) startupBusy(true);
+  mode.onchange = () => {
+    showStartupMode();
+    field.draft = mode.value === "pages";
+    startupError("");
+    if (field.draft) {
+      field.focus();
+      field.scrollIntoView({block:"center"});
+    } else {
+      field.value = "";
+      send("startup", {value:mode.value});
+    }
+  };
+  field.oninput = () => {
+    field.draft = true;
+    startupError("");
+  };
+  field.onkeydown = e => {
+    if (e.key !== "Enter" || e.isComposing || !(isMac ? e.metaKey : e.ctrlKey)) return;
+    e.preventDefault();
+    if (!e.repeat) save.click();
+  };
+  save.onclick = () => { if (save.isConnected) saveStartupPages(); };
+}
 function prefs() {
+  const previous = $("#startupPages");
   const themes = [
     ["system", tr("System default"), "linear-gradient(90deg,#eee 50%,#222 50%)"],
     ["light", tr("Light"), "#fff"],
@@ -1659,8 +1950,21 @@ function prefs() {
       `</select><label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
       `<option value="new">${esc(tr("New tab"))}</option>` +
       `<option value="recover">${esc(tr("Offer to restore tabs after a crash"))}</option>` +
-      `<option value="continue">${esc(tr("Continue where you left off"))}</option></select>` +
-      `<p id="startupNote" class="note">${esc(tr("Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them."))}</p><hr>` +
+      `<option value="continue">${esc(tr("Continue where you left off"))}</option>` +
+      `<option value="pages">${esc(tr("Open specific pages"))}</option></select>` +
+      `<p id="startupNote" class="note" hidden>${esc(tr("Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them."))}</p>` +
+      `<div id="startupEditor" hidden>
+        <label for="startupPages">${esc(tr("1–16 HTTPS addresses, one per line"))}</label>
+        <textarea id="startupPages" class="input" rows="3" wrap="off" dir="ltr" spellcheck="false" autocomplete="off"
+          autocapitalize="off" autocorrect="off" placeholder="https://example.org/"
+          aria-describedby="startupPagesNote startupPagesError"></textarea>
+        <p id="startupPagesError" class="note" role="alert" hidden></p>
+        <div class="actions"><span id="startupPagesStatus" role="status"></span>
+          <button class="primary" type="button" id="saveStartupPages" aria-keyshortcuts="${isMac ? "Meta" : "Control"}+Enter">${esc(tr("Save"))}</button>
+        </div>
+        <p id="startupPagesNote" class="note">${esc(tr("Luma stores these addresses locally. Only the first page loads at startup. Other tabs load when selected."))}
+          ${esc(tr("Choosing another startup option clears the saved list."))}</p>
+      </div><hr>` +
       optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
       optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
       memorySetting() +
@@ -1682,10 +1986,7 @@ function prefs() {
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
-  const startup = $("#startup");
-  startup.value = db.startup || "new";
-  startup.setAttribute("aria-describedby", "startupNote");
-  startup.onchange = () => send("startup", { value: startup.value });
+  setupStartup(previous);
 }
 function pinEditor(index) {
   const link = db.pins[index];
@@ -1943,15 +2244,12 @@ function confirmUnloadBackground(id, markedOnly = false) {
     send("unloadBackground", { id, targets });
   };
 }
-function changeMarked(action, origin) {
-  if (!markedTabs.has(origin)) return;
-  const close = action === "closeMarked", id = state.active, targets = [];
-  const cmd = close ? "closeMarked" : "pinMarked";
-  const fields = close ? {id, targets} : {pinned: action === "pinMarked", targets};
+function markedTargets(cmd, fields, origin) {
+  const targets = [];
   const encoder = new TextEncoder();
-  let bytes = encoder.encode(JSON.stringify({cmd, ...fields})).length;
+  let bytes = encoder.encode(JSON.stringify({cmd, ...fields, targets})).length;
   for (const tab of state.tabs) {
-    if (!markedTabs.has(tab.id) || (close && tab.pinned)) continue;
+    if (!markedTabs.has(tab.id) || (cmd === "closeMarked" && tab.pinned)) continue;
     const target = {id:tab.id, pinned:!!tab.pinned, url:tab.url};
     bytes += (targets.length ? 1 : 0) + encoder.encode(JSON.stringify(target)).length;
     if (bytes >= 32768) {
@@ -1960,7 +2258,35 @@ function changeMarked(action, origin) {
     }
     targets.push(target);
   }
-  if (!targets.length) return;
+  return targets;
+}
+function canMoveMarked(step) {
+  return state.tabs.some((tab, i, tabs) => {
+    if (!markedTabs.has(tab.id)) return false;
+    const peer = tabs[i + step];
+    return peer && !!tab.pinned === !!peer.pinned && !markedTabs.has(peer.id);
+  });
+}
+function moveMarked(fields, origin, dragged = null) {
+  if (!markedTabs.has(origin)) return;
+  if (!dragged) {
+    tabNodes.get(origin)?.focus({preventScroll:true});
+    if (!canMoveMarked(fields.direction === "left" ? -1 : 1)) return;
+  }
+  const targets = markedTargets("moveMarked", fields, origin);
+  if (!targets?.length) return;
+  if (dragged && (targets.length !== dragged.length || targets.some((t, i) =>
+      t.id !== dragged[i].id || t.url !== dragged[i].url || t.pinned !== !!dragged[i].pinned))) return;
+  send("moveMarked", {...fields, targets});
+}
+function changeMarked(action, origin) {
+  if (!markedTabs.has(origin)) return;
+  const close = action === "closeMarked", id = state.active;
+  const cmd = close ? "closeMarked" : "pinMarked";
+  const fields = close ? {id} : {pinned: action === "pinMarked"};
+  const targets = markedTargets(cmd, fields, origin);
+  if (!targets?.length) return;
+  fields.targets = targets;
   if (!close) {
     tabNodes.get(origin)?.focus({preventScroll:true});
     if (fields.pinned !== targets.some(t => !t.pinned)) return notify(tr("Open tabs changed. Try again."));
@@ -2267,6 +2593,10 @@ function action(cmd, id) {
     case "unpinMarked":
     case "closeMarked":
       changeMarked(cmd, id);
+      break;
+    case "moveMarkedLeft":
+    case "moveMarkedRight":
+      moveMarked({direction:cmd === "moveMarkedLeft" ? "left" : "right"}, id);
       break;
     case "unloadBackground":
       confirmUnloadBackground(id);
@@ -2610,7 +2940,9 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && panel === "pin" && e.target.tagName === "INPUT") $("#save").click();
   if (e.key === "Enter" && e.target.getAttribute("role") === "button") e.target.click();
 });
+let pendingTabClick = 0, draggedMarks = null;
 document.addEventListener("mousedown", (e) => {
+  pendingTabClick = 0;
   const item = e.target.closest("[data-tab]");
   if (e.button === 1 && item) {
     e.preventDefault();
@@ -2625,6 +2957,11 @@ document.addEventListener("mousedown", (e) => {
       markTab(+item.dataset.tab, e.shiftKey);
       return;
     }
+    // A plain click on the group selects one tab, but a drag keeps every mark.
+    if (markedTabs.size > 1 && markedTabs.has(+item.dataset.tab)) {
+      pendingTabClick = +item.dataset.tab;
+      return;
+    }
     clearMarks();
   }
   if (e.target.closest("#drag") || e.target.id === "strip") {
@@ -2635,6 +2972,15 @@ document.addEventListener("mousedown", (e) => {
   }
 });
 document.addEventListener("click", (e) => {
+  if (pendingTabClick) {
+    const id = pendingTabClick;
+    pendingTabClick = 0;
+    if (+e.target.closest("[data-tab]")?.dataset.tab === id && !e.target.closest("[data-close]")) {
+      clearMarks();
+      if (id !== state.active) send("select", {id});
+      return;
+    }
+  }
   const target = e.target.closest(
     "[data-action],[data-remove],[data-edit],[data-go],[data-select],[data-themeid],[data-close]",
   );
@@ -2682,24 +3028,43 @@ document.addEventListener("auxclick", (e) => {
 tablist.ondragstart = (e) => {
   const t = e.target.closest("[data-tab]");
   if (!t) return;
-  if (markedTabs.size) return e.preventDefault();
-  dragging = +t.dataset.tab;
+  pendingTabClick = 0;
+  const id = +t.dataset.tab;
+  if (markedTabs.size > 1) {
+    const group = state.tabs.filter(tab => markedTabs.has(tab.id));
+    if (!markedTabs.has(id) || group.length !== markedTabs.size ||
+        group.some(tab => !!tab.pinned !== !!group[0].pinned)) return e.preventDefault();
+    draggedMarks = group;
+  }
+  dragging = id;
   e.dataTransfer.setData("text/plain", String(dragging));
   e.dataTransfer.effectAllowed = "move";
 };
+function dropTarget(e) {
+  const node = e.target.closest("[data-tab]");
+  if (!node || !dragging) return null;
+  const to = +node.dataset.tab;
+  const source = state.tabs[tabIndex(dragging)], peer = state.tabs[tabIndex(to)];
+  return source && peer && dragging !== to && !!source.pinned === !!peer.pinned &&
+    !(draggedMarks && markedTabs.has(to)) ? node : null;
+}
 tablist.ondragover = (e) => {
   if (!dragging) return;
-  e.preventDefault();
-  const t = e.target.closest("[data-tab]");
+  const t = dropTarget(e);
+  if (t) e.preventDefault();
   $$(".tab").forEach((x) => x.classList.toggle("dragover", x === t));
 };
 tablist.ondrop = (e) => {
   e.preventDefault();
-  const t = e.target.closest("[data-tab]");
-  if (t && dragging) send("move", { id: dragging, to: +t.dataset.tab });
+  const t = dropTarget(e);
+  if (!t) return;
+  const fields = {id:dragging, to:+t.dataset.tab};
+  if (draggedMarks) moveMarked(fields, dragging, draggedMarks);
+  else send("move", fields);
 };
 tablist.ondragend = () => {
   dragging = 0;
+  draggedMarks = null;
   for (const node of tabNodes.values()) node.classList.remove("dragover");
   refresh();
 };
@@ -2729,6 +3094,8 @@ function tabContext(el, left, top) {
       entry("min", tr("Clear marks"), "clearMarks") + "<hr>" +
       (unpinned ? entry("pin", tr("Pin marked tabs"), "pinMarked")
         : entry("pin", tr("Unpin marked tabs"), "unpinMarked")) +
+      (canMoveMarked(-1) ? entry("back", tr("Move marked tabs left"), "moveMarkedLeft") : "") +
+      (canMoveMarked(1) ? entry("forward", tr("Move marked tabs right"), "moveMarkedRight") : "") +
       (state.tabs.some(markedPage) ? entry("star", tr("Bookmark marked tabs"), "bookmarkMarked") : "") +
       (state.tabs.some(tab => markedTabs.has(tab.id) && canUnload(tab))
         ? entry("sleep", tr("Unload marked tabs"), "unloadMarked") : "") +
@@ -2753,7 +3120,7 @@ function tabContext(el, left, top) {
   show(
     "context",
     `<div id="tabContext" role="menu" aria-label="${esc(t.title || tr("New tab"))}">${items}</div>`,
-    { left, top, width: !marked && hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
+    { left, top, width: marked ? 348 : hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
   );
   const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
   options[0].focus({ preventScroll: true });
@@ -2815,6 +3182,11 @@ tablist.onkeydown = (e) => {
     }
   }
 };
+function validTabRow(tab) {
+  return Number.isSafeInteger(tab?.id) && tab.id > 0 && typeof tab.pinned === "boolean" &&
+    typeof tab.url === "string" && typeof tab.title === "string" && typeof tab.icon === "string" &&
+    typeof tab.busy === "boolean" && typeof tab.sleeping === "boolean" && typeof tab.mute === "boolean";
+}
 function validCompactState(m) {
   if (!hasState || !Number.isSafeInteger(m.revision) || m.revision <= 0 ||
       "tabs" in m || !Number.isSafeInteger(state.revision) || state.revision <= 0 ||
@@ -2824,26 +3196,49 @@ function validCompactState(m) {
   for (const key of ["home", "back", "forward", "max", "full", "reopen"]) {
     if (typeof m[key] !== "boolean") return false;
   }
-  let active = state.tabs[tabIndex(m.active)];
-  if (m.kind === "tabUpdated") {
+  if (m.revision !== state.revision + (m.kind === "selection" ? 0 : 1)) return false;
+  const tabs = state.tabs;
+  let active = tabs[tabIndex(m.active)];
+  if (m.kind === "tabInserted" || m.kind === "tabRemoved") {
+    const {index, count, id, tab} = m, insert = m.kind === "tabInserted";
+    if (count !== tabs.length + (insert ? 1 : -1) || count < 1 ||
+        !Number.isSafeInteger(index) || index < 0 || index >= (insert ? count : tabs.length) ||
+        "from" in m || "to" in m || "target" in m) return false;
+    if (insert) {
+      // The new active ID must be absent and the insertion cannot split the pinned prefix.
+      if (active || "id" in m || !validTabRow(tab) || tab.pinned || tabs[index]?.pinned) return false;
+      active = tab;
+    } else {
+      if ("tab" in m || !Number.isSafeInteger(id) || id <= 0 || id !== tabs[index].id) return false;
+      if (id === state.active) active = tabs[index + 1] || tabs[index - 1];
+      else if (m.active !== state.active) return false;
+    }
+  } else if (m.kind === "tabMoved") {
+    const {from, to, id, target} = m;
+    if (m.active !== state.active || "tab" in m || "index" in m ||
+        !Number.isSafeInteger(from) || from < 0 || from >= state.tabs.length ||
+        !Number.isSafeInteger(to) || to < 0 || to >= state.tabs.length || from === to ||
+        !Number.isSafeInteger(id) || id <= 0 || id !== state.tabs[from].id ||
+        !Number.isSafeInteger(target) || target <= 0 || target !== state.tabs[to].id || id === target ||
+        typeof state.tabs[from].pinned !== "boolean" || state.tabs[from].pinned !== state.tabs[to].pinned) return false;
+  } else if (m.kind === "tabUpdated") {
     const {index, tab} = m;
-    if (m.revision !== state.revision + 1 || m.active !== state.active ||
-        !Number.isSafeInteger(index) || index < 0 || index >= state.tabs.length ||
-        !Number.isSafeInteger(tab?.id) || tab.id <= 0 || tab.id !== state.tabs[index].id ||
-        typeof tab.pinned !== "boolean" || tab.pinned !== state.tabs[index].pinned ||
-        typeof tab.url !== "string" || typeof tab.title !== "string" || typeof tab.icon !== "string" ||
-        typeof tab.busy !== "boolean" || typeof tab.sleeping !== "boolean" || typeof tab.mute !== "boolean") return false;
+    if (m.active !== state.active || !Number.isSafeInteger(index) || index < 0 || index >= tabs.length ||
+        !validTabRow(tab) || tab.id !== tabs[index].id || tab.pinned !== tabs[index].pinned) return false;
     if (tab.id === m.active) active = tab;
-  } else if (m.revision !== state.revision || "tab" in m || "index" in m) return false;
+  } else if ("tab" in m || "index" in m) return false;
   return active?.id === m.active && !active.sleeping && m.home === (active.url === "");
 }
 function receive(m) {
-  const selection = m.kind === "selection", update = m.kind === "tabUpdated";
-  if ((selection || update) && !validCompactState(m)) return send("syncTabs");
+  const selection = m.kind === "selection", update = m.kind === "tabUpdated", move = m.kind === "tabMoved";
+  const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved";
+  const compact = selection || update || move || insert || remove;
+  if (compact && !validCompactState(m)) return send("syncTabs");
   if (m.kind === "recentTabs") return receiveRecentTabs(m);
-  if (panel === "recentTabs" && (selection || update || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
+  if (panel === "recentTabs" && (compact || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
+  if (m.kind === "startupResult") startupResult(m);
   if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
     memoryControl = m.available === true;
     if (panel === "settings") prefs();
@@ -2869,36 +3264,49 @@ function receive(m) {
     el.textContent = tr("Added {added}, skipped {skipped}, already saved {duplicate}. Check your entries and delete the CSV.", r);
     bounds();
   }
-  if (m.kind === "state" || selection || update) {
+  if (m.kind === "state" || compact) {
     const old = update && state.tabs[m.index];
     const urlChanged = update && old.url !== m.tab.url;
     // A title or icon change alone needs neither an address rewrite nor a bookmark lookup.
-    const toolbar = !update || m.max !== state.max || m.back !== state.back || m.forward !== state.forward ||
-      (m.tab.id === m.active && (urlChanged || m.tab.busy !== old.busy));
+    const toolbar = !compact || selection || m.active !== state.active ||
+      m.max !== state.max || m.back !== state.back || m.forward !== state.forward ||
+      (update && m.tab.id === m.active && (urlChanged || m.tab.busy !== old.busy));
     if (panel === "find") {
       const loading = update ? m.tab.id === findTab && m.tab.busy :
-        !selection && m.tabs.some(t => t.id === findTab && t.busy);
+        !compact && m.tabs.some(t => t.id === findTab && t.busy);
       if (m.active !== findTab || m.home || (loading && !current().busy)) hide();
     }
     if (panel === "suggest" && m.active !== state.active) hide();
-    if (selection || update) {
-      const {index, tab, ...next} = m;
+    if (compact) {
+      const {index, tab, from, to, id, target, count, ...next} = m;
       next.kind = "state";
       next.tabs = state.tabs;
-      if (update) {
-        // Keep a dragged strip frozen even if scrolling renders more rows.
-        if (dragging && strip?.tabs === next.tabs) strip.tabs = next.tabs.slice();
-        next.tabs[index] = tab;
+      // Keep a dragged strip frozen even if scrolling renders more rows.
+      if (!selection && dragging && strip?.tabs === next.tabs) strip.tabs = next.tabs.slice();
+      if (update) next.tabs[index] = tab;
+      if (insert || remove) {
+        if (insert) next.tabs.splice(index, 0, tab);
+        else {
+          next.tabs.splice(index, 1);
+          tabPositions?.delete(id);
+          if (markAnchor === id) markAnchor = null;
+          if (markedTabs.delete(id)) reportMarks();
+        }
+        indexTabs(next.tabs, index);
+      }
+      if (move) {
+        const [row] = next.tabs.splice(from, 1);
+        next.tabs.splice(to, 0, row);
+        if (tabPositions) {
+          for (let i = Math.min(from, to); i <= Math.max(from, to); i++) tabPositions.set(next.tabs[i].id, i);
+        }
       }
       state = next;
     } else {
       state = m;
       hasState = true;
       tabPositions = null;
-      if (m.tabs.length > 128 && Number.isSafeInteger(m.revision) && m.revision > 0) {
-        tabPositions = new Map();
-        for (let i = 0; i < m.tabs.length; i++) tabPositions.set(m.tabs[i].id, i);
-      }
+      if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
     }
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
     if (panel === "confirmMarked" && (!update || (urlChanged && markedTabs.has(m.tab.id))) &&
@@ -2907,7 +3315,7 @@ function receive(m) {
       notify(tr("Open tabs changed. Try again."));
     }
     if (panel === "recovery" && !state.recovery) hide();
-    refresh(selection, update ? m : null, toolbar);
+    refresh(selection, compact && !selection ? m : null, toolbar);
     if (scopeView) refreshSuggestions("state");
   }
   if (m.kind === "historyPush" || m.kind === "historyUpdated") {
@@ -2935,10 +3343,11 @@ function receive(m) {
   }
   if (m.kind === "library") {
     hasLibrary = true;
+    folderCache = null;
     libraryRevision = m.revision;
     historyRevision = m.historyRevision;
     db = m.data;
-    if ($("#startup")) $("#startup").value = db.startup || "new";
+    syncStartupMode();
     library();
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,

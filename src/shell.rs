@@ -1,6 +1,14 @@
 /// The build script inlines the styles, script and icons for the target OS.
 pub fn interface_html() -> &'static str {
-    include_str!(concat!(env!("OUT_DIR"), "/shell.html"))
+    // Give the embedded bytes a single address across code generation units.
+    // A string literal can otherwise be emitted again for every caller.
+    const N: usize = include_bytes!(concat!(env!("OUT_DIR"), "/shell.html")).len();
+    static DOCUMENT: [u8; N] = *include_bytes!(concat!(env!("OUT_DIR"), "/shell.html"));
+    const HTML: &str = match std::str::from_utf8(&DOCUMENT) {
+        Ok(text) => text,
+        Err(_) => panic!("Embedded shell must be UTF-8"),
+    };
+    HTML
 }
 
 /// Windows sends the static script separately so WebView2 only navigates

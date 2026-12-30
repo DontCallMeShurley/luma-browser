@@ -29,15 +29,29 @@ pub enum SyncMode {
     Selection,
     /// One existing row changed. The active ID and tab order must be unchanged.
     Update(usize),
+    /// One new, active, unpinned tab in the final order.
+    Insert(usize),
+    /// A single close identified in the previous order.
+    Remove {
+        index: usize,
+        id: u64,
+    },
+    /// Source and destination indices in the pre-move order.
+    Move {
+        from: usize,
+        to: usize,
+    },
 }
 
 impl SyncMode {
     /// Decide before a cold selection creates a view or changes the busy flag.
     pub fn for_target(self, home: bool, loaded: bool, busy: bool) -> Self {
-        if matches!(self, Self::Selection) && (home || (loaded && !busy)) {
-            Self::Selection
-        } else {
-            Self::Full
+        match self {
+            // The inserted row includes its new busy state. Other compact
+            // selections require the replacement row to be unchanged.
+            Self::Insert(_) => self,
+            Self::Selection | Self::Remove { .. } if home || (loaded && !busy) => self,
+            _ => Self::Full,
         }
     }
 }
@@ -56,6 +70,25 @@ pub enum Payload<'a, T> {
     },
     Selection {
         revision: u64,
+    },
+    TabInserted {
+        revision: u64,
+        count: usize,
+        index: usize,
+        tab: Summary<'a>,
+    },
+    TabRemoved {
+        revision: u64,
+        count: usize,
+        index: usize,
+        id: u64,
+    },
+    TabMoved {
+        revision: u64,
+        from: usize,
+        to: usize,
+        id: u64,
+        target: u64,
     },
     TabUpdated {
         revision: u64,
@@ -89,6 +122,54 @@ impl TabRevision {
                 index,
                 tab: tabs[index].describe(),
             },
+            SyncMode::Insert(index) if next != 1 && tabs.len() > 1 && index < tabs.len() => {
+                let tab = tabs[index].describe();
+                if !tab.pinned && !tab.sleeping && tab.id != 0 {
+                    Payload::TabInserted {
+                        revision: next,
+                        count: tabs.len(),
+                        index,
+                        tab,
+                    }
+                } else {
+                    Payload::State {
+                        revision: next,
+                        tabs,
+                    }
+                }
+            }
+            SyncMode::Remove { index, id }
+                if next != 1 && !tabs.is_empty() && index <= tabs.len() && id != 0 =>
+            {
+                Payload::TabRemoved {
+                    revision: next,
+                    count: tabs.len(),
+                    index,
+                    id,
+                }
+            }
+            SyncMode::Move { from, to }
+                if next != 1 && from != to && from < tabs.len() && to < tabs.len() =>
+            {
+                // The moved tab now occupies 'to'. The former destination
+                // shifted one position toward the old source, in both directions.
+                let moved = tabs[to].describe();
+                let target = tabs[if from < to { to - 1 } else { to + 1 }].describe();
+                if moved.pinned == target.pinned && moved.id != target.id {
+                    Payload::TabMoved {
+                        revision: next,
+                        from,
+                        to,
+                        id: moved.id,
+                        target: target.id,
+                    }
+                } else {
+                    Payload::State {
+                        revision: next,
+                        tabs,
+                    }
+                }
+            }
             _ => Payload::State {
                 revision: next,
                 tabs,
@@ -297,6 +378,99 @@ mod tests {
         assert!(update.len() < 1024 && update.len() * 100 < full.len());
         assert_eq!(tabs.iter().map(|t| t.1.get()).sum::<usize>(), 1);
         assert_eq!(tabs[index].1.get(), 1);
+    }
+
+    #[test]
+    fn insert_and_remove_are_single_step_deltas_even_at_the_end_of_the_strip() {
+        let mut tabs = fixture(5000);
+        let revision = TabRevision::default();
+        let update =
+            |mode, tabs: &[Example]| serde_json::to_value(revision.payload(mode, tabs)).unwrap();
+        let insert = SyncMode::Insert(1);
+        assert_eq!(update(insert, &tabs)["kind"], "state");
+        let mut row = tabs.remove(1);
+        for index in [1, 127, 128, 4999] {
+            tabs.insert(index, row);
+            let inserted = SyncMode::Insert(index).for_target(false, false, false);
+            let added = update(inserted, &tabs);
+            assert_eq!(added["kind"], "tabInserted");
+            assert_eq!(added["index"], index);
+            assert_eq!(added["count"], 5000);
+            assert_eq!(added["tab"]["id"], 2);
+            assert!(added["tab"]["busy"].as_bool().unwrap() && added.get("tabs").is_none());
+            row = tabs.remove(index);
+            let msg = update(SyncMode::Remove { index, id: row.id }, &tabs);
+            assert_eq!(
+                msg,
+                json!({"kind":"tabRemoved","revision":added["revision"].as_u64().unwrap()+1,
+                "count":4999,"index":index,"id":2})
+            );
+        }
+        tabs.insert(1, row);
+        for mode in [
+            SyncMode::Insert(0),
+            SyncMode::Insert(10),
+            SyncMode::Insert(5000),
+            SyncMode::Remove { index: 5001, id: 7 },
+            SyncMode::Remove { index: 0, id: 0 },
+        ] {
+            assert_eq!(update(mode, &tabs)["kind"], "state");
+        }
+        let remove = SyncMode::Remove { index: 0, id: 1 };
+        for (home, loaded, busy, kind) in [
+            (false, false, false, "state"),
+            (false, true, true, "state"),
+            (true, false, false, "tabRemoved"),
+            (false, true, false, "tabRemoved"),
+        ] {
+            assert_eq!(
+                update(remove.for_target(home, loaded, busy), &tabs[1..])["kind"],
+                kind
+            );
+        }
+        revision.0.set((1 << 53) - 1);
+        assert_eq!(update(remove, &tabs[1..])["kind"], "state");
+    }
+
+    #[test]
+    fn compact_moves_identify_both_original_rows_in_either_direction() {
+        let mut tabs = fixture(5000);
+        let revision = TabRevision::default();
+        let state = |mode, tabs: &[Example]| {
+            serde_json::from_str::<Value>(&encode(revision.payload(mode, tabs))).unwrap()
+        };
+        let initial = state(SyncMode::Move { from: 3, to: 1 }, &tabs);
+        assert_eq!(initial["kind"], "state");
+        for (n, (from, to)) in [(1, 2), (2, 1), (3, 4999), (4999, 3), (4900, 4899)]
+            .into_iter()
+            .enumerate()
+        {
+            let (id, target) = (tabs[from].id, tabs[to].id);
+            let moved = tabs.remove(from);
+            tabs.insert(to, moved);
+            let message = state(SyncMode::Move { from, to }, &tabs);
+            assert_eq!(message["kind"], "tabMoved");
+            assert_eq!(message["id"], id);
+            assert_eq!(message["target"], target);
+            assert_eq!(message["from"], from);
+            assert_eq!(message["to"], to);
+            assert_eq!(message["revision"], n + 2);
+            assert!(message.get("tabs").is_none() && message.get("tab").is_none());
+            assert!(message.to_string().len() < 256);
+            let selection = state(SyncMode::Selection, &tabs);
+            assert_eq!(selection["revision"], message["revision"]);
+            assert_eq!(selection["active"], message["active"]);
+        }
+        for (from, to) in [(1, 1), (usize::MAX, 1), (1, usize::MAX), (0, 1)] {
+            assert_eq!(
+                state(SyncMode::Move { from, to }, &tabs[..4])["kind"],
+                "state"
+            );
+        }
+        revision.0.set((1 << 53) - 1);
+        let reset = state(SyncMode::Move { from: 1, to: 2 }, &tabs[..4]);
+        assert_eq!(reset["kind"], "state");
+        assert_eq!(reset["revision"], 1);
     }
 
     #[test]

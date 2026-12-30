@@ -1,4 +1,4 @@
-"""Offline tab marking, pinning, closing, bookmarking and unloading on all shell targets."""
+"""Offline tab marking, moving, pinning, closing, bookmarking and unloading on all shell targets."""
 import json
 import os
 
@@ -108,6 +108,27 @@ def exercise(page, host):
     def targets_for(indices):
         return [{key: tabs[i][key] for key in ("id", "pinned", "url")} for i in indices]
 
+    def step(i, indices, direction, keyboard=False):
+        action = "moveMarked" + direction.title()
+        actions = context(i, keyboard)
+        assert action in actions
+        if keyboard:
+            for _ in range(actions.index(action)):
+                page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+        else:
+            menu.locator(f'[data-action="{action}"]').click()
+        assert commands(page) == [dict(cmd="moveMarked", direction=direction, targets=targets_for(indices))]
+        expect(tab(i)).to_be_focused()
+        check(indices)
+
+    def drag(i, dest, indices, allowed):
+        tab(i).drag_to(tab(dest))
+        expected = dict(cmd="moveMarked", id=tabs[i]["id"], to=tabs[dest]["id"], targets=targets_for(indices))
+        assert commands(page) == ([expected] if allowed else [])
+        assert page.evaluate("!dragging && !document.querySelector('.tab.dragover')")
+        check(indices)
+
     def ask_close(i, count, keyboard=False):
         assert "closeMarked" in context(i, keyboard)
         if keyboard:
@@ -185,6 +206,73 @@ def exercise(page, host):
     menu.locator('[data-action="clearMarks"]').click()
     check([])
 
+    # Include the boundary runs and let the host move only the eligible ones.
+    # A full reply must retain marked IDs, active identity and keyboard focus.
+    original = tabs.copy()
+    indices = [0, 1, 3, 4, 9]
+    for i in reversed(indices):
+        click(i, modifier)
+    drag(3, 7, indices, False)  # Mixed pinned and regular tabs cannot be dragged together.
+    step(3, indices, "left", keyboard=True)
+    tabs[2:5] = [tabs[3], tabs[4], tabs[2]]
+    tabs[8], tabs[9] = tabs[9], tabs[8]
+    active = 4
+    publish()
+    expect(tab(2)).to_be_focused()
+    step(2, [0, 1, 2, 3, 8], "right")
+    tabs, active = original, 2
+    publish()
+    click(active)
+    check([])
+
+    click(0, modifier)
+    click(1, modifier)
+    actions = context(1)
+    assert "moveMarkedLeft" not in actions and "moveMarkedRight" in actions
+    page.keyboard.press("Escape")
+    click(active)
+    click(-1, modifier)
+    click(-2, modifier)
+    actions = context(-2)
+    assert "moveMarkedRight" not in actions and "moveMarkedLeft" in actions
+    page.keyboard.press("Escape")
+    click(active)
+
+    # Drag with real pointer events. Never select the source on mouse-down,
+    # cross a pinned boundary, or reorder onto another member of the group.
+    indices = [1, 3, 4, 9]
+    for i in reversed(indices):
+        click(i, modifier)
+    drag(3, 4, indices, False)
+    drag(3, 0, indices, False)
+    drag(1, 7, indices, True)
+    drag(9, 2, indices, True)
+    tab(3).evaluate("el => tablist.ondragstart({target:el, dataTransfer:{setData(){}}})")
+    tabs[1]["url"] = "https://changed.invalid/"
+    publish()
+    tab(7).evaluate("""el => {
+        tablist.ondrop({target:el, preventDefault(){}});
+        tablist.ondragend();
+    }""")
+    check(indices)
+    tabs[1]["url"] = tabs[4]["url"]
+    publish()
+    click(1)  # A click without a drag still selects a marked background tab.
+    assert commands(page) == [dict(cmd="select", id=tabs[1]["id"])]
+    check([])
+    tab(active).drag_to(tab(7))
+    assert commands(page) == [dict(cmd="move", id=tabs[active]["id"], to=tabs[7]["id"])]
+    tabs[1]["pinned"] = tabs[2]["pinned"] = True
+    publish()
+    click(1, modifier)
+    click(0, modifier)
+    drag(1, 2, [0, 1], True)
+    drag(0, 4, [0, 1], False)
+    click(active)
+    tabs[1]["pinned"] = tabs[2]["pinned"] = False
+    publish()
+    check([])
+
     # A mixed set has one common destination. Include Home, sleeping, busy, active
     # and duplicate addresses, with IDs in strip order regardless of marking order.
     indices = [0, 1, 2, 3, 4, 5, 9]
@@ -213,7 +301,7 @@ def exercise(page, host):
     publish()
     click(0, modifier)
     click(-1, "Shift")
-    assert "closeMarked" not in context(1)
+    assert {"closeMarked", "moveMarkedLeft", "moveMarkedRight"}.isdisjoint(context(1))
     expect(menu.locator('[data-action="closeMarked"]')).to_be_disabled()
     page.keyboard.press("Escape")
     tabs[0]["pinned"] = True
@@ -271,11 +359,13 @@ def exercise(page, host):
     # Localized prompts and menu items remain usable on a short desktop.
     viewport = page.viewport_size
     page.set_viewport_size(dict(width=viewport["width"], height=280))
-    click(1, modifier)
+    click(4, modifier)
     for lang in ("es", "ru"):
         labels = json.loads((ROOT / "locales" / (lang + ".json")).read_text("utf-8"))
         deliver(page, dict(kind="locale", locale=lang, labels=labels))
-        assert "closeMarked" in context(1)
+        assert {"moveMarkedLeft", "moveMarkedRight", "closeMarked"} <= set(context(4))
+        for side in ("left", "right"):
+            expect(menu.get_by_text(labels["Move marked tabs " + side], exact=True)).to_be_visible()
         menu.get_by_text(labels["Close marked tabs"], exact=True).click()
         expect(panel.get_by_role("alertdialog")).to_have_accessible_name(labels["Close marked tabs?"])
         assert panel.evaluate(MENU)["fits"]
@@ -292,7 +382,8 @@ def exercise(page, host):
     publish()
     click(1, modifier)
     click(6, "Shift")
-    for command in ("pinMarked", "closeMarked"):
+    drag(4, 8, list(range(1, 7)), False)
+    for command in ("pinMarked", "closeMarked", "moveMarkedRight"):
         assert command in context(1)
         menu.locator(f'[data-action="{command}"]').click()
         expect(panel).to_be_hidden()
@@ -383,6 +474,7 @@ def exercise(page, host):
     expect(tab(1)).to_have_count(0)
     click(-1, modifier)
     check([1, -1])
+    step(-1, [1, -1], "left")
     ask(-1, 2)
     submit([1, -1])
     scroll(0)

@@ -16,6 +16,12 @@ if(!$version -or (Get-Item -LiteralPath $Exe).VersionInfo.FileVersion -ne $versi
 
 $bytes = [IO.File]::ReadAllBytes($Exe)
 $binary = [Text.Encoding]::UTF8.GetString($bytes)
+# Keep the embedded markup shared by normal startup, fallback and smoke code.
+$marker = '<div id="tabs" role="tablist">'
+$first = $binary.IndexOf($marker, [StringComparison]::Ordinal)
+if($first -lt 0 -or $first -ne $binary.LastIndexOf($marker, [StringComparison]::Ordinal)){
+    throw 'Expected one copy of the tab strip in the embedded interface'
+}
 if($binary -match '(?i)[a-z]:[\\/]Users[\\/]' -or
    [Text.Encoding]::Unicode.GetString($bytes) -match '(?i)[a-z]:[\\/]Users[\\/]'){
     throw 'Local user path found in the Windows package'

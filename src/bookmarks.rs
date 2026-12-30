@@ -4,7 +4,7 @@ use crate::library::{safe_url, Link};
 use crate::tab_state::Summary;
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const BAD_FOLDER: &str = "Enter a folder name of up to 80 characters";
 const DUPLICATE_FOLDER: &str = "That folder already exists";
@@ -26,6 +26,7 @@ pub fn apply<'a>(
     match m["cmd"].as_str() {
         Some("saveBookmark") => save(stars, m).map(|()| 1),
         Some("renameFolder") => rename_folder(stars, revision, m),
+        Some("moveFolder") => move_folder(stars, revision, m),
         Some("saveAllBookmarks") => {
             let urls = m["urls"].as_array().ok_or(STALE_TABS)?;
             let tabs: Vec<_> = tabs
@@ -181,6 +182,28 @@ impl Folder {
     fn contains(&self, link: &Link) -> bool {
         root(&link.group) == root(&self.group) && link.folders.starts_with(&self.folders)
     }
+
+    // The picker shows one name per child of this exact parent, even when
+    // that child only has links further down its tree.
+    fn sibling_name<'a>(&self, link: &'a Link) -> Option<&'a str> {
+        let (_, parent) = self.folders.split_last()?;
+        if root(&link.group) != root(&self.group) || !link.folders.starts_with(parent) {
+            return None;
+        }
+        let name = link.folders.get(parent.len())?;
+        (!name.trim().is_empty()).then_some(name.as_str())
+    }
+
+    fn adjacent_start(&self, stars: &[Link], earlier: &str, later: &str) -> Option<usize> {
+        // Repeated, interleaved members do not create new sibling positions.
+        let mut seen = HashSet::new();
+        let mut siblings = stars.iter().enumerate().filter_map(|(index, link)| {
+            let name = self.sibling_name(link)?;
+            seen.insert(name).then_some((index, name))
+        });
+        let (start, _) = siblings.find(|&(_, name)| name == earlier)?;
+        (siblings.next()?.1 == later).then_some(start)
+    }
 }
 
 fn root(group: &str) -> &str {
@@ -250,6 +273,35 @@ fn rename_folder(
     for &i in &members {
         stars[i].folders[parent.len()] = name.to_owned();
     }
+    Ok(members.len())
+}
+
+fn move_folder(
+    stars: &mut Vec<Link>,
+    revision: u64,
+    message: &Value,
+) -> Result<usize, &'static str> {
+    if message.as_object().map(|fields| fields.len()) != Some(6) {
+        return Err(STALE_FOLDER);
+    }
+    let (folder, members) = confirmed_folder(stars, revision, message)?;
+    let selected = folder.folders.last().ok_or(STALE_FOLDER)?.as_str();
+    let neighbor = message["neighbor"].as_str().ok_or(STALE_FOLDER)?;
+    let (earlier, later) = match message["direction"].as_str() {
+        Some("up") => (neighbor, selected),
+        Some("down") => (selected, neighbor),
+        _ => return Err(STALE_FOLDER),
+    };
+    let start = folder
+        .adjacent_start(stars, earlier, later)
+        .ok_or(STALE_FOLDER)?;
+
+    // Both directions move the later subtree before the first earlier link.
+    // Extraction keeps the order of the moved links and of every other link.
+    let moved: Vec<_> = stars
+        .extract_if(start.., |link| folder.sibling_name(link) == Some(later))
+        .collect();
+    stars.splice(start..start, moved);
     Ok(members.len())
 }
 
@@ -361,6 +413,100 @@ mod tests {
             folders: vec!["Reading".into(), "Travel / Maps".into()],
             time: 123,
         }
+    }
+
+    fn imported(rows: &[(&str, &[&str])]) -> Vec<Link> {
+        rows.iter()
+            .enumerate()
+            .map(|(i, &(group, path))| Link {
+                group: group.into(),
+                folders: path.iter().map(|&s| s.into()).collect(),
+                time: i as u64,
+                ..nested()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn moving_uneven_interleaved_subtrees_preserves_every_link_in_both_directions() {
+        let original = imported(&[
+            ("", &["Reading", "Older"]),
+            ("other", &["Reading", "Places"]),
+            ("bookmark_bar", &["Reading", "Travel / Maps", "One"]),
+            ("", &["Reading"]),
+            ("", &["Reading", "  "]),
+            ("", &["Reading", "Older", "Nested"]),
+            ("", &["Reading", "Places", "East"]),
+            ("synced", &["Reading", "Places"]),
+            ("", &["Elsewhere", "Places"]),
+            ("", &["Reading", "Travel / Maps"]),
+            ("", &["Reading", "Next"]),
+            ("bookmark_bar", &["Reading", "Places", "West"]),
+            ("", &["Reading", "Places", "West", "Coast"]),
+        ]);
+        let expected = [0, 1, 6, 11, 12, 2, 3, 4, 5, 7, 8, 9, 10].map(|i| &original[i]);
+        for (group, selected, direction, neighbor, count) in [
+            ("", "Travel / Maps", "down", "Places", 2),
+            ("bookmark_bar", "Places", "up", "Travel / Maps", 3),
+        ] {
+            let mut stars = original.clone();
+            let m = json!({"cmd":"moveFolder","revision":7,"count":count,
+                "folder":{"group":group,"folders":["Reading",selected]},
+                "direction":direction,"neighbor":neighbor});
+            assert_eq!(apply(&mut stars, 7, &m, []), Ok(count));
+            assert_eq!(json!(stars), json!(expected));
+            assert_eq!(apply(&mut stars, 7, &m, []), Err(STALE_FOLDER));
+            assert_eq!(json!(stars), json!(expected));
+        }
+    }
+
+    #[test]
+    fn moving_requires_a_current_snapshot_and_an_exact_adjacent_visible_sibling() {
+        let mut stars = imported(&[
+            ("other", &["A"]),
+            ("", &["A"]),
+            ("other", &["B"]),
+            ("other", &[" B ", "Child"]),
+            ("bookmark_bar", &["A", "Child"]),
+            ("other", &["A"]),
+            ("other", &["C"]),
+            ("other", &[" B "]),
+        ]);
+        let before = json!(stars);
+        let m = json!({"cmd":"moveFolder","revision":4,"count":1,
+            "folder":{"group":"other","folders":["B"]},"direction":"down","neighbor":" B "});
+        assert_eq!(apply(&mut stars, 5, &m, []), Err(STALE_FOLDER));
+        for (field, value) in [
+            ("revision", json!("4")),
+            ("count", json!(0)),
+            ("count", json!(2)),
+            ("folder", json!({"group":"","folders":["B"]})),
+            ("folder", json!({"group":"other","folders":[" "]})),
+            ("folder", json!({"folders":["B"]})),
+            ("neighbor", json!("A")),
+            ("neighbor", json!("B")),
+            ("neighbor", json!("C")),
+            ("neighbor", Value::Null),
+            ("direction", json!("up")),
+            ("direction", json!("right")),
+            ("direction", Value::Null),
+            ("index", json!(0)),
+        ] {
+            let mut bad = m.clone();
+            bad[field] = value;
+            assert_eq!(apply(&mut stars, 4, &bad, []), Err(STALE_FOLDER));
+        }
+        for (name, count, direction, neighbor) in [("A", 2, "up", "B"), ("C", 1, "down", " B ")] {
+            let edge = json!({"cmd":"moveFolder","revision":4,"count":count,
+                "folder":{"group":"other","folders":[name]},"direction":direction,"neighbor":neighbor});
+            assert_eq!(apply(&mut stars, 4, &edge, []), Err(STALE_FOLDER));
+        }
+        assert_eq!(json!(stars), before);
+        assert_eq!(apply(&mut stars, 4, &m, []), Ok(1));
+        assert_eq!(
+            stars.iter().map(|s| s.time).collect::<Vec<_>>(),
+            [0, 1, 3, 7, 2, 4, 5, 6]
+        );
     }
 
     #[test]

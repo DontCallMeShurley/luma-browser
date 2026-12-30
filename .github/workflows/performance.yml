@@ -83,6 +83,8 @@ jobs:
           }
           python -B bench/launch_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 12 --output launch-pair.json
           if ($LASTEXITCODE) { throw 'Paired launch failed' }
+          python -B bench/launch_pair.py --baseline $baseline --candidate dist/Luma.exe --populated --pairs 6 --output populated-pair.json
+          if ($LASTEXITCODE) { throw 'Populated launch failed' }
           python -B bench/navigation_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 6 --output navigation-pair.json
           if ($LASTEXITCODE) { throw 'Paired navigation failed' }
       - uses: actions/upload-artifact@v4
@@ -101,6 +103,7 @@ jobs:
             memory-pair.json
             traversal.json
             launch-pair.json
+            populated-pair.json
             navigation-pair.json
             backup.json
             tab-state.json
@@ -133,6 +136,7 @@ jobs:
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py
           python -B bench/memory_settings.py
+          python -B bench/startup_pages.py
           python -B bench/folder_rename.py
           python -B bench/downloads.py
           python -B bench/history_filters.py
@@ -161,6 +165,14 @@ jobs:
         run: python -B bench/selection.py --pairs 6 --output selection.json
       - name: Compare active and background tab updates with 0.24.0
         run: python -B bench/tab_updates.py --pairs 6 --output tab-updates.json
+      - name: Compare opening and closing single tabs with 0.27.0
+        run: python -B bench/tab_cycles.py --pairs 6 --output tab-cycles.json
+      - name: Compare opening the folder picker with 0.27.0
+        run: python -B bench/folder_order.py --pairs 6 --output folder-order.json
+      - name: Compare filtering open tabs with 0.27.0
+        run: python -B bench/tab_filter.py --pairs 6 --output tab-filter.json
+      - name: Compare single tab moves with 0.27.0
+        run: python -B bench/tab_moves.py --pairs 6 --output tab-moves.json
       - name: Compare history updates with 0.9.0
         run: python -B bench/history_delta.py --pairs 6 --output history-updates.json
       - name: Compare incremental history with 0.22.0
@@ -177,6 +189,10 @@ jobs:
             history-push.json
             tab-switch.json
             tab-updates.json
+            tab-moves.json
+            tab-cycles.json
+            folder-order.json
+            tab-filter.json
             selection.json
             large-tabs.json
             first-layout.json
