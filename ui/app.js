@@ -3492,13 +3492,23 @@ function showFindResult(m) {
   el.textContent = m.failed ? tr("Unavailable") : !m.found ? tr("No matches")
     : m.count ? String(m.count) : tr("Found");
 }
+function canCloseTabs(index, right, targets) {
+  // The menu only needs availability. Build exact native targets only
+  // for the confirmation, rejecting the entire set if any are hidden.
+  let found = false;
+  for (let i = right ? index + 1 : 0; i < state.tabs.length; i++) {
+    const tab = state.tabs[i];
+    if (i === index || tab.pinned) continue;
+    if (hiddenMember(tab.id)) return false;
+    if (!targets && !collapsedGroups.size) return true;
+    found = true;
+    targets?.push(tab.id);
+  }
+  return found;
+}
 function tabTargets(cmd, id) {
-  const index = state.tabs.findIndex((tab) => tab.id === id);
-  if (index < 0) return [];
-  const targets = state.tabs.filter((tab, i) => i !== index && !tab.pinned && (cmd !== "closeRight" || i > index))
-    .map((tab) => tab.id);
-  // Native closeOthers/closeRight require an exact list, never a subset.
-  return collapsedGroups.size && targets.some(hiddenMember) ? [] : targets;
+  const targets = [], index = tabIndex(id);
+  return index >= 0 && canCloseTabs(index, cmd === "closeRight", targets) ? targets : [];
 }
 function canUnload(tab) {
   return tab && !hiddenMember(tab.id) && unloadablePage(tab);
@@ -4017,9 +4027,14 @@ function action(cmd, id) {
   if (cmd === "recentTabs") return showRecentTabs(panel === "tabs");
   if (cmd === "tabGroup" || cmd === "groupUngroupedTabs") {
     const menu = $("#tabContext"), ungrouped = cmd === "groupUngroupedTabs";
-    const targets = ungrouped ? menu?.ungroupedTargets : menu?.groupTargets;
+    let targets = menu?.groupTargets;
+    if (ungrouped) {
+      targets = new Set();
+      if (menu?.canGroupAll && !awaitingTabList)
+        for (const tab of state.tabs) if (ungroupedTab(tab)) targets.add(tab.id);
+    }
     hide();
-    if (ungrouped && !targets) return;
+    if (ungrouped && !targets.size) return notify(tr("Open tabs changed. Try again."));
     return editTabGroup(id, targets, ungrouped);
   }
   hide();
@@ -5056,7 +5071,7 @@ tablist.ondragend = () => {
   refresh();
 };
 function tabContext(el, left, top) {
-  const index = state.tabs.findIndex(t => t.id === +el.dataset.tab), t = state.tabs[index];
+  const index = tabIndex(+el.dataset.tab), t = state.tabs[index];
   if (!t) return;
   // A prior warning must not cover commands when the user tries again.
   clearTimeout(toastTimer);
@@ -5074,11 +5089,8 @@ function tabContext(el, left, top) {
   const modifier = isMac ? tr("⌘+Click") : tr("Ctrl+Click");
   const marked = markedTabs.has(t.id);
   const targets = groupTargets(t.id), unpinned = targets.size;
-  const ungrouped = new Set();
-  if (!dragging && !awaitingTabList) {
-    for (const tab of state.tabs) if (ungroupedTab(tab)) ungrouped.add(tab.id);
-  }
-  const groupAll = ungrouped.size ? entry("group", tr("Group ungrouped tabs"), "groupUngroupedTabs") : "";
+  const canGroupAll = !dragging && !awaitingTabList && state.tabs.some(ungroupedTab);
+  const groupAll = canGroupAll ? entry("group", tr("Group ungrouped tabs"), "groupUngroupedTabs") : "";
   const items = marked
     ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
       entry("min", tr("Clear marks"), "clearMarks") + "<hr>" +
@@ -5107,8 +5119,8 @@ function tabContext(el, left, top) {
       (canMove(1) ? entry("forward", tr("Move tab right"), "moveRight", hints ? "Ctrl+Shift+PageDown" : "") : "") +
       "<hr>" +
       entry("cross", tr("Close tab"), "close", active ? "Ctrl+W" : "") +
-      entry("tabs", tr("Close other tabs"), "closeOthers", "", !tabTargets("closeOthers", t.id).length) +
-      entry("forward", tr("Close tabs to the right"), "closeRight", "", !tabTargets("closeRight", t.id).length);
+      entry("tabs", tr("Close other tabs"), "closeOthers", "", !canCloseTabs(index, false)) +
+      entry("forward", tr("Close tabs to the right"), "closeRight", "", !canCloseTabs(index, true));
   show(
     "context",
     `<div id="tabContext" role="menu" aria-label="${esc(t.title || tr("New tab"))}">${items}</div>`,
@@ -5116,7 +5128,7 @@ function tabContext(el, left, top) {
   );
   const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
   menu.groupTargets = targets;
-  menu.ungroupedTargets = ungrouped;
+  menu.canGroupAll = canGroupAll;
   options[0].focus({ preventScroll: true });
   menu.onkeydown = (e) => {
     if (e.key === "Escape" || e.key === "Tab") {
@@ -5402,6 +5414,11 @@ function receive(m) {
     if (preparation && (preparation.id !== state.active || !blankTab())) cancelPreparation();
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
     if (m.kind === "state" && groupedTabs.size) reconcileGroups();
+    // Only defer the snapshot while membership and strip order are stable.
+    if (panel === "context" && !selection && !update && !activate) {
+      const menu = $("#tabContext");
+      if (menu) menu.canGroupAll = false;
+    }
     if (panel === "tabGroup" && !$("#tabGroupEditor").isCurrent(m)) {
       hide();
       notify(tr("Open tabs changed. Try again."));
