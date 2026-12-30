@@ -1,12 +1,13 @@
 """Compare isolated Windows launches of Luma and Chrome on a loopback page."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
 from pathlib import Path
+import secrets
 from statistics import median
 import subprocess
 import tempfile
@@ -23,6 +24,14 @@ FLAGS = [
     "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
 ]
 METRICS = ("startup_ms", "page_ms", "script_ms", "dom_ms", "private_mib")
+SHELL = "benchmark-shell-ready"
+PHASES = "benchmark-phases.json"
+# These are timestamps since Rust main. The two controller paths can overlap.
+PHASE_TRACKS = (
+    ("profile_ready", "engine_start", "frame_ready", "engine_ready"),
+    ("engine_ready", "shell_controller", "shell_nav", "shell_ready", "shell_layout"),
+    ("engine_ready", "page_controller", "page_nav", "page_complete"),
+)
 
 
 @contextmanager
@@ -41,6 +50,67 @@ def isolated_profile(prefix):
                 if attempt == 20 or getattr(error, "winerror", None) not in (5, 32, 33, 145):
                     raise
                 time.sleep(0.25)
+
+
+class ReusedProfile:
+    """One temporary browser profile for the warm-up and subsequent full restarts."""
+
+    def __init__(self, name, stack):
+        self.name = name
+        self.folder = stack.enter_context(isolated_profile(f"luma-bench-{name}-"))
+        self.slot = secrets.token_hex(8) if name == "luma" else None
+        self.path = Path(self.folder) / (f"LumaCheck-{self.slot}" if self.slot else "profile")
+        self.identity = None
+
+    def check(self):
+        # Preferences may be rewritten at shutdown. Check the enclosing Default
+        # directory's identity and only the file size, never the profile contents.
+        roots = [self.path]
+        if self.slot:
+            roots = [self.path / "WebView2/EBWebView", self.path / "WebView2"]
+        for root in roots:
+            prefs = root / "Default/Preferences"
+            if prefs.is_file() and prefs.stat().st_size > 0:
+                info = prefs.parent.stat()
+                identity = (root, info.st_dev, info.st_ino)
+                if self.identity is not None and self.identity != identity:
+                    raise RuntimeError(f"{self.name} replaced the initialized profile")
+                self.identity = identity
+                return
+        raise RuntimeError(f"{self.name} did not retain a nonempty profile")
+
+    def prepare(self):
+        if self.identity is None:
+            if self.path.exists():
+                raise RuntimeError(f"{self.name} warm-up profile already exists")
+            return
+        self.check()
+        if self.slot:
+            # Prior process and children have exited. Require both files to be
+            # recreated by this launch, even on filesystems with coarse mtime.
+            for filename in (SHELL, PHASES):
+                marker = self.path / filename
+                marker.unlink()
+                if marker.exists():
+                    raise RuntimeError(f"Stale Luma marker {filename}")
+
+
+def read_phases(path, required):
+    try:
+        values = json.loads((path / PHASES).read_bytes())
+    except FileNotFoundError:
+        if required:
+            raise RuntimeError("Luma did not record launch phases") from None
+        return None  # Older binaries can still run the fresh-profile benchmark.
+    keys = {key for track in PHASE_TRACKS for key in track}
+    if not isinstance(values, dict) or set(values) != keys or not all(
+        type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in values.values()
+    ):
+        raise ValueError("Invalid Luma launch phases")
+    for track in PHASE_TRACKS:
+        if any(values[a] > values[b] for a, b in zip(track, track[1:])):
+            raise ValueError("Invalid Luma launch phase order")
+    return values
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,14 +186,14 @@ def command(name, exe, folder, port):
     ], env
 
 
-def measure(server, root, name, folder):
+def measure(server, root, name, folder, slot=None):
     deadline = server.start + 35
     if not server.page_ready.wait(max(0, deadline - time.perf_counter())):
         raise TimeoutError(f"{name} did not report page layout")
     startup = server.page_ms
     if name == "luma":
-        # Each launch has its own TMP directory. No polling during page startup.
-        marker = Path(folder) / f"LumaCheck-{root.pid}" / "benchmark-shell-ready"
+        # No polling during page startup. The marker is new for each launch.
+        marker = Path(folder) / f"LumaCheck-{slot or root.pid}" / SHELL
         while not marker.is_file():
             if time.perf_counter() >= deadline or not root.is_running():
                 raise TimeoutError("Luma did not confirm shell layout. Check the executable version.")
@@ -150,12 +220,15 @@ def measure(server, root, name, folder):
     sample = dict(zip(METRICS, (round(v, 1) for v in (*values, private)), strict=True))
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
     sample["page_fcp_from_navigation_ms"] = result.get("fcpMs")
-    return sample
+    return sample, tree[1:]
 
 
-def run(name, exe):
+def run(name, exe, profile=None):
+    slot = profile.slot if profile else None
+    if profile:
+        profile.prepare()
     with (
-        isolated_profile("luma-bench-") as folder,
+        (nullcontext(profile.folder) if profile else isolated_profile("luma-bench-")) as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"
@@ -163,6 +236,8 @@ def run(name, exe):
         server.loaded, server.measured, server.finished = Event(), Event(), Event()
         server.result = None
         args, env = command(name, exe, folder, server.server_port)
+        if slot:
+            args.append(f"--benchmark-slot={slot}")
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
@@ -174,10 +249,9 @@ def run(name, exe):
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as process:
             try:
-                sample = measure(server, psutil.Process(process.pid), name, folder)
+                sample, children = measure(server, psutil.Process(process.pid), name, folder, slot)
                 if process.wait(timeout=5) != 0:
                     raise RuntimeError(f"{name} failed during shutdown")
-                return sample
             finally:
                 server.release.set()
                 server.measured.set()
@@ -187,6 +261,36 @@ def run(name, exe):
                 server.shutdown()
                 # Give WebView2 time to release its temporary files after Luma exits.
                 time.sleep(0.6)
+        if profile:
+            # Only wait for descendants observed in this run's memory sample.
+            if psutil.wait_procs(children, timeout=10)[1]:
+                raise RuntimeError(f"{name} child processes survived shutdown")
+            profile.check()
+        if name == "luma":
+            path = Path(folder) / f"LumaCheck-{slot or process.pid}"
+            phases = read_phases(path, required=profile is not None)
+            if phases is not None:
+                sample["phases_ms"] = phases
+        return sample
+
+
+def compare(browsers, pairs, reuse_profiles):
+    samples = []
+    with ExitStack() as stack:
+        profiles = {name: ReusedProfile(name, stack) for name in browsers} if reuse_profiles else {}
+        for pair in range(pairs + 1):
+            order = list(browsers) if pair % 2 else list(reversed(browsers))
+            for name in order:
+                result = run(name, browsers[name], profiles.get(name))
+                if name == "luma":
+                    if not pair:
+                        has_phases = "phases_ms" in result
+                    elif ("phases_ms" in result) != has_phases:
+                        raise RuntimeError("Inconsistent Luma phase reporting across launches")
+                print(pair or "warm-up", name, result, flush=True)
+                if pair:
+                    samples.append(dict(pair=pair, browser=name, **result))
+    return samples
 
 
 def main():
@@ -195,6 +299,8 @@ def main():
     default_chrome = Path(os.environ.get("ProgramFiles", "")) / "Google/Chrome/Application/chrome.exe"
     parser.add_argument("--chrome", type=Path, default=default_chrome)
     parser.add_argument("--pairs", type=int, default=6, help="Recorded pairs after warm-up (default 6)")
+    parser.add_argument("--reuse-profiles", action="store_true",
+                        help="Restart each browser using its own temporary profile initialized by warm-up")
     parser.add_argument("--output", type=Path, help="Save measured samples as JSON")
     args = parser.parse_args()
     if os.name != "nt":
@@ -202,14 +308,7 @@ def main():
     browsers = {"luma": args.luma.resolve(), "chrome": args.chrome.resolve()}
     if args.pairs < 1 or not all(exe.is_file() for exe in browsers.values()):
         parser.error("Provide both browser executables and a positive number of pairs")
-    samples = []
-    for pair in range(args.pairs + 1):
-        order = list(browsers) if pair % 2 else list(reversed(browsers))
-        for name in order:
-            result = run(name, browsers[name])
-            print(pair or "warm-up", name, result, flush=True)
-            if pair:
-                samples.append(dict(pair=pair, browser=name, **result))
+    samples = compare(browsers, args.pairs, args.reuse_profiles)
     for name in browsers:
         for metric in METRICS:
             values = [s[metric] for s in samples if s["browser"] == name]

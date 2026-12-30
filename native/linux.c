@@ -871,6 +871,18 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
     return TRUE;
 }
 
+int luma_unload(uint64_t id, const char *expected_url)
+{
+    if (!app.running || !id || !expected_url || !website(expected_url))
+        return 0;
+    Page *page = g_hash_table_lookup(app.pages, &id);
+    if (!page || page == app.selected || !page->committed || page->failed ||
+        webkit_web_view_is_loading(page->view) ||
+        g_strcmp0(webkit_web_view_get_uri(page->view), expected_url))
+        return 0;
+    return g_hash_table_remove(app.pages, &id);
+}
+
 void luma_native(const char *action, uint64_t id, const char *value)
 {
     if (!app.running)

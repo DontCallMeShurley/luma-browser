@@ -22,6 +22,16 @@ use std::{ffi::CString, fs};
 extern "C" {
     fn luma_run(html: *const c_char, locale: *const c_char, test: i32) -> i32;
     fn luma_native(action: *const c_char, id: u64, value: *const c_char);
+    fn luma_unload(id: u64, expected_url: *const c_char) -> i32;
+}
+
+#[cfg(not(test))]
+fn release_page(id: u64, url: &str) -> bool {
+    CString::new(url).is_ok_and(|url| unsafe { luma_unload(id, url.as_ptr()) != 0 })
+}
+#[cfg(test)]
+fn release_page(_: u64, _: &str) -> bool {
+    true
 }
 
 #[cfg(not(test))]
@@ -82,6 +92,7 @@ struct Tab {
     back: bool,
     forward: bool,
     zoom: f64,
+    resume_zoom: Option<f64>,
     muted: bool,
     pinned: bool,
     home: bool,
@@ -319,6 +330,9 @@ impl App {
             tab.busy = true;
             tab.loaded = true;
             native("load", id, &tab.url);
+            if let Some(zoom) = tab.resume_zoom {
+                native("zoom", id, &zoom.to_string());
+            }
             if tab.muted {
                 native("mute", id, "1");
             }
@@ -354,11 +368,42 @@ impl App {
         tab.busy = true;
         tab.title.clear();
         tab.resumable = false;
+        tab.resume_zoom = None;
         tab.url = url;
         if tab.loaded {
             native("load", tab.id, &tab.url)
         }
         self.select(self.active);
+    }
+    fn unload(&mut self, id: u64, url: &str) -> bool {
+        let Some(i) = self.index(id) else {
+            return false;
+        };
+        let tab = &mut self.tabs[i];
+        if id == self.active
+            || tab.home
+            || tab.pinned
+            || tab.busy
+            || !tab.loaded
+            || tab.url != url
+            || safe_url(url).is_none()
+            || !release_page(id, url)
+        {
+            return false;
+        }
+        tab.loaded = false;
+        tab.back = false;
+        tab.forward = false;
+        tab.resume_zoom = Some(tab.zoom);
+        // Native observers are disconnected. Discard already queued reports
+        // before a pending selection can create a new view for the same ID.
+        QUEUE.with(|q| {
+            q.borrow_mut().retain(|event| match event {
+                Event::Page(page, ..) => *page != id,
+                Event::Command(m) => m["cmd"] != "findResult" || m["id"].as_u64() != Some(id),
+            })
+        });
+        true
     }
     fn close(&mut self, id: u64) {
         let Some(i) = self.index(id) else { return };
@@ -392,18 +437,25 @@ impl App {
     ) {
         let Some(i) = self.index(id) else { return };
         let tab = &mut self.tabs[i];
+        if !tab.loaded {
+            return;
+        }
         tab.busy = busy;
         tab.back = back;
         tab.forward = forward;
         if let Some(canonical) = safe_url(&url) {
             if tab.url != canonical {
                 tab.resumable = false;
+                tab.resume_zoom = None;
             }
             tab.url = canonical;
             tab.title = title.chars().take(200).collect();
             if visited {
                 tab.resumable = session::eligible(&tab.url, None);
-                tab.zoom = self.db.zoom(&tab.url);
+                tab.zoom = tab
+                    .resume_zoom
+                    .take()
+                    .unwrap_or_else(|| self.db.zoom(&tab.url));
                 native("zoom", id, &tab.zoom.to_string());
                 self.db.visit(tab.link());
                 self.save_visit();
@@ -524,6 +576,11 @@ impl App {
                     return;
                 }
             }
+            "unloadTab" => {
+                if !m["id"].as_u64().is_some_and(|id| self.unload(id, url)) {
+                    return;
+                }
+            }
             "mute" => {
                 if let Some(j) = self.index(id) {
                     let t = &mut self.tabs[j];
@@ -584,6 +641,7 @@ impl App {
             "zoom" if !self.current().home => {
                 let z = m["value"].as_f64().unwrap_or(1.0).clamp(0.25, 5.0);
                 self.tabs[i].zoom = z;
+                self.tabs[i].resume_zoom = None;
                 native("zoom", self.active, &z.to_string());
                 if let Some(h) = host_name(&self.current().url) {
                     self.db.site_zoom.insert(h, z);
@@ -898,6 +956,91 @@ mod tests {
 
     fn order(app: &App) -> Vec<(u64, bool)> {
         app.tabs.iter().map(|t| (t.id, t.pinned)).collect()
+    }
+
+    #[test]
+    fn unload_rejects_stale_or_ineligible_tabs() {
+        let mut app = App::new(PathBuf::new(), Library::default(), false);
+        let url = "https://example.org/docs";
+        let request = json!({"cmd":"unloadTab","id":2,"url":url});
+        app.command(json!({"cmd":"open","url":url}));
+        app.command(json!({"cmd":"select","id":1}));
+        app.command(request.clone()); // Still loading.
+        assert!(app.tabs[1].loaded);
+        app.page(2, url.into(), "Title".into(), false, false, false, false);
+        app.command(json!({"cmd":"select","id":2}));
+        app.command(request.clone()); // Active.
+        assert!(app.tabs[1].loaded);
+        app.command(json!({"cmd":"select","id":1}));
+        for id in [json!(null), json!(99), json!("2"), json!(-1), json!(1)] {
+            app.command(json!({"cmd":"unloadTab","id":id,"url":url}));
+        }
+        app.command(json!({"cmd":"unloadTab","id":2}));
+        app.command(json!({"cmd":"unloadTab","id":2,"url":"https://example.org/old"}));
+        app.tabs[1].pinned = true;
+        app.command(request.clone());
+        app.tabs[1].pinned = false;
+        app.tabs[1].home = true;
+        app.command(request);
+        app.tabs[1].home = false;
+        for unsafe_url in ["file:///docs", "https://user@example.org/"] {
+            app.tabs[1].url = unsafe_url.into();
+            assert!(!app.unload(2, unsafe_url));
+        }
+        assert!(app.tabs[1].loaded);
+        assert_eq!(app.active, 1);
+        assert_eq!(app.tabs[1].title, "Title");
+    }
+
+    #[test]
+    fn unload_keeps_metadata_and_ignores_old_view_reports_until_reselected() {
+        let mut app = App::new(PathBuf::new(), Library::default(), false);
+        let url = "https://example.org/docs";
+        app.command(json!({"cmd":"open","url":url}));
+        app.page(2, url.into(), "Docs".into(), false, true, true, false);
+        app.tabs[1].zoom = 1.25;
+        app.tabs[1].muted = true;
+        app.tabs[1].resumable = true;
+        app.command(json!({"cmd":"new"}));
+        let initial = order(&app);
+        QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            q.push_back(Event::Command(json!({"cmd":"select","id":2})));
+            q.push_back(Event::Page(
+                2,
+                url.into(),
+                "Old".into(),
+                true,
+                true,
+                true,
+                false,
+            ));
+            q.push_back(Event::Command(json!({"cmd":"findResult","id":2})));
+            q.push_back(Event::Command(json!({"cmd":"downloadEvent","id":2})));
+        });
+        app.command(json!({"cmd":"unloadTab","id":2,"url":url}));
+        assert!(!app.unload(2, url));
+        app.page(2, url.into(), "Late".into(), true, true, true, false);
+        let tab = &app.tabs[1];
+        assert!(!tab.loaded && !tab.busy && !tab.back && !tab.forward);
+        assert!(tab.muted && tab.resumable && !tab.home);
+        assert_eq!((tab.title.as_str(), tab.url.as_str()), ("Docs", url));
+        assert_eq!(tab.zoom, 1.25);
+        assert_eq!(order(&app), initial);
+        assert_eq!(app.active, 3);
+        assert!(app.closed.is_empty());
+        let mut queued = QUEUE.with(|q| q.take());
+        let Some(Event::Command(select)) = queued.pop_front() else {
+            panic!("Expected pending selection")
+        };
+        app.command(select);
+        assert_eq!(app.active, 2);
+        assert!(app.current().loaded && app.current().busy && app.current().muted);
+        assert_eq!(app.current().resume_zoom, Some(1.25));
+        assert!(
+            matches!(queued.pop_front(), Some(Event::Command(m)) if m["cmd"] == "downloadEvent")
+        );
+        assert!(queued.is_empty());
     }
 
     #[test]

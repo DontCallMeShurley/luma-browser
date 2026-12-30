@@ -449,6 +449,7 @@ static BOOL checkDownloadCollision(NSURL *directory) {
 - (void)reloadBypassingCache;
 - (void)find:(NSString *)query backwards:(BOOL)backwards;
 - (void)endFind;
+- (BOOL)canUnload:(NSString *)expectedURL;
 - (void)close;
 @end
 
@@ -485,6 +486,11 @@ static NSArray<NSString *> *observations(void) {
     for (NSString *key in observations())
         [_web addObserver:self forKeyPath:key options:0 context:NULL];
     return self;
+}
+
+- (BOOL)canUnload:(NSString *)expectedURL {
+    return _tab && self.hidden && !_navigation && !_requested && !_error && !_web.loading &&
+           webURL(_web.URL) && [_web.URL.absoluteString isEqualToString:expectedURL];
 }
 
 - (void)close {
@@ -735,6 +741,7 @@ static NSArray<NSString *> *observations(void) {
 @interface LumaApp : NSObject <NSApplicationDelegate, NSWindowDelegate,
                                 WKScriptMessageHandler, WKNavigationDelegate>
 - (int)run:(NSString *)html testing:(BOOL)testing;
+- (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL;
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value;
 @end
 
@@ -1035,6 +1042,14 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     return _result;
 }
 
+- (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL {
+    LumaPage *page = _pages[@(tab)];
+    if (_stopped || tab == _selected || ![page canUnload:expectedURL]) return NO;
+    [page close];
+    [_pages removeObjectForKey:@(tab)];
+    return YES;
+}
+
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value {
     if (_stopped) return;
     LumaPage *page = _pages[@(tab)];
@@ -1130,6 +1145,10 @@ int luma_run(const char *html, const char *locale, int test) {
         application = nil;
         return status;
     }
+}
+
+int luma_unload(uint64_t tab, const char *expected_url) {
+    return tab && expected_url && [application unload:tab expectedURL:[NSString stringWithUTF8String:expected_url]];
 }
 
 void luma_native(const char *action, uint64_t tab, const char *value) {

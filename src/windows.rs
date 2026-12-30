@@ -3,6 +3,7 @@ mod browser;
 mod engine;
 mod find;
 mod frame;
+mod startup;
 mod vault;
 use browser::Browser;
 use engine::*;
@@ -40,16 +41,28 @@ enum Event {
     IconData(u64, String),
 }
 thread_local! {
-    static QUEUE:RefCell<VecDeque<Event>>=RefCell::new(VecDeque::new());
+    static QUEUE:RefCell<VecDeque<(Event, Option<ViewSource>)>>=RefCell::new(VecDeque::new());
     static OWNER:Cell<HWND>=Cell::new(HWND::default());
 }
 fn post(e: Event) {
-    QUEUE.with(|q| q.borrow_mut().push_back(e));
+    post_from(e, None)
+}
+fn post_from(e: Event, source: Option<ViewSource>) {
+    QUEUE.with(|q| q.borrow_mut().push_back((e, source)));
     OWNER.with(|h| unsafe {
         if !h.get().0.is_null() {
             let _ = PostMessageW(Some(h.get()), WM_APP + 11, WPARAM(0), LPARAM(0));
         }
     });
+}
+fn next_event() -> Option<Event> {
+    while let Some((event, source)) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+        // A tab can be reselected and get a different controller under the same ID.
+        if !source.is_some_and(|s| s.strong_count() == 0) {
+            return Some(event);
+        }
+    }
+    None
 }
 fn trace(line: &str) {
     if std::env::args_os().any(|s| s == "--self-test")
@@ -67,9 +80,13 @@ fn trace(line: &str) {
     }
 }
 fn main() {
+    let origin = std::time::Instant::now();
     let test = std::env::args_os().any(|s| s == "--self-test");
     let base = if test {
-        std::env::temp_dir().join(format!("LumaCheck-{}", std::process::id()))
+        let Ok(dir) = startup::test_dir(origin) else {
+            std::process::exit(2);
+        };
+        dir
     } else {
         PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("LumaBrowser")
     };
@@ -109,13 +126,13 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
         );
     };
     let loaded = profile::open(dir)?;
+    startup::mark("profile_ready");
     CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-    let frame = Frame::create()?;
-    let h = frame.hwnd;
-    OWNER.with(|o| o.set(h));
+    Frame::init_dpi();
     i18n::select(loaded.library.locale);
     let lang = Some(loaded.library.locale.web());
-    let env = environment(&dir.join("WebView2"), lang)?;
+    let (env, frame) = environment(&dir.join("WebView2"), lang)?;
+    let h = frame.hwnd;
     if test {
         SetTimer(Some(h), 44, 45000, None);
     }
@@ -125,7 +142,7 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
         let _ = TranslateMessage(&msg);
         DispatchMessageW(&msg);
         loop {
-            let Some(event) = QUEUE.with(|q| q.borrow_mut().pop_front()) else {
+            let Some(event) = next_event() else {
                 break;
             };
             if !app.on(event)? {
@@ -134,6 +151,7 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
                 OWNER.with(|o| o.set(HWND::default()));
                 let _ = DestroyWindow(h);
                 CoUninitialize();
+                startup::save(dir)?;
                 return Ok(());
             }
         }

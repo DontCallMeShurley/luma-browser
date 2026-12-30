@@ -83,6 +83,26 @@ impl Default for Library {
     }
 }
 impl Library {
+    /// Stored profiles must include all three collections, even when empty.
+    /// Keep the more permissive Library defaults for imports and older settings.
+    pub(crate) fn from_profile(text: &str) -> serde_json::Result<Self> {
+        #[derive(Deserialize)]
+        struct Profile {
+            history: Vec<Link>,
+            stars: Vec<Link>,
+            pins: Vec<Link>,
+            #[serde(flatten)]
+            settings: Library,
+        }
+        let profile: Profile = serde_json::from_str(text)?;
+        Ok(Self {
+            history: profile.history,
+            stars: profile.stars,
+            pins: profile.pins,
+            ..profile.settings
+        })
+    }
+
     // Migrate only built-in names. Preserve custom shortcut labels and all bookmarks.
     pub fn migrate_defaults(&mut self) {
         let source = crate::i18n::Locale::Ru;

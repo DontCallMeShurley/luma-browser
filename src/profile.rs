@@ -57,21 +57,15 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn load(path: &Path) -> io::Result<Library> {
-    let bytes = fs::read(path)?;
-    // Missing collection fields must not silently replace a user's bookmarks
-    // with empty defaults. Other fields may be absent in earlier versions.
-    let clean = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes);
-    let value: serde_json::Value = serde_json::from_slice(clean)?;
-    if !["stars", "pins", "history"]
-        .iter()
-        .all(|k| value[*k].is_array())
-    {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "Invalid profile structure",
-        ));
-    }
-    let mut library: Library = serde_json::from_value(value)?;
+    decode(&fs::read(path)?)
+}
+
+fn decode(bytes: &[u8]) -> io::Result<Library> {
+    let clean = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+    // Serde may skip unknown fields without decoding their string contents.
+    let text =
+        std::str::from_utf8(clean).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let mut library = Library::from_profile(text)?;
     library.migrate_defaults();
     Ok(library)
 }
@@ -190,6 +184,131 @@ pub fn change_bookmarks(
 pub(crate) mod tests {
     use super::*;
     use crate::library::Link;
+    use serde_json::json;
+
+    // The previous on-disk reader, starting after fs::read.
+    fn previous_decode(bytes: &[u8]) -> io::Result<Library> {
+        let clean = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
+        let value: serde_json::Value = serde_json::from_slice(clean)?;
+        if !["stars", "pins", "history"]
+            .iter()
+            .all(|k| value[*k].is_array())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Invalid profile structure",
+            ));
+        }
+        let mut library: Library = serde_json::from_value(value)?;
+        library.migrate_defaults();
+        Ok(library)
+    }
+
+    fn equivalent(bytes: &[u8]) -> Library {
+        let previous = previous_decode(bytes).unwrap();
+        let current = decode(bytes).unwrap();
+        assert!(serde_json::to_vec(&previous).unwrap() == serde_json::to_vec(&current).unwrap());
+        current
+    }
+
+    #[test]
+    fn older_and_future_settings_keep_defaults_and_migrations() {
+        let old =
+            equivalent(br#"{"pins":[],"history":[],"stars":[{"url":"https://old.invalid/"}]}"#);
+        assert!(old.pins.is_empty() && old.history.is_empty());
+        assert!(old.stars[0].title.is_empty() && old.stars[0].folders.is_empty());
+        assert_eq!(old.stars[0].time, 0);
+        assert_eq!(old.theme, "system");
+        assert_eq!(old.engine, "Google");
+        assert!(old.show_pins && !old.show_bar && !old.save_passwords);
+        assert_eq!(old.startup, crate::session::Startup::New);
+
+        let ru = crate::i18n::Locale::Ru;
+        let profile = json!({
+            "future": {"nested":[{"pins":false}, null]}, "locale":"future",
+            "engine":ru.translate("Yandex"), "startup":"continue",
+            "pins":[{"title":ru.translate("Wikipedia"),"url":"https://ru.wikipedia.org/"}],
+            "history":[{"url":"https://visited.invalid/","time":123}],
+            "stars":[{"title":"Café 📚","url":"https://site.invalid/","group":"other",
+                      "folders":["Top","Sub / folder"],"future":true}],
+            "site_zoom":{"site.invalid":1.25}
+        });
+        let mut bytes = vec![0xef, 0xbb, 0xbf];
+        serde_json::to_writer(&mut bytes, &profile).unwrap();
+        let db = equivalent(&bytes);
+        assert_eq!(db.locale, crate::i18n::Locale::En);
+        assert_eq!(db.startup, crate::session::Startup::Continue);
+        assert_eq!(db.engine, "Yandex");
+        assert_eq!(db.pins[0].url, "https://en.wikipedia.org/");
+        assert_eq!(db.stars[0].folders, ["Top", "Sub / folder"]);
+        assert_eq!(db.zoom(&db.stars[0].url), 1.25);
+    }
+
+    #[test]
+    fn disk_profiles_require_three_valid_arrays() {
+        let reject = |bytes: &[u8]| {
+            assert!(previous_decode(bytes).is_err());
+            assert!(decode(bytes).is_err(), "Accepted invalid input {bytes:?}");
+        };
+        for bytes in [
+            b"null".as_slice(),
+            b"[[],[],[]]",
+            br#"{"history":[],"stars":[],"pins":[],"show_bar":"yes"}"#,
+            br#"{"history":[],"stars":[],"pins":[],"site_zoom":{"site.invalid":false}}"#,
+            br#"{"history":[],"stars":[],"pins":[],"stars":null}"#,
+            br#"{"history":[],"stars":[{"url":"ok","url":1}],"pins":[]}"#,
+            b"{\"history\":[],\"stars\":[{\"future\":\"\xff\"}],\"pins\":[]}",
+            br#"{"history":[],"stars":[],"pins":[]} trailing"#,
+            br#"{"history":[],"stars":[],"pins":["#,
+        ] {
+            reject(bytes);
+        }
+        for field in ["history", "stars", "pins"] {
+            let mut data = json!({"history":[],"stars":[],"pins":[]});
+            data.as_object_mut().unwrap().remove(field);
+            reject(&serde_json::to_vec(&data).unwrap());
+            for bad in [
+                json!(null),
+                json!(false),
+                json!(0),
+                json!("[]"),
+                json!({}),
+                json!([null]),
+                json!([{"url":42}]),
+                json!([{"time":-1}]),
+                json!([{"folders":[null]}]),
+                json!([{"group":false}]),
+            ] {
+                data[field] = bad;
+                reject(&serde_json::to_vec(&data).unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn malformed_collections_cannot_replace_the_original_during_recovery() {
+        let tmp = Temp::new();
+        let primary = tmp.0.join(PRIMARY);
+        let backup = tmp.0.join(BACKUP);
+        let damaged = br#"{"stars":[{"title":"Keep"}],"history":[],"pins":null}"#;
+        fs::write(&primary, damaged).unwrap();
+        fs::write(&backup, br#"{"history":[],"pins":[]}"#).unwrap();
+        assert!(open(&tmp.0).is_err());
+        assert_eq!(fs::read(&primary).unwrap(), damaged);
+        fs::write(
+            &backup,
+            br#"{"history":[],"pins":[],"stars":[{"title":"Saved"}]}"#,
+        )
+        .unwrap();
+        let opened = open(&tmp.0).unwrap();
+        assert!(opened.recovered && opened.recovery_ready);
+        assert_eq!(opened.library.stars[0].title, "Saved");
+        assert!(fs::read_dir(&tmp.0).unwrap().flatten().any(|entry| {
+            entry.path().extension().is_some_and(|s| s == "damaged")
+                && fs::read(entry.path()).unwrap() == damaged
+        }));
+    }
+
     #[test]
     fn bookmark_edits_fail_safely_without_a_writable_profile() {
         let temp = Temp::new();
@@ -391,20 +510,82 @@ pub(crate) mod tests {
         assert_recovery(&tmp.0, &db);
     }
 
+    fn links(kind: &str, count: u64) -> Vec<Link> {
+        (0..count)
+            .map(|i| Link {
+                title: format!("{kind} {i}"),
+                url: format!("https://example.test/{kind}/{i}"),
+                time: 1_700_000_000 + i,
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    fn large_library() -> Library {
+        Library {
+            stars: links("bookmark", 5_000),
+            history: links("visit", 400),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn typed_load_preserves_large_collections_in_order() {
+        let bytes = serde_json::to_vec(&large_library()).unwrap();
+        let db = equivalent(&bytes);
+        assert_eq!(db.stars.len(), 5_000);
+        assert_eq!(db.history.len(), 400);
+        assert_eq!(db.pins.len(), Library::default().pins.len());
+        assert!(serde_json::to_vec(&db).unwrap() == bytes);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode profile decoding measurement"]
+    fn measure_profile_load() {
+        use std::{hint::black_box, time::Instant};
+        let mut cases = Vec::new();
+        for (name, db, iterations) in [
+            ("default", Library::default(), 500),
+            ("large", large_library(), 1),
+        ] {
+            let bytes = serde_json::to_vec(&db).unwrap();
+            let verified = equivalent(&bytes);
+            assert!(serde_json::to_vec(&verified).unwrap() == bytes);
+            drop(verified);
+
+            // Both parsers receive the same in-memory bytes. Include migration
+            // and dropping the result, but no file access or serialization.
+            let mut samples = [Vec::with_capacity(20), Vec::with_capacity(20)];
+            for pair in 0..22usize {
+                for mode in [pair % 2, 1 - pair % 2] {
+                    let parse = if mode == 0 { previous_decode } else { decode };
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        drop(black_box(parse(black_box(bytes.as_slice())).unwrap()));
+                    }
+                    let ns = start.elapsed().as_nanos();
+                    if pair >= 2 {
+                        samples[mode].push(ns);
+                    }
+                }
+            }
+            cases.push(json!({
+                "name":name, "bookmarks":db.stars.len(), "history":db.history.len(),
+                "pins":db.pins.len(), "bytes":bytes.len(), "iterations":iterations,
+                "previous":samples[0], "current":samples[1]
+            }));
+        }
+        let report = json!({"unit":"ns_per_batch","warmup_pairs":2,"pairs":20,"cases":cases});
+        if let Some(path) = std::env::var_os("LUMA_PROFILE_LOAD_JSON") {
+            fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+        }
+        println!("\nPROFILE_LOAD_MEASUREMENT {report}");
+    }
+
     #[test]
     #[ignore = "manual release-mode measurement, no filesystem access"]
     fn measure_backup_preparation() {
         use std::{hint::black_box, time::Instant};
-        let links = |kind: &str, count: u64| -> Vec<Link> {
-            (0..count)
-                .map(|i| Link {
-                    title: format!("{kind} {i}"),
-                    url: format!("https://example.test/{kind}/{i}"),
-                    time: 1_700_000_000 + i,
-                    ..Default::default()
-                })
-                .collect()
-        };
         let db = Library {
             stars: links("bookmark", 5_000),
             history: links("visit", 400),

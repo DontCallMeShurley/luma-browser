@@ -1,4 +1,7 @@
 {
+  "Unload tab": "Descargar pestaña de la memoria",
+  "Unload this tab?": "¿Descargar esta pestaña de la memoria?",
+  "The page will reload when you select it. Unsaved changes, playback and this tab’s back and forward history will be lost.": "La página se volverá a cargar cuando la selecciones. Se perderán los cambios sin guardar, la reproducción y el historial de navegación de esta pestaña.",
   "Find in page": "Buscar en la página",
   "Previous match (Shift+Enter)": "Coincidencia anterior (Mayús+Enter)",
   "Next match (Enter)": "Siguiente coincidencia (Enter)",

@@ -779,11 +779,17 @@ nav .icon svg {
 #panel:has(> #tabContext) {
   max-height: calc(100vh - 16px);
 }
+#unloadPage {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
 #tabContext kbd:empty { display: none; }
 @media (max-height: 540px) {
   #panel #tabContext .row {
-    min-height: 30px;
-    padding-block: 4px;
+    min-height: 28px;
+    padding-block: 3px;
   }
 }
 .row small {

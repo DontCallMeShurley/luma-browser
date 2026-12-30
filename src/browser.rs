@@ -60,6 +60,7 @@ struct Tab {
     pinned: bool,
     resumable: bool,
     zoom: f64,
+    resume_zoom: Option<f64>,
 }
 impl crate::tab_state::Describe for Tab {
     fn describe(&self) -> crate::tab_state::Summary<'_> {
@@ -91,6 +92,7 @@ impl Tab {
             pinned: false,
             resumable: false,
             zoom: 1.,
+            resume_zoom: None,
         }
     }
     fn suspended(&self) -> bool {
@@ -104,6 +106,9 @@ impl Tab {
             let Some(url) = safe_url(&src) else {
                 return false;
             };
+            if self.url != url {
+                self.resume_zoom = None;
+            }
             self.url = url;
         }
         self.title = read_str(|s| v.web.DocumentTitle(s))
@@ -191,15 +196,7 @@ impl Browser {
             visits: (testing && std::env::args_os().any(|a| a == "--benchmark-visits"))
                 .then(crate::visit_check::Visits::default),
             benchmark_url: if testing {
-                std::env::args_os()
-                    .filter_map(|a| {
-                        a.to_str()?
-                            .strip_prefix("--benchmark-port=")?
-                            .parse::<u16>()
-                            .ok()
-                    })
-                    .find(|port| *port >= 1024)
-                    .map(|port| format!("http://127.0.0.1:{port}/"))
+                startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
             } else {
                 None
             },
@@ -484,6 +481,7 @@ impl Browser {
             tab.resumable = false;
         }
         tab.url = s.clone();
+        tab.resume_zoom = None;
         tab.busy = true;
         tab.title = String::new();
         tab.icon.clear();
@@ -498,6 +496,26 @@ impl Browser {
         }
         self.choose(id, true);
         Ok(())
+    }
+    unsafe fn unload(&mut self, id: u64, url: &str) {
+        let Some(i) = self.index(id) else { return };
+        let tab = &mut self.tabs[i];
+        if id == self.active
+            || tab.home
+            || tab.pinned
+            || tab.busy
+            || tab.url != url
+            || safe_url(url).is_none()
+            || !tab.view.as_ref().is_some_and(|v| v.can_unload(url))
+        {
+            return;
+        }
+        self.find.end(id);
+        tab.view = None;
+        tab.back = false;
+        tab.forward = false;
+        tab.resume_zoom = Some(tab.zoom);
+        self.sync();
     }
     unsafe fn close(&mut self, id: u64) {
         let Some(i) = self.index(id) else { return };
@@ -555,6 +573,7 @@ impl Browser {
         let i = self.index(self.active).unwrap();
         match name {
             "ready" if !self.ready => {
+                startup::mark("shell_ready");
                 self.ready = true;
                 self.send_locale();
                 self.resize();
@@ -592,6 +611,7 @@ impl Browser {
                 if m["ok"] != true || m["id"].as_u64() != Some(self.active) {
                     return Err("Benchmark shell did not lay out the active tab".into());
                 }
+                startup::mark("shell_layout");
                 fs::write(self.dir.join("benchmark-shell-ready"), b"")?;
             }
             "testRestart" if self.testing => {
@@ -860,6 +880,11 @@ impl Browser {
                 }
             }
             "close" => self.close(id),
+            "unloadTab" => {
+                if let Some(id) = m["id"].as_u64() {
+                    self.unload(id, url);
+                }
+            }
             "duplicate" => {
                 if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
                     self.open(if t.home { None } else { Some(t.url.clone()) })?
@@ -915,6 +940,7 @@ impl Browser {
                         _ => v.web.Reload(),
                     };
                     if name == "zoom" {
+                        self.tabs[i].resume_zoom = None;
                         self.tabs[i].update();
                         if let Some(host) = host_name(&self.tabs[i].url) {
                             let zoom = self.tabs[i].zoom;
@@ -1131,6 +1157,14 @@ impl Browser {
         Ok(true)
     }
     pub unsafe fn on(&mut self, e: Event) -> Outcome<bool> {
+        if self.benchmark_url.is_some() {
+            match &e {
+                Event::Created(0, _) => startup::mark("shell_controller"),
+                Event::Created(_, _) => startup::mark("page_controller"),
+                Event::Visit(_) => startup::mark("page_complete"),
+                _ => (),
+            }
+        }
         let changed = matches!(
             &e,
             Event::Command(_) | Event::Visit(_) | Event::Update(_) | Event::Error(_, _)
@@ -1170,6 +1204,7 @@ impl Browser {
                 let html = self.shell_html.take().ok_or("Unexpected second shell")?;
                 self.ui = Some(v);
                 self.resize();
+                startup::mark("shell_nav");
                 self.ui.as_ref().unwrap().web.NavigateToString(&html)?;
                 // Overlap the selected page's navigation with parsing the local UI.
                 // A crash prompt never creates a page until the user chooses Restore.
@@ -1192,6 +1227,9 @@ impl Browser {
                 };
                 let v = View::attach(c, id, self.db.save_passwords)?;
                 let url = self.tabs[i].url.clone();
+                if let Some(zoom) = self.tabs[i].resume_zoom {
+                    let _ = v.ctl.SetZoomFactor(zoom);
+                }
                 if self.tabs[i].muted {
                     self.tabs[i].muted = v
                         .web
@@ -1202,8 +1240,9 @@ impl Browser {
                 self.tabs[i].view = Some(v);
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
+                startup::mark("page_nav");
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
-                    post(Event::Error(id, "Address unavailable".into()))
+                    v.navigation_error(id)
                 }
                 if self.ready && self.active == id && !self.testing && !self.active().home {
                     v.focus()
@@ -1246,7 +1285,7 @@ impl Browser {
                             None
                         };
                         t.resumable = session::eligible(&t.url, self.test_origin.as_deref());
-                        let target = self.db.zoom(&t.url);
+                        let target = t.resume_zoom.take().unwrap_or_else(|| self.db.zoom(&t.url));
                         if let Some(v) = &t.view {
                             if (t.zoom - target).abs() > 0.001
                                 && v.ctl.SetZoomFactor(target).is_ok()

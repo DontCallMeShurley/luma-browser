@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test,[switch]$Online,[switch]$Package,[switch]$MeasureBackups,[switch]$MeasureTabState)
+param([switch]$Test,[switch]$Online,[switch]$Package,[switch]$MeasureBackups,[switch]$MeasureTabState,[switch]$MeasureProfile)
 $ErrorActionPreference = 'Stop'
 $toolsDir = Join-Path $env:LOCALAPPDATA 'LumaBuild'
 $names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS','LUMA_NOTICES_FILE')
@@ -36,7 +36,7 @@ try {
         ) -join [char]31
     }
     $env:LUMA_NOTICES_FILE = $null
-    if($Test -or $Online -or $MeasureBackups -or $MeasureTabState){
+    if($Test -or $Online -or $MeasureBackups -or $MeasureTabState -or $MeasureProfile){
         cargo.exe test --release --locked
         if($LASTEXITCODE){throw 'Unit tests failed'}
     }
@@ -53,6 +53,9 @@ try {
     if($MeasureTabState){
         Write-LumaMeasurement 'tab_state::tests::measure_tab_state' 'TAB_STATE_MEASUREMENT ' 'tab-state.json'
     }
+    if($MeasureProfile){
+        Write-LumaMeasurement 'profile::tests::measure_profile_load' 'PROFILE_LOAD_MEASUREMENT ' 'profile-load.json'
+    }
     if($Package){
         $env:LUMA_NOTICES_FILE = Join-Path $env:CARGO_TARGET_DIR 'LumaNotices.txt'
         & (Join-Path $PSScriptRoot 'scripts\notices-windows.ps1') -Destination $env:LUMA_NOTICES_FILE
@@ -63,8 +66,19 @@ try {
     if($Test -or $Online){
         $options = @('--self-test')
         if($Online){$options += '--online-test'}
-        $proc = Start-Process -FilePath $exe -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
-        $dir = Join-Path $env:TEMP "LumaCheck-$($proc.Id)"
+        # Windows can recycle a PID while a previous test's files still exist.
+        $sandbox = Join-Path ([IO.Path]::GetTempPath()) ("LumaTest-" + [guid]::NewGuid().ToString("N"))
+        [void][IO.Directory]::CreateDirectory($sandbox)
+        $previousTemp = $env:TEMP
+        $previousTmp = $env:TMP
+        try {
+            $env:TEMP = $env:TMP = $sandbox
+            $proc = Start-Process -FilePath $exe -ArgumentList $options -WindowStyle Hidden -Wait -PassThru
+        } finally {
+            $env:TEMP = $previousTemp
+            $env:TMP = $previousTmp
+        }
+        $dir = Join-Path $sandbox "LumaCheck-$($proc.Id)"
         if($proc.ExitCode){throw "Test failed. See $dir"}
         $result = Get-Content -Raw -LiteralPath "$dir\result.json" | ConvertFrom-Json
         if(-not $result.ok){throw "Test failed. See $dir"}

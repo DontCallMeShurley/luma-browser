@@ -1,4 +1,5 @@
 use super::*;
+use std::rc::{Rc, Weak};
 use std::sync::mpsc;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
@@ -15,8 +16,18 @@ impl Visibility {
     }
 }
 
+// Only the controller owner holds a strong reference. Queued callbacks keep
+// their original source even when the same tab wakes with a new controller.
+pub(super) type ViewSource = Weak<Cell<Option<u64>>>;
+
+fn sender(navigation: &Rc<Cell<Option<u64>>>) -> impl Fn(Event) + 'static {
+    let source = Rc::downgrade(navigation);
+    move |event| post_from(event, Some(source.clone()))
+}
+
 pub struct View {
     visibility: Visibility,
+    navigation: Rc<Cell<Option<u64>>>,
     pub ctl: ICoreWebView2Controller,
     pub web: ICoreWebView2,
 }
@@ -31,7 +42,7 @@ impl Drop for View {
 pub unsafe fn environment(
     folder: &Path,
     language: Option<&str>,
-) -> Outcome<ICoreWebView2Environment> {
+) -> Outcome<(ICoreWebView2Environment, Frame)> {
     let (tx, rx) = mpsc::channel();
     let path = HSTRING::from(folder.as_os_str());
     let options = CoreWebView2EnvironmentOptions::default();
@@ -41,19 +52,23 @@ pub unsafe fn environment(
         options.set_language(lang.into());
     }
     let options: ICoreWebView2EnvironmentOptions = options.into();
-    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
-        Box::new(move |handler| {
-            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &path, &options, &handler)
-                .map_err(webview2_com::Error::WindowsError)
-        }),
-        Box::new(move |result, env| {
+    let handler =
+        CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(move |result, env| {
             let _ = tx.send(
                 result.and_then(|_| env.ok_or_else(|| windows::core::Error::from(E_POINTER))),
             );
             Ok(())
-        }),
-    )?;
-    Ok(rx.recv()??)
+        }));
+    startup::mark("engine_start");
+    CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &path, &options, &handler)?;
+    // Build the native window while WebView2 starts its processes. All COM
+    // work and message dispatch remain on the original STA.
+    let frame = Frame::create()?;
+    OWNER.with(|o| o.set(frame.hwnd));
+    startup::mark("frame_ready");
+    let env = webview2_com::wait_with_pump(rx)??;
+    startup::mark("engine_ready");
+    Ok((env, frame))
 }
 
 pub unsafe fn create(
@@ -165,6 +180,9 @@ impl View {
             let _ = c.SetAllowExternalDrop(false);
         }
         let mut token = 0;
+        // Unloading is safe only after the latest navigation has succeeded.
+        let navigation = Rc::new(Cell::new(Some(0)));
+        let send = sender(&navigation);
         ctl.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
@@ -180,7 +198,7 @@ impl View {
                             key_command(key, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
                         {
                             a.SetHandled(true)?;
-                            post(Event::Command(cmd));
+                            send(Event::Command(cmd));
                         }
                     }
                 }
@@ -188,13 +206,14 @@ impl View {
             })),
             &mut token,
         )?;
+        let send = sender(&navigation);
         web.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
                     a.SetHandled(true)?;
                     if id != 0 && read_bit(|v| a.IsUserInitiated(v)) {
                         if let Some(url) = safe_url(&read_str(|s| a.Uri(s))) {
-                            post(Event::Command(json!({"cmd":"open","url":url})));
+                            send(Event::Command(json!({"cmd":"open","url":url})));
                         }
                     }
                 }
@@ -203,6 +222,8 @@ impl View {
             &mut token,
         )?;
         let initial = std::cell::Cell::new(true);
+        let starting = Rc::downgrade(&navigation);
+        let send = sender(&navigation);
         web.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
@@ -218,7 +239,12 @@ impl View {
                     } else if safe_url(&url).is_none() && url != "about:blank" {
                         a.SetCancel(true)?;
                     } else {
-                        post(Event::Loading(id, true));
+                        if let Some(state) = starting.upgrade() {
+                            let mut nav = 0;
+                            let _ = a.NavigationId(&mut nav);
+                            state.set(Some(nav));
+                        }
+                        send(Event::Loading(id, true));
                     }
                 }
                 Ok(())
@@ -273,55 +299,69 @@ impl View {
                 s.SetIsPasswordAutosaveEnabled(save_passwords)?;
                 let _ = s.SetIsGeneralAutofillEnabled(false);
             }
+            let send = sender(&navigation);
             ctl.add_GotFocus(
                 &FocusChangedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::FocusPage(id));
+                    send(Event::FocusPage(id));
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             ctl.add_ZoomFactorChanged(
                 &ZoomFactorChangedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::Update(id));
+                    send(Event::Update(id));
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             web.add_DocumentTitleChanged(
                 &DocumentTitleChangedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::Update(id));
+                    send(Event::Update(id));
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             web.add_HistoryChanged(
                 &HistoryChangedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::Update(id));
+                    send(Event::Update(id));
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             web.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::Update(id));
+                    send(Event::Update(id));
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let finished = Rc::downgrade(&navigation);
+            let send = sender(&navigation);
             web.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-                    post(Event::Loading(id, false));
-                    if args.is_some_and(|a| read_bit(|b| a.IsSuccess(b))) {
-                        post(Event::Visit(id));
+                    send(Event::Loading(id, false));
+                    if let Some(a) = args.filter(|a| read_bit(|b| a.IsSuccess(b))) {
+                        if let Some(state) = finished.upgrade() {
+                            let mut nav = 0;
+                            if a.NavigationId(&mut nav).is_ok() && state.get() == Some(nav) {
+                                state.set(None);
+                            }
+                        }
+                        send(Event::Visit(id));
                     }
                     Ok(())
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             web.add_ContainsFullScreenElementChanged(
                 &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |v, _| {
                     if let Some(w) = v {
-                        post(Event::Video(
+                        send(Event::Video(
                             id,
                             read_bit(|b| w.ContainsFullScreenElement(b)),
                         ))
@@ -330,17 +370,19 @@ impl View {
                 })),
                 &mut token,
             )?;
+            let send = sender(&navigation);
             web.add_WindowCloseRequested(
                 &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
-                    post(Event::Command(json!({"cmd":"close","id":id})));
+                    send(Event::Command(json!({"cmd":"close","id":id})));
                     Ok(())
                 })),
                 &mut token,
             )?;
             if let Ok(v) = web.cast::<ICoreWebView2_15>() {
+                let send = sender(&navigation);
                 let _ = v.add_FaviconChanged(
                     &FaviconChangedEventHandler::create(Box::new(move |_, _| {
-                        post(Event::Icon(id));
+                        send(Event::Icon(id));
                         Ok(())
                     })),
                     &mut token,
@@ -350,8 +392,15 @@ impl View {
         Ok(Self {
             web,
             ctl,
+            navigation,
             visibility: Visibility::default(),
         })
+    }
+    pub unsafe fn can_unload(&self, url: &str) -> bool {
+        self.navigation.get().is_none() && read_str(|s| self.web.Source(s)) == url
+    }
+    pub fn navigation_error(&self, id: u64) {
+        sender(&self.navigation)(Event::Error(id, "Address unavailable".into()));
     }
     pub unsafe fn set_visible(&self, visible: bool) {
         self.visibility
@@ -377,6 +426,7 @@ impl View {
     }
     pub unsafe fn icon(&self, id: u64) {
         if let Ok(w) = self.web.cast::<ICoreWebView2_15>() {
+            let send = sender(&self.navigation);
             let _ = w.GetFavicon(
                 COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG,
                 &GetFaviconCompletedHandler::create(Box::new(move |_, stream| {
@@ -393,7 +443,7 @@ impl View {
                             && data.starts_with(b"\x89PNG")
                         {
                             use base64::Engine as _;
-                            post(Event::IconData(
+                            send(Event::IconData(
                                 id,
                                 base64::engine::general_purpose::STANDARD
                                     .encode(&data[..count as usize]),
@@ -408,6 +458,25 @@ impl View {
 }
 #[cfg(test)]
 mod test {
+    #[test]
+    fn queued_events_belong_to_the_original_view_even_if_its_tab_id_is_reused() {
+        let old = Rc::new(Cell::new(None));
+        let late = sender(&old);
+        late(Event::Error(2, "old".into()));
+        late(Event::Command(json!({"cmd":"close","id":2})));
+        post(Event::Resize);
+        drop(old);
+        let new = Rc::new(Cell::new(None));
+        let current = sender(&new);
+        late(Event::Visit(2));
+        current(Event::Loading(2, true));
+        late(Event::Loading(2, false));
+        late(Event::IconData(2, "old".into()));
+        assert!(matches!(next_event(), Some(Event::Resize)));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true))));
+        assert!(next_event().is_none());
+    }
+
     #[test]
     fn visibility_skips_unchanged_views_but_retries_errors() {
         let state = super::Visibility::default();

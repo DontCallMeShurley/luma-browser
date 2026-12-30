@@ -5,6 +5,8 @@
 // All strings are UTF-8 and borrowed for the duration of the call.
 int luma_run(const char *html, const char *locale, int test);
 void luma_native(const char *action, uint64_t id, const char *value);
+// Release an idle background page only if its live URL still matches.
+int luma_unload(uint64_t id, const char *expected_url);
 
 // Only the trusted local shell may call this function via the luma message handler.
 void luma_command(const char *json);

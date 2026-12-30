@@ -83,8 +83,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 impl Frame {
-    pub unsafe fn create() -> windows::core::Result<Self> {
+    pub unsafe fn init_dpi() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    }
+    pub unsafe fn create() -> windows::core::Result<Self> {
         let instance = HINSTANCE(GetModuleHandleW(None)?.0);
         let class = w!("Luma.Native.Browser.1");
         let wc = WNDCLASSW {

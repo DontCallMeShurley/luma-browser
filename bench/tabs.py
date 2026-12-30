@@ -29,10 +29,10 @@ GEOMETRY = """el => {
 }"""
 
 
-# Measure before Playwright can scroll a clipped command into view.
+# Measure before Playwright can scroll a clipped command or confirmation into view.
 MENU = """menu => {
     const panel = menu.closest('#panel'), box = panel.getBoundingClientRect();
-    const rows = Array.from(menu.querySelectorAll('[role=menuitem]'));
+    const rows = Array.from(menu.querySelectorAll('[role=menuitem], .actions button'));
     const fits = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
         panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1 &&
         rows.every(row => {
@@ -74,9 +74,11 @@ def exercise(page, count, host):
         check(r["ok"], f'{name} beyond strip or obstructed (right {r["right"]}, edge {r["edge"]})')
         return r
 
+    def commands():
+        return page.evaluate("() => sent.splice(0).filter(m => !['panel','ready'].includes(m.cmd))")
+
     def sent(cmd, item):
-        actions = page.evaluate("() => sent.splice(0).filter(m => !['panel','ready'].includes(m.cmd))")
-        check([(m["cmd"], m.get("id")) for m in actions] == [(cmd, item["id"])], f"{cmd} target {item['id']}")
+        check([(m["cmd"], m.get("id")) for m in commands()] == [(cmd, item["id"])], f"{cmd} target {item['id']}")
 
     def select(target, label):
         # Pick from tab search to test automatic strip scrolling independently of Playwright.
@@ -87,7 +89,7 @@ def exercise(page, count, host):
         verify(tab, label)
         return tab
 
-    def context(target, moves, command=None, keyboard=False):
+    def context(target, moves, command=None, keyboard=False, blocked=None):
         tab = strip.locator(selector(target))
         point = verify(tab, "menu target")
         if not point["ok"]:
@@ -103,6 +105,11 @@ def exercise(page, count, host):
         items = {item["cmd"]: item for item in details["items"]}
         check(details["fits"], f"clipped context menu for tab {target['id']}")
         check(len(items) == len(details["items"]), "duplicate menu commands")
+        if active or target["pinned"] or blocked:
+            reason = blocked or ("active" if active else "pinned")
+            check("unloadTab" not in items, f"unload offered for {reason} tab")
+        elif command == "unloadTab":
+            check(items.get(command, {}).get("id") == target["id"], "missing or mistargeted unload action")
         check(items.keys() & {"moveLeft", "moveRight"} == moves, f"move boundary for tab {target['id']}")
         for cmd in {"newRight", *moves}:
             check(items.get(cmd, {}).get("id") == target["id"], f"{cmd} menu target")
@@ -122,7 +129,8 @@ def exercise(page, count, host):
         if command and command in items:
             check(not active, "command target must be a background tab")
             menu.locator(f'[data-action="{command}"]').click()
-            sent(command, target)
+            if command != "unloadTab":
+                sent(command, target)
         else:
             page.keyboard.press("Escape")
             if keyboard:
@@ -194,6 +202,63 @@ def exercise(page, count, host):
     page.locator("#address").focus()
     state(tabs[0])
     check(page.evaluate("document.activeElement.id") == "address", "stole address focus")
+
+    # Probe the eligibility rules at 480 x 360 with a pinned tab selected.
+    context(tabs[1], {"moveLeft"})
+    target = tabs[2]
+    original = target.copy()
+    for reason, change in (
+        ("busy", dict(busy=True)), ("sleeping", dict(sleeping=True)),
+        ("home", dict(url="")), ("non-web", dict(url="about:blank")),
+        ("malformed", dict(url="https://")), ("user info", dict(url="https://user@tab.invalid/")),
+    ):
+        target.update(change)
+        state(tabs[0])
+        context(target, {"moveRight"}, blocked=reason)
+        target.update(original)
+
+    panel = page.locator("#panel")
+    cancel = panel.locator(".actions [data-action=hide]")
+    confirm = panel.locator("#confirmUnload")
+    for case in ("cancel", "escape", "navigate", "pin", "activate", "busy", "sleep", "http", "https"):
+        # The fourth tab has both move commands. The third can become pinned in place.
+        item = tabs[3] if case == "cancel" else target
+        if case == "http":
+            item["url"] = "http://tab.invalid/path?q=a&b=2#part"
+        state(tabs[0])
+        moves = {"moveLeft", "moveRight"} if item is tabs[3] else {"moveRight"}
+        context(item, moves, "unloadTab")
+        check(not commands(), f"command sent before unload confirmation ({case})")
+        if not confirm.is_visible():
+            failures.append(f"missing unload confirmation ({case})")
+            break
+        check(panel.evaluate(MENU)["fits"], "clipped unload confirmation")
+        check(cancel.evaluate("el => el === document.activeElement"), "Cancel must have initial focus")
+        expected = []
+        if case in ("cancel", "escape"):
+            if case == "cancel":
+                cancel.click()
+            else:
+                page.keyboard.press("Escape")
+            check(strip.locator(selector(item)).evaluate("el => el === document.activeElement"),
+                  f"unload {case} focus")
+        elif case in ("http", "https"):
+            if case == "http":
+                state(tabs[0])  # An identical host snapshot must keep the confirmation usable.
+            confirm.click()
+            expected = [dict(cmd="unloadTab", id=item["id"], url=item["url"])]
+        else:
+            # A host update can arrive after the user opened the confirmation.
+            item.update({"navigate": dict(url="https://changed.invalid/"), "pin": dict(pinned=True),
+                         "activate": {}, "busy": dict(busy=True), "sleep": dict(sleeping=True)}[case])
+            state(item if case == "activate" else tabs[0])
+            if confirm.is_visible() and confirm.is_enabled():
+                confirm.click()
+            elif panel.is_visible():
+                page.keyboard.press("Escape")
+        check(not panel.is_visible(), f"unload panel stayed open ({case})")
+        check(commands() == expected, f"wrong unload payload or stale command ({case})")
+        target.update(original)
     return failures
 
 

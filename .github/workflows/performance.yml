@@ -23,7 +23,9 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           python -m pip install psutil==7.2.2
-          ./build.ps1 -Package -MeasureBackups -MeasureTabState
+          python -B bench/test_compare.py
+          if ($LASTEXITCODE) { throw "Benchmark tests failed" }
+          ./build.ps1 -Package -MeasureBackups -MeasureTabState -MeasureProfile
       - name: Measure twelve alternating pairs
         shell: pwsh
         run: |
@@ -47,6 +49,8 @@ jobs:
           }
           $info | ConvertTo-Json | Tee-Object -FilePath machine.json
           python -B bench/compare.py --luma dist/Luma.exe --chrome $chrome --pairs 12 --output startup.json
+          if ($LASTEXITCODE) { throw "Clean launch comparison failed" }
+          python -B bench/compare.py --luma dist/Luma.exe --chrome $chrome --pairs 6 --reuse-profiles --output relaunch.json
       - name: Follow eight links in each browser for six paired launches
         shell: pwsh
         run: python -B bench/navigation.py --luma dist/Luma.exe --pairs 6 --output navigation.json
@@ -58,6 +62,8 @@ jobs:
           path: |
             machine.json
             startup.json
+            relaunch.json
+            profile-load.json
             navigation.json
             backup.json
             tab-state.json

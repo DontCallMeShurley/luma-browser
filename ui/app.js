@@ -95,6 +95,7 @@ const ico = {
   sliders:
     "M4 7h4m4 0h8M4 17h8m4 0h4M12 7a2.3 2.3 0 1 1-4.6 0A2.3 2.3 0 0 1 12 7ZM16.6 17a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 0 1 4.6 0Z",
   pen: "M4 16 16.5 3.5a1.5 1.5 0 0 1 2 0l2 2a1.5 1.5 0 0 1 0 2L8 20l-5 1zM14 6l4 4",
+  sleep: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
   history: "M4 10a8.4 8.4 0 1 1 1 7M3 4v6h6m3-3v5l3 2",
   tabs: "M3 4h18v16H3zM3 9h18m-9-5v5",
   globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3a15 15 0 0 0 0 18 15 15 0 0 0 0-18Z",
@@ -578,6 +579,9 @@ function bounds() {
 }
 new ResizeObserver(bounds).observe(pop);
 function hide() {
+  if (panel === "confirmUnload") {
+    tabNodes.get(+$("#confirmUnload").dataset.unload)?.focus({ preventScroll: true });
+  }
   if (panel === "find") {
     clearTimeout(findTimer);
     send("endFind", { id: findTab });
@@ -1221,6 +1225,36 @@ function tabTargets(cmd, id) {
   return state.tabs.filter((tab, i) => i !== index && !tab.pinned && (cmd !== "closeRight" || i > index))
     .map((tab) => tab.id);
 }
+function canUnload(tab) {
+  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping ||
+      !/^https?:\/\/[^/\\\s]/i.test(tab.url) || tab.url.length > 8192) return false;
+  try {
+    const url = new URL(tab.url);
+    return !url.username && !url.password && !/[\s\\]/.test(tab.url) &&
+      new TextEncoder().encode(tab.url).length <= 8192;
+  } catch {
+    return false;
+  }
+}
+function confirmUnload(id) {
+  const tab = state.tabs.find(t => t.id === id);
+  if (!canUnload(tab)) return;
+  const url = tab.url;
+  show("confirmUnload",
+    `<div role="alertdialog" aria-labelledby="unloadTitle" aria-describedby="unloadPage unloadWarning">
+      <h3 id="unloadTitle">${esc(tr("Unload this tab?"))}</h3>
+      <p id="unloadPage" dir="auto">${esc(tab.title || url)}</p>
+      <p id="unloadWarning">${esc(tr("The page will reload when you select it. Unsaved changes, playback and this tab’s back and forward history will be lost."))}</p>
+      <div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>
+      <button id="confirmUnload" data-unload="${id}" class="primary">${esc(tr("Unload tab"))}</button></div>
+    </div>`, { width: 388, top: 45 });
+  $("#panel .actions [data-action=hide]").focus();
+  $("#confirmUnload").onclick = () => {
+    const current = state.tabs.find(t => t.id === id);
+    hide();
+    if (canUnload(current) && current.url === url) send("unloadTab", { id, url });
+  };
+}
 function confirmTabClose(cmd, id) {
   const targets = tabTargets(cmd, id);
   if (!targets.length) return;
@@ -1467,6 +1501,9 @@ function action(cmd, id) {
         { width: 205, top: 141, right: 15 },
       );
       break;
+    case "unloadTab":
+      confirmUnload(id);
+      break;
     case "closeOthers":
     case "closeRight":
       confirmTabClose(cmd, id);
@@ -1698,6 +1735,7 @@ function tabContext(el, left, top) {
       (t.url && !isMac
         ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
         : "") +
+      (canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
       (canMove(-1) ? entry("back", tr("Move tab left"), "moveLeft", hints ? "Ctrl+Shift+PageUp" : "") : "") +
       (canMove(1) ? entry("forward", tr("Move tab right"), "moveRight", hints ? "Ctrl+Shift+PageDown" : "") : "") +
       "<hr>" +
@@ -2008,6 +2046,34 @@ async function checkTabGroups(wait) {
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
+async function checkUnloadTab(wait, url) {
+  const original = state.active, count = state.tabs.length;
+  send("open", { url });
+  await wait("open page to unload", () => state.tabs.length === count + 1 &&
+    current().url === url && !current().busy && current().title === "Luma First");
+  const id = state.active;
+  const target = () => state.tabs.find(t => t.id === id);
+  send("select", { id: original });
+  await wait("background tab can unload", () => state.active === original && canUnload(target()));
+  function ask() {
+    tabNodes.get(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    $('#tabContext [data-action="unloadTab"]').click();
+    if (document.activeElement?.dataset.action !== "hide") throw Error("Unload cancel focus");
+  }
+  ask();
+  $("#panel .actions [data-action=hide]").click();
+  if (panel || target().sleeping) throw Error("Cancel unload");
+  ask();
+  $("#confirmUnload").click();
+  await wait("unload keeps the tab", () => state.active === original && target()?.sleeping &&
+    target().url === url && target().title === "Luma First" && state.tabs.at(-1).id === id);
+  send("select", { id });
+  await wait("reload discarded page", () => state.active === id && !current().sleeping &&
+    !current().busy && current().url === url && current().title === "Luma First");
+  send("select", { id: original });
+  send("close", { id });
+  await wait("close restored page", () => state.active === original && state.tabs.length === count && !target());
+}
 async function checkReloadBypass(wait, url) {
   const probe = url + "reload-probe", original = state.active, count = state.tabs.length;
   send("open", { url: probe });
@@ -2087,6 +2153,7 @@ async function checkDesktop(url) {
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
+    await checkUnloadTab(wait, url);
     send("back");
     await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
     go(url + "download");
@@ -2179,6 +2246,7 @@ async function check(url, online) {
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
+    await checkUnloadTab(wait, url);
     $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();
