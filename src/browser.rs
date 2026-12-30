@@ -164,6 +164,7 @@ pub struct Browser {
     closed: Vec<String>,
     db: Library,
     revision: Cell<u64>,
+    history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
@@ -215,8 +216,12 @@ impl Browser {
             last_session: None,
             session_write_failed: false,
             test_origin: None,
-            visits: (testing && std::env::args_os().any(|a| a == "--benchmark-visits"))
-                .then(crate::visit_check::Visits::default),
+            visits: if testing && std::env::args_os().any(|a| a == "--benchmark-traversal") {
+                Some(crate::visit_check::Visits::traversal())
+            } else {
+                (testing && std::env::args_os().any(|a| a == "--benchmark-visits"))
+                    .then(crate::visit_check::Visits::default)
+            },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
             benchmark_url: if testing {
                 startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
@@ -225,6 +230,7 @@ impl Browser {
             },
             db: loaded.library,
             revision: Cell::new(0),
+            history_revision: Default::default(),
             tab_revision: TabRevision::default(),
             dir: dir.to_path_buf(),
             rect: None,
@@ -387,6 +393,7 @@ impl Browser {
         self.revision.set(revision);
         self.tell(crate::shell::LibraryUpdate::Library {
             revision,
+            history_revision: self.history_revision.next(),
             data: &self.db,
         });
     }
@@ -404,6 +411,7 @@ impl Browser {
     fn save_visit(&self) -> bool {
         let saved = self.persist();
         self.tell(crate::shell::LibraryUpdate::HistoryUpdated {
+            history_revision: self.history_revision.next(),
             history: &self.db.history,
         });
         saved
@@ -688,7 +696,7 @@ impl Browser {
                     {
                         return Err("Navigation shell did not show the selected page".into());
                     }
-                    let step = m["step"].as_u64().ok_or("Missing visit step")? as usize;
+                    let step = usize::try_from(m["step"].as_u64().ok_or("Missing visit step")?)?;
                     visits.confirm(base, step, &self.db.history)?;
                     fs::File::create_new(self.dir.join(format!("benchmark-visit-{step}")))?;
                 }
@@ -1167,6 +1175,36 @@ impl Browser {
                 }
                 self.save()
             }
+            "removeHistoryMatches" => {
+                match crate::profile::remove_matches(
+                    &self.dir,
+                    &mut self.db,
+                    self.history_revision.current(),
+                    &m,
+                ) {
+                    Ok(change) => {
+                        self.closed.retain(|url| !change.forgotten.contains(url));
+                        for t in &mut self.tabs {
+                            if change.forgotten.contains(&t.url) {
+                                t.resumable = false;
+                            }
+                        }
+                        self.pending = self
+                            .pending
+                            .take()
+                            .and_then(|s| s.without_matches(&change.forgotten));
+                        self.library();
+                        if !change.backup_ok {
+                            self.notify("Could not save the profile or update its backup");
+                        }
+                        self.sync();
+                    }
+                    Err(error) => {
+                        self.library();
+                        self.notify(error);
+                    }
+                }
+            }
             "forget" => {
                 self.db.history.retain(|t| t.url != url);
                 self.closed.retain(|u| u != url);
@@ -1376,7 +1414,9 @@ impl Browser {
                                 }
                                 match visits.begin(origin, &t.url)? {
                                     None => return Ok(false),
-                                    Some(step) => Some((step, t.url.clone())),
+                                    Some(step) => {
+                                        Some((step, t.url.clone(), visits.history_urls(origin)))
+                                    }
                                 }
                             } else if self.memory_test {
                                 // Keep the ordinary history update for the multi-tab workload.
@@ -1398,14 +1438,19 @@ impl Browser {
                         }
                         self.db.visit(t.link());
                         let saved = self.save_visit();
-                        if let Some((step, url)) = visit {
+                        if let Some((step, url, history_urls)) = visit {
                             if !saved {
                                 return Err(
                                     "Navigation benchmark could not save the test profile".into()
                                 );
                             }
                             self.sync();
-                            self.tell(json!({"kind":"visitCheck","step":step,"id":id,"url":url}));
+                            let mut check =
+                                json!({"kind":"visitCheck","step":step,"id":id,"url":url});
+                            if let Some(expected) = history_urls {
+                                check["historyUrls"] = json!(expected);
+                            }
+                            self.tell(check);
                             return Ok(true);
                         }
                     }

@@ -22,6 +22,23 @@ pub fn smoke_html() -> String {
     .concat()
 }
 
+/// History can change without a new bookmark snapshot. A batch removal
+/// refers to the exact visible snapshot by revision and ordered row indices.
+#[derive(Default)]
+pub struct HistoryRevision(std::cell::Cell<u64>);
+
+impl HistoryRevision {
+    pub fn next(&self) -> u64 {
+        let n = self.0.get() + 1;
+        self.0.set(n);
+        n
+    }
+
+    pub fn current(&self) -> u64 {
+        self.0.get()
+    }
+}
+
 /// Borrow large collections for both native hosts. The revision identifies
 /// the exact bookmark snapshot used to build a folder confirmation.
 #[derive(serde::Serialize)]
@@ -29,9 +46,13 @@ pub fn smoke_html() -> String {
 pub enum LibraryUpdate<'a> {
     Library {
         revision: u64,
+        #[serde(rename = "historyRevision")]
+        history_revision: u64,
         data: &'a crate::library::Library,
     },
     HistoryUpdated {
+        #[serde(rename = "historyRevision")]
+        history_revision: u64,
         history: &'a [crate::library::Link],
     },
 }
@@ -109,20 +130,23 @@ mod tests {
             stars: vec![Link::new("Star", "https://example.com/")],
             ..Default::default()
         };
+        let history = HistoryRevision::default();
         let snapshot = LibraryUpdate::Library {
             revision: 42,
+            history_revision: history.next(),
             data: &db,
         };
         let visit = LibraryUpdate::HistoryUpdated {
+            history_revision: history.next(),
             history: &db.history,
         };
         assert_eq!(
             serde_json::to_value(snapshot).unwrap(),
-            json!({"kind":"library","revision":42,"data":db})
+            json!({"kind":"library","revision":42,"historyRevision":1,"data":db})
         );
         assert_eq!(
             serde_json::to_value(visit).unwrap(),
-            json!({"kind":"historyUpdated","history":db.history})
+            json!({"kind":"historyUpdated","historyRevision":2,"history":db.history})
         );
     }
 }

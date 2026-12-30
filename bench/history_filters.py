@@ -108,6 +108,54 @@ def exercise(page, host):
     page.locator("#panel [data-action=hide]").last.click()
     assert not commands(page), "Cancelling clear sent a command"
 
+    # A confirmed deletion must refer only to the rows in the displayed snapshot.
+    deliver(page, dict(kind="action", cmd="history"))
+    deliver(page, dict(kind="historyUpdated", history=history, historyRevision=10))
+    remove = page.locator("#deleteMatches")
+    confirm = page.locator("#confirmMatches")
+    cancel = page.locator("#keepMatches")
+    expect(remove).to_have_count(0)
+    site.select_option(apex)
+    dates.select_option("7")
+    search.fill("TaRgEt")
+    rows(midnight, first_week)
+    expect(remove).to_have_text("Delete matches (2)")
+    remove.click()
+    expect(cancel).to_be_focused()
+    assert not commands(page)
+    cancel.click()
+    expect(remove).to_be_focused()
+    assert not commands(page)
+    remove.click()
+    expect(confirm).to_be_visible()
+    history.insert(0, visit(apex, today + 300))
+    deliver(page, dict(kind="historyUpdated", history=history, historyRevision=11))
+    expect(confirm).to_have_count(0)
+    expect(remove).to_have_text("Delete matches (3)")
+    expect(search).to_be_focused()
+    assert not commands(page), "New visits must invalidate confirmation"
+    remove.click()
+    search.fill("no such title")
+    expect(confirm).to_have_count(0)
+    expect(remove).to_have_count(0)
+    search.fill("target")
+    rows(history[0], midnight, first_week)
+    remove.click()
+    confirm.click()
+    indices = [0, history.index(midnight), history.index(first_week)]
+    assert commands(page) == [dict(cmd="removeHistoryMatches", historyRevision=11, indices=indices)]
+    expect(confirm).to_be_disabled()
+    history[:] = [row for i, row in enumerate(history) if i not in indices]
+    deliver(page, dict(kind="historyUpdated", history=history, historyRevision=12))
+    rows()
+    expect(site).to_have_value(apex)
+    expect(dates).to_have_value("7")
+    expect(search).to_have_value("target")
+    expect(remove).to_have_count(0)
+    search.fill("")
+    rows(same)
+    assert not commands(page)
+
 
 def main():
     source = shell(None).replace("<script>", "<script>" + BRIDGE, 1)

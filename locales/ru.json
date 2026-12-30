@@ -260,5 +260,9 @@
   "Today": "Сегодня",
   "Last 7 days": "Последние 7 дней",
   "Last 30 days": "Последние 30 дней",
-  "Clear all history": "Очистить всю историю"
+  "Clear all history": "Очистить всю историю",
+  "Delete matches ({count})": "Удалить совпадения ({count})",
+  "Remove matching addresses from history and tab recovery? Open tabs, bookmarks and site data will stay.": "Удалить найденные адреса из истории и списка восстановления вкладок? Открытые вкладки, закладки и данные сайтов сохранятся.",
+  "History changed. Review the matches and try again.": "История изменилась. Проверьте совпадения и повторите попытку.",
+  "Could not save history. Check the profile folder.": "Не удалось сохранить историю. Проверьте папку профиля."
 }

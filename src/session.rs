@@ -194,11 +194,19 @@ impl Snapshot {
     }
 
     pub fn without(&self, removed: &str) -> Option<Self> {
+        self.excluding(|url| url == removed)
+    }
+
+    pub fn without_matches(&self, removed: &std::collections::HashSet<String>) -> Option<Self> {
+        self.excluding(|url| removed.contains(url))
+    }
+
+    fn excluding(&self, skip: impl Fn(&str) -> bool) -> Option<Self> {
         let remaining = self
             .urls
             .iter()
             .enumerate()
-            .filter(|(_, url)| *url != removed)
+            .filter(|(_, url)| !skip(url))
             .map(|(i, url)| (self.active == Some(i), i < self.pinned, url.as_str()));
         Self::capture_tabs(Startup::Continue, self.clean, remaining)
     }

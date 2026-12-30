@@ -57,7 +57,7 @@ function setLocale(message) {
   // The native hosts send the locale before the first library and tab state.
   // Apply labels immediately, without building a placeholder profile.
   if (!hasLibrary && !hasState) return;
-  lastLib = "";
+  lastPins = "";
   barSource = null;
   for (const node of tabNodes.values()) node.summary = null;
   library();
@@ -157,7 +157,9 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
   marked = -1,
   dragging = 0,
   toastTimer,
-  lastLib = "",
+  homeDirty = false,
+  lastEngine = null,
+  lastPins = "",
   priorAddress = "",
   stamp = "";
 // A versioned snapshot can serve many selections. Index long strips once,
@@ -228,6 +230,7 @@ const folderMark =
   '<svg class="folderIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 6Q2.5 4 4.5 4H10L13 7H20Q22 7 22 9V18Q22 20 20 20H4Q2.5 20 2.5 18Z"/></svg>';
 const bookmarkBatch = 80;
 let libraryRevision = 0,
+  historyRevision = 0,
   barItems = [],
   barLimit = 0,
   barSource = null;
@@ -361,10 +364,26 @@ function library() {
   const q = tr("Search {engine} or type a URL", { engine: tr(db.engine) });
   addr.placeholder = q;
   query.placeholder = q;
-  const key = JSON.stringify([db.pins, db.engine]);
-  if (key !== lastLib) {
-    lastLib = key;
+  homeDirty = true;
+  if (db.show_pins === false && $("#pins").firstChild) {
+    $("#pins").replaceChildren();
+    lastPins = "";
+  }
+  if (panel === "stars") list(panel);
+  if (panel === "history") refreshHistory();
+}
+// The library can arrive before we know whether the user restored a page.
+// Build the logo and shortcuts synchronously on the first visible Home state.
+function renderHome() {
+  homeDirty = false;
+  if (lastEngine !== db.engine) {
+    lastEngine = db.engine;
     $("#logo").innerHTML = db.engine === "Google" ? img("google") : esc(db.engine);
+  }
+  if (db.show_pins === false) return;
+  const key = JSON.stringify(db.pins);
+  if (key !== lastPins) {
+    lastPins = key;
     $("#pins").innerHTML =
       db.pins
         .map(
@@ -376,8 +395,6 @@ function library() {
         ? `<div class="pin"><button data-action="pin"><span class="orb add">${icon("plus")}</span><span>${esc(tr("Add shortcut"))}</span></button></div>`
         : "");
   }
-  if (panel === "stars") list(panel);
-  if (panel === "history") refreshHistory();
 }
 function updateStar() {
   const url = current().url;
@@ -542,6 +559,7 @@ function refresh(selection = false) {
   refreshTabs(selection);
   toolbarIcon($("#max"), state.max ? "restore" : "max");
   $("#max").title = state.max ? tr("Restore") : tr("Maximize");
+  if (state.home && hasState && hasLibrary && homeDirty) renderHome();
   $("#home").hidden = !state.home;
   document.body.classList.toggle("browsing", !state.home);
   $("#back").disabled = !state.back;
@@ -716,6 +734,42 @@ function historyFilters() {
       <option value="30">${esc(tr("Last 30 days"))}</option>
     </select></div>`;
 }
+function historyMatches(indices) {
+  const area = $("#matchingHistory"), revision = historyRevision;
+  const lost = area.contains(document.activeElement) && area.childElementCount > 1;
+  area.replaceChildren();
+  if (lost) {
+    $("#filter").focus({preventScroll:true});
+    notify(tr("History changed. Review the matches and try again."));
+  }
+  if (!indices.length || !Number.isSafeInteger(revision) || revision <= 0) return;
+  const label = tr("Delete matches ({count})", {count:indices.length});
+  const button = document.createElement("button");
+  button.className = "moreBookmarks";
+  button.id = "deleteMatches";
+  button.textContent = label;
+  area.append(button);
+  button.onclick = () => {
+    area.innerHTML = '<p id="matchWarning">' +
+      esc(tr("Remove matching addresses from history and tab recovery? Open tabs, bookmarks and site data will stay.")) +
+      '</p><div class="actions"><button id="keepMatches">' + esc(tr("Cancel")) +
+      '</button><button id="confirmMatches" aria-describedby="matchWarning" class="primary">' + esc(label) + '</button></div>';
+    const cancel = $("#keepMatches"), confirm = $("#confirmMatches");
+    cancel.onclick = () => {
+      area.replaceChildren(button);
+      button.focus();
+      bounds();
+    };
+    confirm.onclick = () => {
+      if (confirm.disabled || !confirm.isConnected || revision !== historyRevision) return;
+      confirm.disabled = true;
+      $("#filter").focus({preventScroll:true});
+      send("removeHistoryMatches", {historyRevision:revision, indices});
+    };
+    cancel.focus();
+    bounds();
+  };
+}
 function historySites(select, hosts) {
   const selected = select.value, names = new Set(hosts.filter(Boolean));
   // Removing the last visit to the selected site must not broaden the search.
@@ -796,7 +850,7 @@ function list(which, reuse = false) {
     which,
     heading(title) + tools +
       `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
-      (hist ? historyFilters() : "") + '<div id="rows"></div>' +
+      (hist ? historyFilters() + '<div id="matchingHistory"></div>' : "") + '<div id="rows"></div>' +
       (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
       (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : "") +
       (hist ? '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>" : ""),
@@ -832,13 +886,14 @@ function list(which, reuse = false) {
     }
     if (tabs) rows.dataset.limit = append ? Number(rows.dataset.limit) + limit : limit;
     const previous = rows.lastElementChild;
-    const html = [];
+    const html = [], matches = hist && [];
     for (; cursor < a.length; cursor++) {
       const l = a[cursor];
       if (host && hosts[cursor] !== host) continue;
       if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
       if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
       if (more && html.length === limit) break;
+      if (hist && filtered) matches.push(cursor);
       if (tabs) {
         const close = esc(tr("Close tab") + " · " + l.title);
         html.push(`<div class="tabChoice">` +
@@ -854,6 +909,7 @@ function list(which, reuse = false) {
       const hostname = hist ? hosts[cursor] : urlHost(l.url);
       html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(hostname)}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
     }
+    if (hist) historyMatches(matches);
     if (more) more.hidden = cursor >= a.length;
     if (!append && !html.length)
       html.push(`<p>${esc(filtered ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
@@ -2116,6 +2172,7 @@ function receive(m) {
     if (scopeView) refreshSuggestions("state");
   }
   if (m.kind === "historyUpdated") {
+    historyRevision = m.historyRevision;
     db.history = m.history;
     refreshSuggestions("history");
     if (panel === "history") refreshHistory();
@@ -2124,6 +2181,7 @@ function receive(m) {
   if (m.kind === "library") {
     hasLibrary = true;
     libraryRevision = m.revision;
+    historyRevision = m.historyRevision;
     db = m.data;
     if ($("#startup")) $("#startup").value = db.startup || "new";
     library();
@@ -2146,9 +2204,12 @@ function receive(m) {
   if (m.kind === "notice") notify(m.text);
   if (m.kind === "action") action(m.cmd);
   if (m.kind === "visitCheck") {
+    const historyOK = m.historyUrls == null ? db.history.length === m.step + 1 :
+      Array.isArray(m.historyUrls) && m.historyUrls.length === db.history.length &&
+        m.historyUrls.every((url, i) => db.history[i].url === url);
     const ok = !state.home && state.active === m.id && state.tabs.length === 1 &&
       current().url === m.url && !current().busy && addr.value === m.url &&
-      addr.offsetWidth > 0 && db.history.length === m.step + 1 &&
+      addr.offsetWidth > 0 && historyOK &&
       db.history[0]?.url === m.url && tablist.querySelector('[aria-selected="true"]')?.dataset.tab === String(m.id);
     send("visitReady", {id: m.id, step: m.step, ok});
   }

@@ -162,6 +162,63 @@ pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
     snapshot(dir, library, &primary)
 }
 
+pub struct RemovedHistory {
+    // A malformed or imported history can include a URL more than once.
+    // Retain recovery entries if another row still references the same URL.
+    pub forgotten: std::collections::HashSet<String>,
+    pub backup_ok: bool,
+}
+
+pub fn remove_matches(
+    dir: &Path,
+    library: &mut Library,
+    revision: u64,
+    msg: &serde_json::Value,
+) -> Result<RemovedHistory, &'static str> {
+    const STALE: &str = "History changed. Review the matches and try again.";
+    if revision == 0 || msg["historyRevision"].as_u64() != Some(revision) {
+        return Err(STALE);
+    }
+    let rows = msg["indices"].as_array().ok_or(STALE)?;
+    if rows.is_empty() || rows.len() > library.history.len().min(400) {
+        return Err(STALE);
+    }
+    let mut marked = vec![false; library.history.len()];
+    let mut previous = None;
+    for index in rows {
+        let i = index
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(STALE)?;
+        if i >= marked.len() || previous.is_some_and(|p| p >= i) {
+            return Err(STALE);
+        }
+        marked[i] = true;
+        previous = Some(i);
+    }
+    let mut forgotten = std::collections::HashSet::new();
+    let mut remaining = Vec::with_capacity(library.history.len() - rows.len());
+    for (entry, remove) in library.history.iter().zip(marked) {
+        if remove {
+            forgotten.insert(entry.url.clone());
+        } else {
+            remaining.push(entry.clone());
+        }
+    }
+    for entry in &remaining {
+        forgotten.remove(&entry.url);
+    }
+    let old = std::mem::replace(&mut library.history, remaining);
+    let Ok(primary) = write_primary(dir, library) else {
+        library.history = old;
+        return Err("Could not save history. Check the profile folder.");
+    };
+    Ok(RemovedHistory {
+        forgotten,
+        backup_ok: snapshot(dir, library, &primary).is_ok(),
+    })
+}
+
 // If the primary file fails, keep both the previous library and the editor.
 // If only the backup fails, the edit is committed. Never ask to add it twice.
 pub fn change_bookmarks(
@@ -185,6 +242,47 @@ pub(crate) mod tests {
     use super::*;
     use crate::library::Link;
     use serde_json::json;
+
+    #[test]
+    fn filtered_history_is_atomic_and_keeps_unrelated_entries() {
+        let dir = Temp::new();
+        let mut db = Library::default();
+        let a = Link::new("First", "https://one.example/");
+        let b = Link::new("Second", "https://two.example/");
+        let c = Link::new("Third", "https://three.example/");
+        db.history = vec![a.clone(), b.clone(), c.clone(), a.clone()];
+        db.stars.push(c.clone());
+        db.save(&dir.0).unwrap();
+        let request = |indices| json!({"historyRevision": 7, "indices":indices});
+        let edit = request(json!([0, 2]));
+        let before = serde_json::to_value(&db).unwrap();
+        for indices in [
+            json!([]),
+            json!([0, 0]),
+            json!([2, 1]),
+            json!([-1]),
+            json!([0, 4]),
+            json!(["0"]),
+            json!([true]),
+        ] {
+            assert!(remove_matches(&dir.0, &mut db, 7, &request(indices)).is_err());
+        }
+        assert!(remove_matches(&dir.0, &mut db, 8, &edit).is_err());
+        assert!(remove_matches(&dir.0.join(PRIMARY), &mut db, 7, &edit).is_err());
+        assert_eq!(serde_json::to_value(&db).unwrap(), before);
+        assert_eq!(
+            serde_json::to_value(open(&dir.0).unwrap().library).unwrap(),
+            before
+        );
+        let changed = remove_matches(&dir.0, &mut db, 7, &edit).unwrap();
+        assert!(changed.backup_ok);
+        assert_eq!(changed.forgotten, [c.url.clone()].into_iter().collect());
+        let reloaded = open(&dir.0).unwrap().library;
+        assert_eq!(reloaded.history.len(), 2);
+        assert_eq!(reloaded.history[0].url, b.url);
+        assert_eq!(reloaded.history[1].url, a.url);
+        assert_eq!(reloaded.stars[0].url, c.url);
+    }
 
     // The previous on-disk reader, starting after fs::read.
     fn previous_decode(bytes: &[u8]) -> io::Result<Library> {

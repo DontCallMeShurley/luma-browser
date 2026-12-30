@@ -31,6 +31,8 @@ FIXTURE = """async ({delta, visits, host, validate}) => {
     tabs: [{id: 7, title: link.title, url: link.url}, {id: 9, title: "Blank", url: ""}]});
   let recent = Array.from({length: 400}, (_, i) => visit(399 - i));
   receive(full(recent));
+  // Visit Home once before measuring visits so the cached shortcuts are present in both versions.
+  receive({...stateFor(recent[0]), active: 9, home: true, back: false});
   receive(stateFor(recent[0]));
   // Prepare the wire data before timing. Only decode, dispatch and forced layout are timed.
   const packets = Array.from({length: visits}, (_, i) => {

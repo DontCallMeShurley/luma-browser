@@ -88,7 +88,9 @@ fn trace(line: &str) {
 }
 fn main() {
     let origin = std::time::Instant::now();
-    let test = std::env::args_os().any(|s| s == "--self-test");
+    let Ok(test) = visit_check::self_test(std::env::args_os().skip(1)) else {
+        std::process::exit(2);
+    };
     let base = if test {
         let Ok(dir) = startup::test_dir(origin) else {
             std::process::exit(2);

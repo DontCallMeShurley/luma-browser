@@ -156,6 +156,7 @@ struct App {
     dir: PathBuf,
     db: Library,
     revision: Cell<u64>,
+    history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
     tabs: Vec<Tab>,
     active: u64,
@@ -173,6 +174,7 @@ impl App {
             dir,
             db,
             revision: Cell::new(0),
+            history_revision: Default::default(),
             tab_revision: TabRevision::default(),
             tabs: vec![Tab::new(1)],
             active: 1,
@@ -210,6 +212,7 @@ impl App {
         self.revision.set(revision);
         tell(crate::shell::LibraryUpdate::Library {
             revision,
+            history_revision: self.history_revision.next(),
             data: &self.db,
         });
     }
@@ -229,6 +232,7 @@ impl App {
     fn save_visit(&self) {
         self.persist();
         tell(crate::shell::LibraryUpdate::HistoryUpdated {
+            history_revision: self.history_revision.next(),
             history: &self.db.history,
         });
     }
@@ -756,6 +760,35 @@ impl App {
                     self.save();
                 }
             }
+            "removeHistoryMatches" => {
+                match crate::profile::remove_matches(
+                    &self.dir,
+                    &mut self.db,
+                    self.history_revision.current(),
+                    &m,
+                ) {
+                    Ok(change) => {
+                        self.closed.retain(|url| !change.forgotten.contains(url));
+                        for t in &mut self.tabs {
+                            if change.forgotten.contains(&t.url) {
+                                t.resumable = false;
+                            }
+                        }
+                        self.previous = self
+                            .previous
+                            .take()
+                            .and_then(|s| s.without_matches(&change.forgotten));
+                        self.library();
+                        if !change.backup_ok {
+                            notice("Could not save the profile or update its backup");
+                        }
+                    }
+                    Err(error) => {
+                        self.library();
+                        notice(error);
+                    }
+                }
+            }
             "forget" | "clearHistory" => {
                 let clear = cmd == "clearHistory";
                 self.db.history.retain(|t| !clear && t.url != url);
@@ -1024,6 +1057,57 @@ mod tests {
             .is_none());
         run();
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn filtered_history_skips_new_visits_and_keeps_unrelated_recovery() {
+        let dir = crate::profile::tests::Temp::new();
+        let mut app = background_tabs();
+        app.dir = dir.0.clone();
+        let address = |n: u64| format!("https://example.org/{n}");
+        app.db.history = (0..=2).map(|n| Link::new("Test", &address(n))).collect();
+        app.closed = vec![address(0), address(1), address(2)];
+        app.previous = Some(Snapshot {
+            clean: false,
+            active: Some(1),
+            pinned: 2,
+            urls: vec![address(0), address(1), address(2)],
+        });
+        let snapshot = messages(|| app.library());
+        assert_eq!(snapshot[0]["historyRevision"], 1);
+        app.db.visit(Link::new("New visit", &address(3)));
+        let visit = messages(|| app.save_visit());
+        assert_eq!(visit[0]["historyRevision"], 2);
+        let remove = |revision| json!({"cmd":"removeHistoryMatches", "historyRevision":revision, "indices":[1,3]});
+        app.command(remove(1));
+        assert_eq!(app.db.history.len(), 4);
+        assert_eq!(app.closed.len(), 3);
+        assert_eq!(app.previous.as_ref().unwrap().urls.len(), 3);
+        assert!(app.tabs.iter().all(|t| t.resumable));
+        let revision = app.history_revision.current();
+        app.command(remove(revision));
+        let stored = crate::profile::open(&dir.0).unwrap().library;
+        assert_eq!(
+            stored
+                .history
+                .iter()
+                .map(|l| l.url.clone())
+                .collect::<Vec<_>>(),
+            vec![address(3), address(1)]
+        );
+        assert_eq!(app.tabs.len(), 5);
+        assert!(app
+            .tabs
+            .iter()
+            .all(|t| t.loaded && (t.resumable == (t.url == address(1)))));
+        assert_eq!(app.closed, vec![address(1)]);
+        let recovery = app.previous.as_ref().unwrap();
+        assert_eq!(recovery.urls, vec![address(1)]);
+        assert_eq!(recovery.pinned, 1);
+        assert_eq!(recovery.active, Some(0));
+        assert!(!recovery.clean);
+        app.command(remove(revision));
+        assert_eq!(app.db.history.len(), 2);
     }
 
     #[test]

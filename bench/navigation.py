@@ -75,7 +75,7 @@ class Sequence:
             self.timings.append(round(duration, 3))
         self.previous = end
 
-    def settle(self):
+    def settle(self, paths=PATHS):
         if self.done.wait(SETTLE_MS / 1000):
             raise ValueError("Launch interrupted")
         extra = 0
@@ -94,7 +94,7 @@ class Sequence:
         self.extra_waits.append(round(extra, 3))
         self.step += 1
         self.released = time.perf_counter()
-        self.expected = "GET " + PATHS[self.step]
+        self.expected = "GET " + paths[self.step]
 
 
 class Handler(LocalHandler):
@@ -140,15 +140,20 @@ class Handler(LocalHandler):
 def run(name, exe, sample):
     seq = Sequence()
     sample.update(navigation_ms=seq.timings, extra_wait_ms=seq.extra_waits)
+    launch(name, exe, sample, seq, Handler, "--benchmark-visits")
+    sample["median_ms"] = median(seq.timings)
+
+
+def launch(name, exe, sample, seq, handler, flag):
     with (
         isolated_profile("luma-navigation-") as folder,
-        ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
+        ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"
         server.seq = seq
         args, env = command(name, exe, folder, server.server_port)
         if name == "luma":
-            args.append("--benchmark-visits")
+            args.append(flag)
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
@@ -186,7 +191,6 @@ def run(name, exe, sample):
                     process.wait()
                 server.shutdown()
                 time.sleep(0.6)
-    sample["median_ms"] = median(seq.timings)
 
 
 def main():

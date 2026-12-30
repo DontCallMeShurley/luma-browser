@@ -260,5 +260,9 @@
   "Today": "Hoy",
   "Last 7 days": "Últimos 7 días",
   "Last 30 days": "Últimos 30 días",
-  "Clear all history": "Borrar todo el historial"
+  "Clear all history": "Borrar todo el historial",
+  "Delete matches ({count})": "Borrar coincidencias ({count})",
+  "Remove matching addresses from history and tab recovery? Open tabs, bookmarks and site data will stay.": "¿Eliminar las direcciones coincidentes del historial y de la recuperación de pestañas? Se conservarán las pestañas abiertas, los marcadores y los datos de los sitios.",
+  "History changed. Review the matches and try again.": "El historial ha cambiado. Revisa las coincidencias y vuelve a intentarlo.",
+  "Could not save history. Check the profile folder.": "No se pudo guardar el historial. Comprueba la carpeta del perfil."
 }

@@ -127,10 +127,10 @@ class Handler(BaseHTTPRequestHandler):
                 raise
             self.close_connection = True
 
-    def reply(self, body=b""):
+    def reply(self, body=b"", *, cache="no-store"):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)

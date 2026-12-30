@@ -25,6 +25,8 @@ jobs:
           python -m pip install psutil==7.2.2
           python -B bench/test_compare.py
           if ($LASTEXITCODE) { throw "Benchmark tests failed" }
+          python -B bench/test_traversal.py
+          if ($LASTEXITCODE) { throw "History traversal harness tests failed" }
           python -B bench/test_memory.py
           if ($LASTEXITCODE) { throw "Memory harness tests failed" }
           node --check bench/memory-shell.js
@@ -61,6 +63,9 @@ jobs:
       - name: Compare one and eight live tabs and verify the unload and restore cycle
         shell: pwsh
         run: python -B bench/memory.py --luma dist/Luma.exe --pairs 6 --output memory.json
+      - name: Compare Back and Forward on cacheable pages
+        shell: pwsh
+        run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -73,6 +78,7 @@ jobs:
             profile-load.json
             navigation.json
             memory.json
+            traversal.json
             backup.json
             tab-state.json
 
@@ -104,6 +110,8 @@ jobs:
           python -B bench/history_filters.py
       - name: Compare the first new tab layout with 0.13.0
         run: python -B bench/first_layout.py --pairs 6 --output first-layout.json
+      - name: Time a restored page and the first Home layout
+        run: python -B bench/restore_layout.py --pairs 6 --output restore-layout.json
       - name: Measure address suggestions with 5,000 bookmarks
         run: python -B bench/omnibox.py --pairs 6 --output omnibox.json
       - name: Check folder actions and compare the popup with 0.11.0
@@ -129,5 +137,6 @@ jobs:
             selection.json
             large-tabs.json
             first-layout.json
+            restore-layout.json
             omnibox.json
             folder-list.json
