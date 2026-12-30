@@ -73,13 +73,13 @@ jobs:
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
-      - name: Compare relaunch and navigation with the published 0.26.0 executable
+      - name: Compare relaunch and navigation with the published 0.27.0 executable
         shell: pwsh
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'Luma-0.26.0.exe'
-          Invoke-WebRequest -Uri 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.26.0/Luma.exe' -OutFile $baseline
-          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne '7BBE09E1255B84D629E522CB079DF89C65CB87F7AA0AD6F362470E1899DC898E') {
-            throw 'Unexpected 0.26.0 executable'
+          $baseline = Join-Path $env:RUNNER_TEMP 'Luma-0.27.0.exe'
+          Invoke-WebRequest -Uri 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.27.0/Luma.exe' -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne 'DA009E0C299BE17B6B672D40177265357603E9774CF1831A1A300D104B358B00') {
+            throw 'Unexpected 0.27.0 executable'
           }
           python -B bench/launch_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 12 --output launch-pair.json
           if ($LASTEXITCODE) { throw 'Paired launch failed' }
