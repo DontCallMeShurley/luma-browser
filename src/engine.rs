@@ -40,6 +40,15 @@ enum DirectGet {
 }
 
 impl DirectGet {
+    fn redirect(&mut self, nav: u64) {
+        // Redirect callbacks can arrive after a different address was
+        // submitted, even after its error page has appeared. Only the
+        // still-pending request that redirected loses eligibility.
+        if matches!(self, Self::Pending(id, _) if *id == nav) {
+            *self = Self::None;
+        }
+    }
+
     fn start(&mut self, nav: u64, url: &str, direct: bool) {
         if let Self::Issued(original) = std::mem::take(self) {
             if direct && original == url {
@@ -677,16 +686,27 @@ impl View {
                         ) {
                             a.SetCancel(true)?;
                         }
-                    } else if safe_url(&url).is_none() && url != "about:blank" {
-                        request.take();
-                        a.SetCancel(true)?;
                     } else {
+                        let allowed = url == "about:blank" || safe_url(&url).is_some();
+                        if !allowed {
+                            // A failure to obtain navigation metadata must
+                            // never permit a blocked address.
+                            a.SetCancel(true)?;
+                        }
                         let mut nav = 0;
                         a.NavigationId(&mut nav)?;
                         let mut redirect = BOOL(0);
-                        let direct = a.IsRedirected(&mut redirect).is_ok() && !redirect.as_bool();
-                        request.borrow_mut().start(nav, &url, direct);
-                        NavigationToken::new(&starting, nav).start(id, redirect.as_bool());
+                        let known = a.IsRedirected(&mut redirect).is_ok();
+                        if known && redirect.as_bool() {
+                            request.borrow_mut().redirect(nav);
+                        } else if allowed {
+                            request.borrow_mut().start(nav, &url, known);
+                        } else {
+                            request.take();
+                        }
+                        if allowed {
+                            NavigationToken::new(&starting, nav).start(id, redirect.as_bool());
+                        }
                     }
                 }
                 Ok(())
@@ -1300,9 +1320,24 @@ mod test {
         }
         let mut redirected = DirectGet::Issued(url.into());
         redirected.start(8, url, true);
-        redirected.start(8, url, false);
+        redirected.redirect(8);
         redirected.finish(8, failure);
         assert_eq!(redirected.token(failed, url), None);
+    }
+
+    #[test]
+    fn late_redirect_preserves_a_different_get_and_its_retry_ticket() {
+        let url = "https://example.invalid/new";
+        let mut next = DirectGet::Issued(url.into());
+        next.redirect(10);
+        next.start(11, url, true);
+        next.redirect(10);
+        next.finish(11, COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT);
+        let failed = Navigation::Failed(11);
+        let ticket = next.token(failed, url).unwrap();
+        next.redirect(10);
+        next.redirect(11);
+        assert_eq!(next.token(failed, url), Some(ticket));
     }
 
     #[test]
