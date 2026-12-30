@@ -10,7 +10,7 @@
 <main></main>
 <script>
 "use strict";
-const { index, token, chromeTest, restored } = /*CONFIG*/;
+const { index, token, chromeTest, restored, switchTest } = /*CONFIG*/;
 const pages = new BroadcastChannel(token);
 const table = document.querySelector("main");
 
@@ -51,6 +51,15 @@ addEventListener("load", async () => {
     document.title = "Restored first";
     return;
   }
+  if (switchTest) {
+    let visible = 0;
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState !== "visible") return;
+      if (table.childElementCount !== 1500 || table.offsetHeight !== 30000 ||
+          table.lastElementChild.lastElementChild.offsetWidth !== 400) throw Error("Missing table");
+      document.title = "Shown " + index + " " + ++visible;
+    });
+  }
   if (!index) {
     document.title = "Measure one";
     await checkpoint("one");
@@ -70,7 +79,7 @@ addEventListener("load", async () => {
   }
   document.title = "Measure eight";
   await checkpoint("eight");
-  if (!chromeTest) document.title = "Unload seven";
+  if (!chromeTest) document.title = switchTest ? "Switch pages" : "Unload seven";
   await post("hold/after");
   await checkpoint("finish");
   if (chromeTest) {

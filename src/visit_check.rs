@@ -6,11 +6,13 @@ use std::ffi::OsString;
 const LINKS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8];
 const TRAVERSAL: &[usize] = &[0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4];
 
-/// Validate the dedicated traversal invocation before choosing a profile path.
+/// Validate dedicated traversal and low-memory runs before choosing a profile path.
 /// Other modes keep their existing --self-test behavior.
 pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static str> {
     let mut test = false;
     let mut traversal = false;
+    let mut memory = false;
+    let mut low = false;
     let mut port = false;
     let mut count = 0;
     for arg in args {
@@ -19,7 +21,14 @@ pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static 
             test = true;
         } else if arg == "--benchmark-traversal" {
             traversal = true;
+        } else if arg == "--benchmark-memory" {
+            memory = true;
+        } else if arg == "--benchmark-memory-low" {
+            low = true;
         } else if let Some(s) = arg.to_str() {
+            if s.starts_with("--benchmark-memory-low=") {
+                return Err("Low memory mode takes no argument");
+            }
             if s.starts_with("--benchmark-traversal=") {
                 return Err("Traversal takes no argument");
             }
@@ -30,6 +39,9 @@ pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static 
     }
     if traversal && !(test && port && count == 3) {
         return Err("Traversal requires only --self-test and a dedicated benchmark port");
+    }
+    if low && !(test && port && memory && count == 4) {
+        return Err("Low memory measurement requires an isolated memory test");
     }
     Ok(test)
 }
@@ -133,6 +145,21 @@ fn matches_step(base: &str, step: usize, url: &str) -> bool {
 mod tests {
     use super::*;
     const BASE: &str = "http://127.0.0.1:45678/";
+
+    #[test]
+    fn memory_comparison_cannot_run_in_the_regular_profile() {
+        let launch = |args: &[&str]| self_test(args.iter().copied().map(OsString::from));
+        let test = "--self-test";
+        let port = "--benchmark-port=45678";
+        let low = "--benchmark-memory-low";
+        let memory = "--benchmark-memory";
+        assert_eq!(launch(&[test, port, memory, low]), Ok(true));
+        assert!(launch(&[port, memory, low]).is_err());
+        assert!(launch(&[test, low, port]).is_err());
+        assert!(launch(&[test, memory, low]).is_err());
+        assert!(launch(&[test, port, memory, low, low]).is_err());
+        assert!(launch(&["--benchmark-memory-low=on"]).is_err());
+    }
 
     #[test]
     fn traversal_needs_a_dedicated_isolated_launch() {

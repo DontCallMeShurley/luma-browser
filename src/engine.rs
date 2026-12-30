@@ -92,6 +92,7 @@ fn sender(navigation: &Rc<Cell<Navigation>>) -> impl Fn(Event) + 'static {
 
 pub struct View {
     visibility: Applied<bool>,
+    reduced_memory: Applied<bool>,
     bounds: Applied<RECT>,
     navigation: Rc<Cell<Navigation>>,
     pub ctl: ICoreWebView2Controller,
@@ -438,6 +439,9 @@ impl View {
             ctl,
             navigation,
             visibility: Applied::default(),
+            // WebView2 starts each controller at the normal target. Leave it
+            // alone until the user opts into reduced memory for a hidden tab.
+            reduced_memory: Applied(Cell::new(Some(false))),
             bounds: Applied::default(),
         })
     }
@@ -495,6 +499,32 @@ impl View {
     pub unsafe fn set_visible(&self, visible: bool) {
         self.visibility
             .update(visible, || self.ctl.SetIsVisible(visible).is_ok());
+    }
+    pub fn supports_memory_control(&self) -> bool {
+        self.web.cast::<ICoreWebView2_19>().is_ok()
+    }
+    pub unsafe fn set_memory_target(&self, reduced: bool) {
+        self.reduced_memory.update(reduced, || {
+            let target = if reduced {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            self.web
+                .cast::<ICoreWebView2_19>()
+                .and_then(|web| web.SetMemoryUsageTargetLevel(target))
+                .is_ok()
+        });
+    }
+    // Read back the actual target in isolated self-tests. The property is
+    // advisory, so memory saved must be measured at the process level.
+    pub unsafe fn memory_target(&self) -> Option<bool> {
+        let mut target = COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL;
+        self.web
+            .cast::<ICoreWebView2_19>()
+            .and_then(|web| web.MemoryUsageTargetLevel(&mut target))
+            .ok()?;
+        Some(target == COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW)
     }
     pub unsafe fn focus(&self) {
         let _ = self

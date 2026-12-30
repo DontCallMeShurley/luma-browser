@@ -3,6 +3,24 @@
 (() => {
   let origin, stage = "one", next = 1;
   const report = stage => send("benchmarkMemory", { stage });
+  const switches = [];
+  let start, target;
+  function switchPage() {
+    target = switches.length % 2 ? 7 : switches.length / 2;
+    const id = state.tabs[target].id;
+    if (id === state.active || state.tabs.some(t => t.busy || t.sleeping))
+      throw Error("Incorrect warm switch");
+    stage = "switching";
+    start = performance.now();
+    send("select", {id});
+  }
+  function unload() {
+    stage = "checking";
+    tabNodes.get(state.active).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    $('#tabContext [data-action="unloadBackground"]:enabled').click();
+    if ($("#unloadBackgroundCount").textContent.trim() !== "7") throw Error("Incorrect unload count");
+    $("#confirmUnloadBackground").click();
+  }
   bridge.addEventListener("message", ({data}) => {
     if (data.kind === "benchmarkShell") origin = data.url;
     else if (data.kind !== "state" && data.kind !== "tabUpdated") return;
@@ -19,11 +37,15 @@
         stage = "unload";
         report("eight");
       } else if (stage === "unload" && title === "Unload seven") {
-        stage = "checking";
-        tabNodes.get(state.active).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-        $('#tabContext [data-action="unloadBackground"]:enabled').click();
-        if ($("#unloadBackgroundCount").textContent.trim() !== "7") throw Error("Incorrect unload count");
-        $("#confirmUnloadBackground").click();
+        unload();
+      } else if (stage === "unload" && title === "Switch pages") {
+        switchPage();
+      } else if (stage === "switching" && state.active === tabs[target].id &&
+                 title === "Shown " + target + " " + (target === 7 ? (switches.length + 1) / 2 : 1)) {
+        switches.push(performance.now() - start);
+        if (switches.length < 14) return switchPage();
+        send("benchmarkSwitches", {times:switches});
+        unload();
       } else if (stage === "checking" && tabs.filter(t => t.sleeping).length === 7) {
         stage = "restore";
         report("released");

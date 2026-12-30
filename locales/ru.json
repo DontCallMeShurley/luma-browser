@@ -108,6 +108,8 @@
   "Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them.": "Для восстановления Luma хранит на компьютере до 64 адресов HTTPS без параметров. После сбоя всегда спрашивает, открыть ли их.",
   "New tab shortcuts": "Ярлыки на новой вкладке",
   "Offer to save passwords": "Предлагать сохранять пароли",
+  "Reduce background memory": "Экономить память в фоне",
+  "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.": "WebView2 может экономить память, не закрывая неактивные вкладки. Возврат к ним может занять больше времени.",
   "WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords.": "Пароли сохраняет WebView2 в профиле Luma после вашего подтверждения. Отключение убирает новые предложения, уже сохранённые данные остаются.",
   "Browsing history": "История просмотров",
   "Name": "Название",

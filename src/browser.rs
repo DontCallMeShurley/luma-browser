@@ -368,6 +368,9 @@ impl Browser {
         if app.memory_test && (app.benchmark_url.is_none() || app.visits.is_some()) {
             return Err("Memory checks need a dedicated loopback benchmark".into());
         }
+        if app.memory_test && std::env::args_os().any(|a| a == "--benchmark-memory-low") {
+            app.db.reduce_background_memory = true;
+        }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
         let prepare = |html: &str| {
@@ -589,6 +592,8 @@ impl Browser {
                 if visible {
                     v.set_bounds(web);
                 }
+                // Keep the live page, form state, scripts and network connections.
+                v.set_memory_target(self.db.reduce_background_memory && !visible);
                 v.set_visible(visible);
             }
         }
@@ -778,6 +783,12 @@ impl Browser {
             {
                 return Err("Incorrect memory test tab state".into());
             }
+            if let Some(view) = &tab.view {
+                let low = self.db.reduce_background_memory && i != selected;
+                if unsafe { view.memory_target() } != Some(low) {
+                    return Err("Unexpected memory target for the test tab".into());
+                }
+            }
         }
         let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
         let path = self.dir.join(format!("benchmark-memory-{stage}"));
@@ -796,6 +807,9 @@ impl Browser {
                 startup::mark("shell_ready");
                 self.ready = true;
                 self.send_locale();
+                if self.ui.as_ref().is_some_and(View::supports_memory_control) {
+                    self.tell(json!({"kind":"memoryControl","available":true}));
+                }
                 self.resize();
                 if let Some(message) = self.profile_notice.take() {
                     self.notify(message)
@@ -820,6 +834,23 @@ impl Browser {
             "interfaceError" if self.testing => {
                 let line = m["line"].as_u64().unwrap_or_default();
                 return Err(format!("Interface error at script line {line}").into());
+            }
+            "benchmarkSwitches" if self.memory_test && self.ready => {
+                let times: [f64; 14] = serde_json::from_value(m["times"].clone())?;
+                if !times.iter().all(|t| *t > 0.0 && *t < 39000.0)
+                    || self.tabs.len() != 8
+                    || self.active != self.tabs[7].id
+                    || self
+                        .tabs
+                        .iter()
+                        .any(|t| t.view.is_none() || t.busy || t.home)
+                {
+                    return Err("Invalid memory test switch sequence".into());
+                }
+                fs::write(
+                    self.dir.join("benchmark-switches.json"),
+                    serde_json::to_vec(&times)?,
+                )?;
             }
             "benchmarkMemory" if self.memory_test && self.ready => {
                 return self.memory_checkpoint(m["stage"].as_str().unwrap_or(""));
@@ -856,6 +887,18 @@ impl Browser {
                 self.library();
                 self.prepare_startup();
                 self.startup();
+            }
+            "testMemoryTargets" if self.testing => {
+                let targets: Vec<_> = self
+                    .tabs
+                    .iter()
+                    .filter_map(|t| {
+                        t.view
+                            .as_ref()
+                            .map(|view| json!({"id":t.id,"low":view.memory_target()}))
+                    })
+                    .collect();
+                self.tell(json!({"kind":"memoryTargets","targets":targets}));
             }
             "testSession" if self.testing => {
                 self.tell(json!({"kind":"sessionStatus","views":self.tabs.iter().filter(|t| t.view.is_some()).count(),
@@ -1409,6 +1452,11 @@ impl Browser {
             "unpin" => {
                 self.db.pins.retain(|t| t.url != url);
                 self.save()
+            }
+            "toggleMemory" if self.ui.as_ref().is_some_and(View::supports_memory_control) => {
+                self.db.reduce_background_memory = !self.db.reduce_background_memory;
+                self.resize();
+                self.save();
             }
             "toggleBar" | "togglePins" | "toggleSave" => {
                 if name == "toggleBar" {

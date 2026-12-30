@@ -448,6 +448,15 @@ document.addEventListener("click", (e) => {
 function optionSwitch(command, label, on) {
   return `<label class="switch">${label}<input type="checkbox" data-switch="${command}" ${on ? "checked" : ""}></label>`;
 }
+let memoryControl = false;
+function memorySetting() {
+  if (!memoryControl) return "";
+  return '<div id="memorySetting">' +
+    optionSwitch("toggleMemory", tr("Reduce background memory"), db.reduce_background_memory === true) +
+    '<p class="note" id="memoryNote">' +
+    esc(tr("WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.")) +
+    '</p></div>';
+}
 document.addEventListener("change", (e) => {
   const key = e.target.dataset.switch;
   if (key) send(key);
@@ -1654,6 +1663,7 @@ function prefs() {
       `<p id="startupNote" class="note">${esc(tr("Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them."))}</p><hr>` +
       optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
       optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
+      memorySetting() +
       optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
       `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p><hr>` +
       item("key", tr("Passwords and import"), "vault") +
@@ -1668,6 +1678,7 @@ function prefs() {
     form?.remove();
     $("#languageNote").textContent = tr("Some changes take effect when you restart Luma.");
   }
+  $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
@@ -2833,6 +2844,10 @@ function receive(m) {
   if (panel === "recentTabs" && (selection || update || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
+  if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
+    memoryControl = m.available === true;
+    if (panel === "settings") prefs();
+  }
   if (m.kind === "bookmarkPreview" || m.kind === "bookmarkTransfer") receiveBookmarkFile(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
@@ -2927,6 +2942,7 @@ function receive(m) {
     library();
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,
+      toggleMemory: db.reduce_background_memory === true,
       togglePins: db.show_pins,
       toggleBar: db.show_bar,
     })) {

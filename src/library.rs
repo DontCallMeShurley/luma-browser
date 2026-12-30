@@ -49,6 +49,8 @@ pub struct Library {
     pub show_bar: bool,
     pub show_pins: bool,
     pub save_passwords: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub reduce_background_memory: bool,
     pub startup: crate::session::Startup,
     pub accent: String,
     pub languages: Vec<String>,
@@ -74,6 +76,7 @@ impl Default for Library {
             show_bar: false,
             show_pins: true,
             save_passwords: false,
+            reduce_background_memory: false,
             startup: crate::session::Startup::default(),
             accent: String::new(),
             languages: vec![],
@@ -242,7 +245,21 @@ mod tests {
         let restored: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
         assert_eq!(restored.stars[0].folders[0], "Folder");
         assert!(!restored.save_passwords);
+        assert!(!restored.reduce_background_memory);
     }
+    #[test]
+    fn background_memory_setting_is_opt_in_and_persists() {
+        let mut db = Library::default();
+        let encode = |db: &Library| serde_json::to_string(db).unwrap();
+        let original = encode(&db);
+        assert!(!original.contains("reduce_background_memory"));
+        db.reduce_background_memory = true;
+        let mut restored = Library::from_profile(&encode(&db)).unwrap();
+        assert!(restored.reduce_background_memory);
+        restored.reduce_background_memory = false;
+        assert_eq!(encode(&restored), original);
+    }
+
     #[test]
     fn import_roundtrip() {
         let Some(path) = std::env::var_os("LUMA_CHECK_LIBRARY") else {

@@ -108,6 +108,8 @@
   "Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them.": "Luma guarda hasta 64 direcciones HTTPS aptas en tu equipo. Tras un cierre inesperado, te pregunta antes de abrirlas.",
   "New tab shortcuts": "Accesos en pestañas nuevas",
   "Offer to save passwords": "Ofrecer guardar contraseñas",
+  "Reduce background memory": "Ahorrar memoria en segundo plano",
+  "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.": "WebView2 puede usar menos memoria para las pestañas inactivas sin cerrarlas. Volver a ellas puede tardar más.",
   "WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords.": "WebView2 guarda las contraseñas en tu perfil de Luma con tu permiso. Desactivar esta opción conserva las contraseñas guardadas.",
   "Browsing history": "Historial de navegación",
   "Name": "Nombre",

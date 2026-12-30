@@ -67,6 +67,9 @@ jobs:
       - name: Compare one and eight live tabs and verify the unload and restore cycle
         shell: pwsh
         run: python -B bench/memory.py --luma dist/Luma.exe --pairs 6 --output memory.json
+      - name: Compare memory targets and switching back to seven live tabs
+        shell: pwsh
+        run: python -B bench/memory_pair.py --luma dist/Luma.exe --pairs 6 --output memory-pair.json
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
@@ -95,6 +98,7 @@ jobs:
             checkpoint.json
             navigation.json
             memory.json
+            memory-pair.json
             traversal.json
             launch-pair.json
             navigation-pair.json
@@ -128,6 +132,7 @@ jobs:
           python -B bench/scoped_search.py
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py
+          python -B bench/memory_settings.py
           python -B bench/folder_rename.py
           python -B bench/downloads.py
           python -B bench/history_filters.py

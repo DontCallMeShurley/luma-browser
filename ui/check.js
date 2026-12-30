@@ -1,5 +1,5 @@
 // Loaded only by native --self-test, before the shell announces readiness.
-let frameValid = false;
+let frameValid = false, memoryTargets = null;
 let captured = false,
   regionOK = false;
 let saveState = null,
@@ -17,6 +17,7 @@ function receiveCheck(m) {
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === current().url)
     warmSelection = m.active;
   if (m.kind === "sessionStatus") sessionStatus = m;
+  if (m.kind === "memoryTargets") memoryTargets = m.targets;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
   if (m.kind === "captured") captured = m.ok;
@@ -281,15 +282,35 @@ async function checkTabGroups(wait) {
 }
 async function checkLiveDraft(wait, url) {
   const previous = state.active;
+  const targets = async (label, low) => {
+    memoryTargets = null;
+    send("testMemoryTargets");
+    await wait(label, () => memoryTargets?.length === 2 &&
+      memoryTargets.some(t => t.id === state.active && t.low === false) &&
+      memoryTargets.some(t => t.id !== state.active && t.low === low));
+  };
   send("open", { url: url + "live-draft" });
   await wait("open an unsent draft", () => current().title === "Draft ready" && !current().busy);
   const draft = state.active;
+  await targets("normal memory targets by default", false);
+  action("settings");
+  const memorySwitch = $('#panel input[data-switch="toggleMemory"]');
+  if (!memorySwitch || memorySwitch.checked) throw Error("Expected memory control off");
+  memorySwitch.click();
+  await wait("enable background memory reduction", () => db.reduce_background_memory && memorySwitch.checked);
+  hide();
+  await targets("lower the previous page target", true);
   send("select", { id: previous });
   await wait("keep draft page running in the background", () => state.active === previous &&
     state.tabs.some(t => t.id === draft && !t.sleeping && t.title === "Draft hidden"));
+  await targets("lower the background draft target", true);
   send("select", { id: draft });
   await wait("keep form contents after switching back", () =>
     state.active === draft && current().title === "Draft retained" && !current().busy);
+  await targets("restore normal target for the draft", true);
+  send("toggleMemory");
+  await wait("disable background memory reduction", () => !db.reduce_background_memory);
+  await targets("clear background memory targets", false);
   send("close", { id: draft });
   await wait("close draft and return to original tab", () => state.active === previous &&
     !state.tabs.some(t => t.id === draft));

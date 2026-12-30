@@ -1,4 +1,4 @@
-"""Compare private bytes for one and eight live tabs, then measure Luma's unload action."""
+"""Compare private bytes and working sets for one and eight tabs, then test Luma's unload action."""
 import argparse
 from http.server import ThreadingHTTPServer
 import json
@@ -20,6 +20,15 @@ PAGE = (HERE / "memory.html").read_text(encoding="utf-8")
 PATHS = ["/", *(f"/page/{i}" for i in range(1, 8))]
 STAGES = ("one", "eight", "after", "finish")
 OFFSETS = [500, 1000, 1500]
+METRICS = ("private_bytes", "working_set_bytes")
+METHOD = (
+    "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
+    "One psutil memory_info() call per process provides both private_bytes (private commit) "
+    "and working_set_bytes (rss). Each array entry sums the same process set. Working sets "
+    "include shared resident pages, so summing across processes can count a page more than "
+    "once. The working set total does not measure private memory or unique RAM use. "
+    "The after stage follows unloading seven background tabs in Luma. Chrome retains all eight."
+)
 
 
 def require(condition, message):
@@ -34,8 +43,11 @@ class MemoryServer(ThreadingHTTPServer):
 
 
 class Sequence:
-    def __init__(self, browser):
+    def __init__(self, browser, switch_test=False):
         self.luma = browser == "luma"
+        self.switch_test = switch_test
+        if switch_test and not self.luma:
+            raise ValueError("Switch timing requires Luma's native tab bridge")
         self.token = secrets.token_hex(16)
         self.lock = Lock()
         self.error = None
@@ -55,6 +67,7 @@ class Sequence:
         require(n == len(self.loaded) and path == PATHS[n % 8], "Unexpected page order")
         self.requested += 1
         config = dict(index=n % 8, token=self.token, chromeTest=not self.luma, restored=restore)
+        config["switchTest"] = self.switch_test
         return PAGE.replace("/*CONFIG*/", json.dumps(config)).encode()
 
     def receive(self, path, info):
@@ -140,8 +153,18 @@ class Handler(LocalHandler):
             self.send_error(400)
 
 
+def tree_totals(tree):
+    """Read both counters together. A failed process read invalidates the entire sample."""
+    private = working_set = 0
+    for process in tree:
+        info = process.memory_info()
+        private += info.private
+        working_set += info.rss
+    return private, working_set
+
+
 def snapshots(root, engine, children):
-    times, sizes, counts = [], [], []
+    times, sizes, resident, counts = [], [], [], []
     start = time.perf_counter()
     for offset in OFFSETS:
         time.sleep(max(0, start + offset / 1000 - time.perf_counter()))
@@ -154,15 +177,23 @@ def snapshots(root, engine, children):
                 tree = [root, *root.children(recursive=True)]
                 children.update(tree[1:])
                 require(any(p.name().lower() == engine for p in tree[1:]), "Missing engine process")
-                total = sum(p.memory_info().private for p in tree)
+                private, working_set = tree_totals(tree)
                 break
             except psutil.NoSuchProcess:
                 require(root.is_running(), "Browser exited during memory sampling")
                 time.sleep(0.01)
         times.append(round(elapsed, 1))
-        sizes.append(total)
+        sizes.append(private)
+        resident.append(working_set)
         counts.append(len(tree))
-    return dict(elapsed_ms=times, private_bytes=sizes, processes=counts)
+    return dict(elapsed_ms=times, private_bytes=sizes, working_set_bytes=resident, processes=counts)
+
+
+def stage_medians(sample, metric="private_bytes"):
+    """Return one median in bytes per stage of a run, including older private-only runs."""
+    if metric not in METRICS:
+        raise ValueError(f"Unknown memory metric: {metric}")
+    return {stage: median(sample[stage][metric]) for stage in STAGES[:-1]}
 
 
 def measure(seq, root, folder, children):
@@ -191,19 +222,35 @@ def measure(seq, root, folder, children):
         wait("reload", lambda: seq.checkpoint(profile, "restored"), "native checkpoint")
     require(not seq.error, seq.error)
     require(seq.loaded == list(range(8)) + ([0] if seq.luma else []), "Incomplete sequence")
+    if seq.switch_test:
+        timings = json.loads((profile / "benchmark-switches.json").read_bytes())
+        require(len(timings) == 14 and all(0 < t < 39000 for t in timings), "Switch durations")
+        result["switch_ms"] = timings
     result.update(loads=seq.loaded, visible={
         stage: [group[i] for i in sorted(group)] for stage, group in seq.verified.items()})
     return result
 
 
-def run(browser, exe):
+def luma_flags(browser, reduce_background):
+    if browser != "luma":
+        if reduce_background:
+            raise ValueError("Reduced background memory is a Luma-only experiment")
+        return []
+    flags = ["--benchmark-memory"]
+    if reduce_background:
+        flags.append("--benchmark-memory-low")
+    return flags
+
+
+def run(browser, exe, *, reduce_background=False, switch_test=False):
+    flags = luma_flags(browser, reduce_background)
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
-        seq = server.seq = Sequence(browser)
+        seq = server.seq = Sequence(browser, switch_test)
         server.host = f"127.0.0.1:{server.server_port}"
         args, env = command(browser, exe, folder, server.server_port)
         if seq.luma:
-            args.append("--benchmark-memory")
+            args.extend(flags)
         else:
             # Only this disposable headless process opens the seven loopback links.
             args.insert(-1, "--disable-popup-blocking")
@@ -240,7 +287,7 @@ def run(browser, exe):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(description=__doc__, epilog=METHOD)
     cli.add_argument("--luma", type=Path, default=HERE.parent / "Luma.exe")
     chrome = Path(os.environ.get("ProgramFiles", "")) / "Google/Chrome/Application/chrome.exe"
     cli.add_argument("--chrome", type=Path, default=chrome)
@@ -250,7 +297,7 @@ def main():
     browsers = {"luma": args.luma.resolve(), "chrome": args.chrome.resolve()}
     if os.name != "nt" or args.pairs < 1 or not all(exe.is_file() for exe in browsers.values()):
         cli.error("Provide two Windows executables and a positive pair count")
-    report = dict(offsets_ms=OFFSETS, rows_per_tab=1500, warmup=[], samples=[], failures=[])
+    report = dict(method=METHOD, offsets_ms=OFFSETS, rows_per_tab=1500, warmup=[], samples=[], failures=[])
     try:
         for pair in range(args.pairs + 1):
             for name in list(browsers) if pair % 2 else list(reversed(browsers)):
@@ -261,9 +308,10 @@ def main():
                     report["failures"].append(dict(pair=pair, browser=name, error=reason))
                     raise SystemExit(f"Pair {pair} {name} failed: {reason}") from None
                 report["samples" if pair else "warmup"].append(sample)
-                print(pair or "warm-up", name, "private MiB", {
-                    k: round(median(sample[k]["private_bytes"]) / 2**20, 2) for k in STAGES[:-1]
-                }, flush=True)
+                for metric, label in zip(METRICS, ("private MiB", "summed working set MiB")):
+                    values = stage_medians(sample, metric)
+                    print(pair or "warm-up", name, label,
+                          {k: round(v / 2**20, 2) for k, v in values.items()}, flush=True)
     finally:
         if args.output:
             args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
