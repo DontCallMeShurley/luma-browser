@@ -1108,6 +1108,31 @@ nav .icon svg {
 #panel .input:focus {
   border-color: var(--accent);
 }
+/* Scroll the results inside a stable native overlay while typing. */
+#panel:has(> #settingsSearch) {
+  display: flex;
+  flex-direction: column;
+  height: min(960px, calc(100vh - 110px));
+  overflow: hidden;
+}
+#panel #settingsSearch {
+  flex: none;
+  margin-block: 4px 8px;
+}
+#settingsResults {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#settingsResults .themes { flex-wrap: wrap; }
+#panel #settingsEmpty { text-align: center; padding-block: 12px; }
+@media (max-height: 540px) {
+  #panel:has(> #settingsSearch) {
+    height: calc(100vh - 16px);
+    max-height: calc(100vh - 16px);
+  }
+  #panel:has(> #settingsSearch) h3 { padding-block: 0; }
+}
 #panel #startupPages {
   font: inherit;
   color: var(--fg);

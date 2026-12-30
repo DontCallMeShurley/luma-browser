@@ -130,6 +130,8 @@
   "Full screen (F11)": "Pantalla completa (F11)",
   "Developer tools": "Herramientas de desarrollo",
   "Settings": "Configuración",
+  "Search settings": "Buscar en la configuración",
+  "No matching settings": "No se encontraron ajustes que coincidan",
   "About Luma": "Acerca de Luma",
   "Exit": "Salir",
   "Search tabs": "Buscar pestañas",

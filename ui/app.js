@@ -73,7 +73,7 @@ function setLocale(message) {
   refresh();
   if (panel === "settings") {
     prefs();
-    $("#language").focus();
+    if (!$("#settingsSearch").value) $("#language").focus();
   }
 }
 function pinTitle(link) {
@@ -477,7 +477,7 @@ function optionSwitch(command, label, on) {
 let memoryControl = false;
 function memorySetting() {
   if (!memoryControl) return "";
-  return '<div id="memorySetting">' +
+  return '<div id="memorySetting" data-setting="toggleMemory">' +
     optionSwitch("toggleMemory", tr("Reduce background memory"), db.reduce_background_memory === true) +
     '<p class="note" id="memoryNote">' +
     esc(tr("WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.")) +
@@ -485,7 +485,7 @@ function memorySetting() {
 }
 function prepareSetting() {
   if (!isWindows) return "";
-  return '<div id="prepareSetting">' +
+  return '<div id="prepareSetting" data-setting="prepareNewTabs">' +
     optionSwitch("prepareNewTabs", tr("Prepare new tabs while typing"), db.prepare_new_tabs === true) +
     '<p class="note" id="prepareNote">' +
     esc(tr("Uses extra memory. Luma waits for Enter or a click before requesting a page.")) +
@@ -511,7 +511,10 @@ function library() {
   const destination = host || !value ? " · " + label : "";
   addr.setAttribute("aria-label", tr("Address bar") + destination);
   query.setAttribute("aria-label", tr("Search the web") + destination);
-  if (panel === "settings") syncEngine();
+  if (panel === "settings") {
+    syncEngine();
+    $("#settingsSearch").filter();
+  }
   homeDirty = true;
   if (db.show_pins === false && $("#pins").firstChild) {
     $("#pins").replaceChildren();
@@ -2806,8 +2809,55 @@ function siteSearchResult(m) {
   } else if (m.ok && sameSites(sites)) showSiteSearch(index);
   else dialog.finish(m.error || siteChanged);
 }
+function setupSettingsSearch(previous) {
+  const field = $("#settingsSearch"), results = $("#settingsResults"), empty = $("#settingsEmpty");
+  const groups = [...results.querySelectorAll("[data-setting]")];
+  const normalize = text => text.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  // Use localized control names and option labels, never drafts, errors or explanatory notes.
+  const label = el => el.getAttribute("aria-label") || el.textContent;
+  const words = () => normalize(field.value).split(/\s+/).filter(Boolean);
+  field.filter = () => {
+    const terms = words();
+    let matches = 0;
+    for (const group of groups) {
+      const names = group.querySelectorAll("label, option, button[data-themeid], button.row");
+      const text = normalize(Array.from(names, label).join(" "));
+      group.hidden = !terms.every(term => text.includes(term));
+      if (!group.hidden) matches++;
+    }
+    for (const line of results.querySelectorAll("hr")) line.hidden = terms.length > 0;
+    empty.hidden = matches > 0;
+  };
+  field.oninput = () => {
+    field.filter();
+    results.scrollTop = 0;
+  };
+  field.onkeydown = e => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    const terms = words();
+    for (const group of groups) {
+      if (group.hidden) continue;
+      const controls = [...group.querySelectorAll("select:enabled, input:enabled, textarea:enabled, button:enabled")]
+        .filter(el => !el.closest("[hidden]") && !el.readOnly);
+      const match = controls.find(el => {
+        const name = el.labels?.[0] || el;
+        const text = normalize(label(name));
+        return terms.every(term => text.includes(term));
+      });
+      const target = match || controls[0];
+      if (target) return target.focus();
+    }
+  };
+  field.value = previous?.value || "";
+  if (field.value) field.filter();
+  field.focus();
+}
 function prefs() {
   const previous = $("#startupPages"), previousHome = $("#homeEditor");
+  const previousSearch = $("#settingsSearch"), search = esc(tr("Search settings"));
+  const group = (key, content) => '<div data-setting="' + key + '">' + content + '</div>';
   const themes = [
     ["system", tr("System default"), "linear-gradient(90deg,#eee 50%,#222 50%)"],
     ["light", tr("Light"), "#fff"],
@@ -2819,21 +2869,27 @@ function prefs() {
   show(
     "settings",
     heading(tr("Customize Luma")) +
+      '<input type="search" class="input" id="settingsSearch" maxlength="128" autocomplete="off" spellcheck="false" ' +
+      'aria-controls="settingsResults" placeholder="' + search + '" aria-label="' + search + '">' +
+      '<div id="settingsResults"><p id="settingsEmpty" role="status" hidden>' + esc(tr("No matching settings")) + '</p>' +
+      '<div data-setting="language">' +
       `<label for="language">${esc(tr("Language"))}</label><select id="language" aria-describedby="languageNote">` +
       `<option value="en">English</option><option value="es">Español</option><option value="ru">${esc(tr("Russian"))}</option></select>` +
-      `<p class="note" id="languageNote">${esc(tr("Restart Luma to change the language of web content and WebView2 menus."))}</p>` +
-      `<label>${esc(tr("Theme"))}</label><div class="themes">` +
+      '<p class="note" id="languageNote">' + esc(tr(isWindows ?
+        "Restart Luma to change the language of web content and WebView2 menus." :
+        "Some changes take effect when you restart Luma.")) + '</p></div>' +
+      `<div data-setting="theme"><label>${esc(tr("Theme"))}</label><div class="themes">` +
       themes
         .map(
           ([k, n, c]) =>
             `<button title="${n}" aria-label="${n}" data-themeid="${k}" style="background:${c}" class="${k === db.theme ? "on" : ""}"></button>`,
         )
         .join("") +
-      `</div><label for="engine">${esc(tr("Search engine"))}</label>` +
+      `</div></div><div data-setting="engine"><label for="engine">${esc(tr("Search engine"))}</label>` +
       '<select id="engine" aria-describedby="engineDestination" dir="ltr"></select>' +
-      '<p class="note" id="engineDestination" dir="ltr" role="status" hidden></p>' +
-      item("search", tr("Site search"), "siteSearch", "", 'aria-haspopup="dialog"') +
-      `<label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
+      '<p class="note" id="engineDestination" dir="ltr" role="status" hidden></p></div>' +
+      group("siteSearch", item("search", tr("Site search"), "siteSearch", "", 'aria-haspopup="dialog"')) +
+      `<div data-setting="startup"><label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
       `<option value="new">${esc(tr("New tab"))}</option>` +
       `<option value="recover">${esc(tr("Offer to restore tabs after a crash"))}</option>` +
       `<option value="continue">${esc(tr("Continue where you left off"))}</option>` +
@@ -2850,8 +2906,8 @@ function prefs() {
         </div>
         <p id="startupPagesNote" class="note">${esc(tr("Luma stores these addresses locally. Only the first page loads at startup. Other tabs load when selected."))}
           ${esc(tr("Choosing another startup option clears the saved list."))}</p>
-      </div><hr>` +
-      '<div id="homeEditor">' +
+      </div></div><hr>` +
+      '<div id="homeEditor" data-setting="home">' +
       '<label class="switch">' + esc(tr("Show Home button")) + '<input id="showHome" type="checkbox"></label>' +
       '<label for="homeUrl">' + esc(tr("Home page")) + '</label>' +
       '<input id="homeUrl" class="input" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" ' +
@@ -2862,24 +2918,18 @@ function prefs() {
       '<div class="actions"><span id="homeStatus" role="status"></span>' +
       '<button class="primary" type="button" id="saveHome" aria-label="' + esc(tr("Save Home settings")) + '">' +
       esc(tr("Save")) + '</button></div></div><hr>' +
-      optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
-      optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
+      group("toggleBar", optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar)) +
+      group("togglePins", optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false)) +
       memorySetting() +
       prepareSetting() +
-      optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
-      `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p><hr>` +
-      item("key", tr("Passwords and import"), "vault") +
-      item("history", tr("Browsing history"), "history") +
-      item("star", tr("Bookmarks"), "stars") +
-      item("info", tr("About Luma"), "about"),
+      (isWindows ? group("toggleSave", optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
+        `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p>`) : "") +
+      '<hr>' + (isWindows ? group("vault", item("key", tr("Passwords and import"), "vault")) : "") +
+      group("history", item("history", tr("Browsing history"), "history")) +
+      group("stars", item("star", tr("Bookmarks"), "stars")) +
+      group("about", item("info", tr("About Luma"), "about")) + '</div>',
     { width: 341 },
   );
-  if (!isWindows) {
-    const form = $("#panel [data-switch=toggleSave]")?.closest("label");
-    form?.nextElementSibling?.remove();
-    form?.remove();
-    $("#languageNote").textContent = tr("Some changes take effect when you restart Luma.");
-  }
   $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
   $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
   $("#language").value = locale;
@@ -2887,6 +2937,7 @@ function prefs() {
   syncEngine();
   setupStartup(previous);
   setupHome(previousHome);
+  setupSettingsSearch(previousSearch);
 }
 function pinEditor(index) {
   const link = db.pins[index];
@@ -4207,6 +4258,14 @@ $("#site").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing && composingField !== e.target) {
+    const search = panel === "settings" && $("#settingsSearch");
+    if (search?.value) {
+      e.preventDefault();
+      search.value = "";
+      search.oninput();
+      search.focus();
+      return;
+    }
     cancelPreparation();
     if (panel === "find") closeFind();
     else if (panel) hide();
