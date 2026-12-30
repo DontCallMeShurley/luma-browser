@@ -242,6 +242,7 @@ def exercise(page):
 
     # The most recent visit breaks a tie while history is at the 400-entry cap.
     # The expanded site's focused visit must follow it to the second position.
+    visits = visits[1:] + [dict(title="Old", url="https://old.invalid/", time=today - 400)]
     library(visits, 28)
     deliver(page, dict(kind="action", cmd="history"))
     toggle.click()
@@ -252,15 +253,28 @@ def exercise(page):
     focused = detail(apex).locator("[data-go]").first
     focused.focus()
     url = focused.get_attribute("data-go")
+    focused.evaluate("row => window.originalVisit = row")
+    detail(www).evaluate("el => window.changedSite = el")
+    detail("late.invalid").evaluate("el => window.closedSite = el")
     new = dict(title="Latest", url=f"https://{www}/new", time=today + 500)
     deliver(page, dict(kind="historyPush", visit=new, historyRevision=29))
     check_groups([new, *visits[:-1]], by_pages=True)
     expect(summaries.first).to_have_attribute("data-history-host", www)
     expect(focused).to_be_focused()
     expect(focused).to_have_attribute("data-go", url)
+    assert focused.evaluate("row => row === window.originalVisit && !window.changedSite.isConnected")
+    assert detail("late.invalid").evaluate("el => el === window.closedSite")
+    # Both later expansion and the second page use the same visits after the indices move.
+    detail(apex).locator(".moreHistorySite").press("Enter")
+    links(detail(apex).locator("[data-go]"), groups(visits)[apex][:64])
+    detail("late.invalid").locator("summary").press("Enter")
+    links(detail("late.invalid").locator("[data-go]"), groups(visits)["late.invalid"])
+    detail(www).locator("summary").press("Enter")
+    links(detail(www).locator("[data-go]"), [new, *groups(visits)[www][:31]])
     search.fill("latest")
     check_groups([new], by_pages=True)
     page.keyboard.press("Escape")
+    page.evaluate("() => { delete window.originalVisit; delete window.changedSite; delete window.closedSite; }")
     assert not commands(page)
 
     # One item past a full page exercises both terminal buttons and translated labels.

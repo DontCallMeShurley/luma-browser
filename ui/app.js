@@ -1833,15 +1833,18 @@ function showHistory(old) {
   const date = new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
   const clock = icon("history"), cross = icon("cross"), remove = esc(tr("Remove"));
   let entries, hosts, words, items, grouped = false;
-  function row(i) {
-    const link = entries[i], url = esc(link.url);
+  function row(link, host) {
+    const url = esc(link.url);
     const time = Number.isFinite(link.time) && Math.abs(link.time) < 8.64e12 ? date.format(link.time * 1000) + " · " : "";
     return `<div class="row" role="button" tabindex="0" data-go="${url}" title="${url}">${clock}` +
-      `<span class="ellipsis">${esc(link.title)}<small>${esc(time + hosts[i])}</small></span>` +
+      `<span class="ellipsis">${esc(link.title)}<small>${esc(time + host)}</small></span>` +
       `<button class="icon" title="${remove}" data-remove="forget" data-target="${url}" data-index="-1">${cross}</button></div>`;
   }
-  function group({host, indices}, limit) {
+  function group({host, indices}, limit, before) {
     const details = document.createElement("details");
+    // A new visit shifts every old index, even for untouched sites. A later
+    // expansion or Show more must always read this site's original links.
+    details.visits = indices.map(i => entries[i]);
     details.innerHTML = `<summary data-history-host="${esc(host)}" tabindex="0"><span class="ellipsis">${esc(host || tr("Unknown site"))}</span>` +
       `<span class="siteCount">${indices.length}</span></summary>`;
     let visible = 0;
@@ -1853,8 +1856,8 @@ function showHistory(old) {
       details.append(body, next);
       function add(amount) {
         const previous = body.lastElementChild;
-        const batch = indices.slice(visible, visible + amount);
-        body.insertAdjacentHTML("beforeend", batch.map(row).join(""));
+        const batch = details.visits.slice(visible, visible + amount);
+        body.insertAdjacentHTML("beforeend", batch.map(link => row(link, host)).join(""));
         visible += batch.length;
         next.hidden = visible === indices.length;
         // Restoring several expanded sites only needs one layout in append().
@@ -1867,20 +1870,40 @@ function showHistory(old) {
       add(limit || historyBatch);
     }
     details.ontoggle = () => { if (details.open) expand(); };
-    rows.append(details);
+    rows.insertBefore(details, before);
     if (limit) {
       details.open = true;
       expand();
     }
   }
-  function append(amount, opened = new Map()) {
-    const previous = rows.lastElementChild;
-    const start = rows.childElementCount;
+  function retainSites(batch) {
+    // historyPush retains untouched visit objects. Full snapshots, changed
+    // groups and sites outside this batch must discard their old controls.
+    const sites = new Map(batch.map(item => [item.host, item.indices]));
+    const kept = new Map();
+    for (const details of [...rows.children]) {
+      const host = details.firstElementChild?.dataset.historyHost;
+      const indices = sites.get(host);
+      if (indices && indices.length === details.visits.length &&
+          indices.every((i, j) => entries[i] === details.visits[j])) kept.set(host, details);
+      else details.remove();
+    }
+    return kept;
+  }
+  function append(amount, opened = new Map(), refresh = false) {
+    const previous = refresh ? null : rows.lastElementChild;
+    const start = refresh ? 0 : rows.childElementCount;
     const batch = items.slice(start, start + amount);
     if (grouped) {
-      for (const item of batch) group(item, opened.get(item.host));
+      const kept = refresh && retainSites(batch);
+      for (const [i, item] of batch.entries()) {
+        const node = kept && kept.get(item.host);
+        const next = rows.children[start + i] || null;
+        if (!node) group(item, opened.get(item.host), next);
+        else if (node !== next) rows.insertBefore(node, next);
+      }
     } else {
-      rows.insertAdjacentHTML("beforeend", batch.map(row).join(""));
+      rows.insertAdjacentHTML("beforeend", batch.map(i => row(entries[i], hosts[i])).join(""));
     }
     const shown = start + batch.length;
     more.hidden = shown === items.length;
@@ -1940,10 +1963,11 @@ function showHistory(old) {
         else limit = Math.max(limit, needed);
       }
     } else pop.scrollTop = 0;
-    rows.replaceChildren();
+    const reuse = live && grouped;
+    if (!reuse) rows.replaceChildren();
     more.textContent = grouped ? tr("Show more sites") : tr("Show more visits");
     all.textContent = grouped ? tr("Show all sites") : tr("Show all visits");
-    append(limit, opened);
+    append(limit, opened, reuse);
     if (!items.length) {
       rows.innerHTML = `<p>${esc(filtered ? tr("No matches") : tr("No browsing history yet"))}</p>`;
       bounds();
