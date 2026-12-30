@@ -185,7 +185,13 @@ fn build_webkit() {
             other => panic!("Unsupported macOS architecture: {other}"),
         };
         cc.args(["-arch", arch, "-fobjc-arc", "-fblocks"]);
-        for name in ["Cocoa", "WebKit", "QuartzCore", "CoreGraphics"] {
+        for name in [
+            "Cocoa",
+            "WebKit",
+            "QuartzCore",
+            "CoreGraphics",
+            "UniformTypeIdentifiers",
+        ] {
             println!("cargo:rustc-link-lib=framework={name}");
         }
         println!("cargo:rustc-link-lib=objc");

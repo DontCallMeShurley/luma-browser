@@ -117,6 +117,27 @@ async function checkBookmarkEdits(wait, url) {
   $("#saveBookmark").click();
   await wait("edit bookmark", () => !panel && db.stars[0]?.title === "First page" &&
     db.stars[0].folders?.[0] === "Saved & edited" && db.stars[0].url === url);
+  action("stars");
+  $("#exportBookmarks").click();
+  await wait("export confirmation defaults to cancel", () => document.activeElement === $("#reviewCancel"));
+  $("#reviewConfirm").click();
+  await wait("export test HTML", () => $("#bookmarkMessage")?.textContent === "Bookmarks exported: 1");
+  $("#importBookmarks").click();
+  await wait("skip identical HTML bookmark", () => !!$("#reviewCancel") && !$("#reviewConfirm") &&
+    $("#reviewDetails").textContent.includes("No new bookmarks"));
+  $("#reviewCancel").click();
+  hide();
+  send("unstar", {index:0, url});
+  await wait("remove test bookmark", () => db.stars.length === 0);
+  action("stars");
+  $("#importBookmarks").click();
+  await wait("HTML preview before saving", () => !!$("#reviewConfirm") && db.stars.length === 0 &&
+    document.activeElement === $("#reviewCancel"));
+  $("#reviewConfirm").click();
+  await wait("restore bookmark and folder from HTML", () => db.stars.length === 1 &&
+    db.stars[0].title === "First page" && db.stars[0].folders[0] === "Saved & edited" &&
+    db.stars[0].url === url && $("#bookmarkMessage")?.textContent === "Bookmarks imported: 1");
+  hide();
   send("bookmarkAll");
   await wait("bookmark all dialog", () => !!$("#newFolder"));
   $("#newFolder").value = "Saved & edited";

@@ -38,6 +38,7 @@ typedef struct {
 
 static struct {
     GtkWidget *window, *overlay, *clip, *content;
+    GtkNativeDialog *bookmarks;
     WebKitWebView *shell;
     WebKitWebContext *sites;
     JSCContext *json;
@@ -59,6 +60,8 @@ static void finish(int status)
         return;
     app.running = FALSE;
     app.status = status;
+    if (app.bookmarks)
+        gtk_native_dialog_hide(app.bookmarks);
     if (gtk_main_level())
         gtk_main_quit();
 }
@@ -338,6 +341,16 @@ static void save_response(GtkNativeDialog *dialog, gint response, Transfer *t)
     }
 }
 
+static gboolean choosing_download(void)
+{
+    for (GList *node = app.transfers.head; node; node = node->next) {
+        Transfer *t = node->data;
+        if (t->chooser)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static gboolean choose_destination(WebKitDownload *source, const char *suggested, Transfer *t)
 {
     WebKitURIResponse *response = webkit_download_get_response(source);
@@ -366,12 +379,9 @@ static gboolean choose_destination(WebKitDownload *source, const char *suggested
         cancel_transfer(t);
         return TRUE;
     }
-    for (GList *node = app.transfers.head; node; node = node->next) {
-        Transfer *other = node->data;
-        if (other->chooser) {
-            cancel_transfer(t);
-            return TRUE;
-        }
+    if (app.bookmarks || choosing_download()) {
+        cancel_transfer(t);
+        return TRUE;
     }
     t->chooser = gtk_file_chooser_native_new("Save download", GTK_WINDOW(app.window),
         GTK_FILE_CHOOSER_ACTION_SAVE, "_Save", "_Cancel");
@@ -689,12 +699,12 @@ static void find_text(Page *page, const char *query, gboolean backwards)
 
 static gboolean block_print(WebKitWebView *view, WebKitPrintOperation *operation, Page *page)
 {
-    return app.testing || !app.running || app.printing || !page || app.selected != page;
+    return app.testing || !app.running || app.printing || app.bookmarks || !page || app.selected != page;
 }
 
 static void print_page(Page *page)
 {
-    if (app.testing || app.printing || app.selected != page)
+    if (app.testing || app.printing || app.bookmarks || app.selected != page)
         return;
     // The native dialog runs a nested event loop. Keep the view alive and
     // do not dereference Page after entering that loop.
@@ -755,7 +765,7 @@ static void process_terminated(WebKitWebView *view, WebKitWebProcessTerminationR
 
 static gboolean page_focus(GtkWidget *widget, GdkEventFocus *event, Page *page)
 {
-    if (app.running && app.selected == page && !app.testing)
+    if (app.running && app.selected == page && !app.testing && !app.bookmarks)
         luma_command("{\"cmd\":\"dismiss\"}");
     return FALSE;
 }
@@ -798,7 +808,7 @@ static void destroy_page(gpointer data)
 
 static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
 {
-    if (!app.running)
+    if (!app.running || app.bookmarks)
         return FALSE;
     guint key = gdk_keyval_to_lower(event->keyval);
     guint mods = event->state & gtk_accelerator_get_default_mod_mask();
@@ -869,6 +879,63 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
     g_snprintf(json, sizeof(json), "{\"cmd\":\"%s\"}", cmd);
     luma_command(json);
     return TRUE;
+}
+
+int luma_choose_bookmarks(int saving, char **path)
+{
+    if (!path)
+        return -1;
+    *path = NULL;
+    if ((saving != 0 && saving != 1) || !app.running || app.testing || !app.window ||
+        app.bookmarks || app.printing || choosing_download())
+        return -1;
+
+    GtkFileChooserNative *picker = gtk_file_chooser_native_new(
+        saving ? "Export bookmarks to a new HTML file" : "Import bookmarks from HTML",
+        GTK_WINDOW(app.window), saving ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
+        saving ? "_Save" : "_Open", "_Cancel");
+    if (!picker)
+        return -1;
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(picker);
+    gtk_file_chooser_set_local_only(chooser, TRUE);
+    gtk_file_chooser_set_select_multiple(chooser, FALSE);
+    GtkFileFilter *filter = gtk_file_filter_new();
+    gtk_file_filter_set_name(filter, "HTML files (*.html, *.htm)");
+    gtk_file_filter_add_pattern(filter, "*.html");
+    gtk_file_filter_add_pattern(filter, "*.htm");
+    gtk_file_filter_add_pattern(filter, "*.HTML");
+    gtk_file_filter_add_pattern(filter, "*.HTM");
+    gtk_file_chooser_add_filter(chooser, filter);
+    if (saving) {
+        gtk_file_chooser_set_do_overwrite_confirmation(chooser, FALSE);
+        gtk_file_chooser_set_current_name(chooser, "Luma Bookmarks.html");
+    }
+
+    // The modal loop may dispatch WebKit callbacks or a shutdown request.
+    // Keep the dialog alive until it unwinds and never borrow a page here.
+    app.bookmarks = GTK_NATIVE_DIALOG(picker);
+    gtk_native_dialog_set_modal(app.bookmarks, TRUE);
+    gint response = gtk_native_dialog_run(app.bookmarks);
+    g_autofree char *file = response == GTK_RESPONSE_ACCEPT && app.running
+        ? gtk_file_chooser_get_filename(chooser) : NULL;
+    gtk_native_dialog_destroy(app.bookmarks);
+    app.bookmarks = NULL;
+    g_object_unref(picker);
+    if (response == GTK_RESPONSE_CANCEL || response == GTK_RESPONSE_DELETE_EVENT)
+        return 0;
+    // Rust must receive the exact selected filesystem bytes, never a lossy conversion.
+    if (!app.running || !file || !g_path_is_absolute(file) || !g_utf8_validate(file, -1, NULL))
+        return -1;
+    const char *ext = strrchr(file, '.');
+    if (!ext || (g_ascii_strcasecmp(ext, ".html") && g_ascii_strcasecmp(ext, ".htm")))
+        return -1;
+    *path = g_steal_pointer(&file);
+    return 1;
+}
+
+void luma_free_path(char *path)
+{
+    g_free(path);
 }
 
 int luma_unload(uint64_t id, const char *expected_url)

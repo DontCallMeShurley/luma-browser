@@ -164,6 +164,7 @@ struct App {
     dir: PathBuf,
     db: Library,
     revision: Cell<u64>,
+    bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
     tabs: Vec<Tab>,
@@ -183,6 +184,7 @@ impl App {
             dir,
             db,
             revision: Cell::new(0),
+            bookmark_transfer: Default::default(),
             history_revision: Default::default(),
             tab_revision: TabRevision::default(),
             tabs: vec![Tab::new(1)],
@@ -761,6 +763,33 @@ impl App {
                     self.tabs.push(tab);
                 }
                 return self.select(first);
+            }
+            "chooseBookmarkFile"
+            | "confirmBookmarkImport"
+            | "cancelBookmarkImport"
+            | "exportBookmarkFile"
+                if self.ready =>
+            {
+                if let Some(reply) = self.bookmark_transfer.handle(
+                    &m,
+                    self.revision.get(),
+                    &self.dir,
+                    &mut self.db,
+                    |saving| {
+                        if self.test {
+                            // The self-test exports and reimports its own synthetic library.
+                            Ok(Some(self.dir.join("smoke-bookmarks.html")))
+                        } else {
+                            crate::bookmark_transfer::choose_desktop(saving)
+                        }
+                    },
+                ) {
+                    if reply.refresh {
+                        self.library();
+                    }
+                    tell(reply.message);
+                }
+                return;
             }
             "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
                 let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);

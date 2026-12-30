@@ -286,6 +286,7 @@ pub struct Browser {
     closed: crate::recent::RecentTabs,
     db: Library,
     revision: Cell<u64>,
+    bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
     dir: PathBuf,
@@ -352,6 +353,7 @@ impl Browser {
             },
             db: loaded.library,
             revision: Cell::new(0),
+            bookmark_transfer: Default::default(),
             history_revision: Default::default(),
             tab_revision: TabRevision::default(),
             dir: dir.to_path_buf(),
@@ -1269,6 +1271,32 @@ impl Browser {
                     self.tabs.push(tab);
                 }
                 self.choose(first, true);
+            }
+            "chooseBookmarkFile"
+            | "confirmBookmarkImport"
+            | "cancelBookmarkImport"
+            | "exportBookmarkFile"
+                if self.ready && self.benchmark_url.is_none() =>
+            {
+                if let Some(reply) = self.bookmark_transfer.handle(
+                    &m,
+                    self.revision.get(),
+                    &self.dir,
+                    &mut self.db,
+                    |saving| {
+                        if self.testing {
+                            // The self-test exports and reimports its own synthetic library.
+                            Ok(Some(self.dir.join("smoke-bookmarks.html")))
+                        } else {
+                            crate::bookmark_transfer::choose_windows(self.frame.hwnd, saving)
+                        }
+                    },
+                ) {
+                    if reply.refresh {
+                        self.library();
+                    }
+                    self.tell(reply.message);
+                }
             }
             "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
                 let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);

@@ -238,6 +238,22 @@ pub fn change_bookmarks<'a>(
     Ok((count, snapshot(dir, library, &primary).is_ok()))
 }
 
+// Imported entries only append. Roll back the suffix on a failed primary
+// write without cloning the user's existing bookmark tree for every import.
+pub fn append_bookmarks(
+    dir: &Path,
+    library: &mut Library,
+    links: Vec<crate::library::Link>,
+) -> Result<bool, &'static str> {
+    let old_len = library.stars.len();
+    library.stars.extend(links);
+    let Ok(primary) = write_primary(dir, library) else {
+        library.stars.truncate(old_len);
+        return Err("Could not save bookmarks. Check the profile folder.");
+    };
+    Ok(snapshot(dir, library, &primary).is_ok())
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;

@@ -2,11 +2,17 @@
 #include <stdint.h>
 
 // Rust and the platform adapter communicate only on the application UI thread.
-// All strings are UTF-8 and borrowed for the duration of the call.
+// Input strings are UTF-8 and borrowed for the duration of the call.
 int luma_run(const char *html, const char *locale, int test);
 void luma_native(const char *action, uint64_t id, const char *value);
 // Release an idle background page only if its live URL still matches.
 int luma_unload(uint64_t id, const char *expected_url);
+
+// Choose a local bookmarks HTML file to open (0) or save (1). Returns 1
+// with an owned UTF-8 path, 0 on cancel, -1 on failure. Rust owns file I/O
+// and must create new files exclusively. Release a returned path once.
+int luma_choose_bookmarks(int saving, char **path);
+void luma_free_path(char *path);
 
 // Only the trusted local shell may call this function via the luma message handler.
 void luma_command(const char *json);

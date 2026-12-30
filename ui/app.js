@@ -464,7 +464,9 @@ function library() {
     $("#pins").replaceChildren();
     lastPins = "";
   }
-  if (panel === "stars") list(panel);
+  if (bookmarkReview && bookmarkReview.revision !== libraryRevision)
+    returnToBookmarks(bookmarkReview, tr("Bookmarks changed. Choose the file again."), true);
+  else if (panel === "stars") list(panel);
   if (panel === "history") refreshHistory();
 }
 // The library can arrive before we know whether the user restored a page.
@@ -764,6 +766,11 @@ function bounds() {
 new ResizeObserver(bounds).observe(pop);
 function hide() {
   clearScope();
+  if (bookmarkReview) {
+    const {token} = bookmarkReview;
+    bookmarkReview = null;
+    if (token) send("cancelBookmarkImport", {token});
+  }
   if (panel === "recentTabs") {
     $("#recentFilter").value = "";
     $("#recentRows").replaceChildren();
@@ -798,7 +805,8 @@ function notify(s) {
 }
 function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   clearScope();
-  if ((panel === "find" && type !== "find") || panel === "recentTabs") hide();
+  if (bookmarkFile) bookmarkFile.superseded = true;
+  if ((panel === "find" && type !== "find") || panel === "recentTabs" || bookmarkReview) hide();
   panel = type;
   pop.hidden = false;
   pop.style.width = width + "px";
@@ -816,8 +824,8 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   pop.style.top = space + "px";
   bounds();
 }
-const heading = (title, recent = false) =>
-  '<h3>' + esc(title) +
+const heading = (title, recent = false, tools = "") =>
+  '<h3>' + esc(title) + tools +
   (recent ? '<button class="recentLink" data-action="recentTabs" aria-haspopup="dialog">' +
     icon("history") + '<span class="ellipsis">' + esc(tr("Recently closed tabs")) + '</span></button>' : "") +
   '<button class="icon" title="' + esc(tr("Close")) + '" data-action="hide">' + icon("cross") + '</button></h3>';
@@ -1238,12 +1246,17 @@ function tabSearchKeys(field, rows, more) {
     }
   };
 }
-function list(which, reuse = false) {
+function list(which, reuse = false, filter = "") {
   const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
   const title = tabs ? tr("Search tabs") : tr("Bookmarks");
   const a = tabs ? state.tabs : db.stars;
-  const old = panel === which ? $("#filter")?.value || "" : "";
+  const old = panel === which ? $("#filter")?.value || "" : filter;
   if (hist) return showHistory(old);
+  const files = stars ? '<span class="bookmarkFiles">' +
+    '<button id="importBookmarks" aria-haspopup="dialog" title="' + esc(tr("Import bookmarks from Chrome or Netscape HTML")) + '">' +
+      esc(tr("Import HTML")) + '</button>' +
+    '<button id="exportBookmarks" aria-haspopup="dialog" title="' + esc(tr("Export all bookmarks to a new HTML file")) + '"' +
+      (a.length ? "" : " disabled") + '>' + esc(tr("Export HTML")) + '</button></span>' : "";
   const tools = stars ? '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
     '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button>' +
@@ -1252,7 +1265,7 @@ function list(which, reuse = false) {
       folderMark + esc(tr("Folders")) + '</button>' : "") + '</div>' : "";
   if (!reuse) show(
     which,
-    heading(title, tabs) + tools +
+    heading(title, tabs, files) + tools +
       `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
       '<div id="rows"></div>' +
       (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
@@ -1260,6 +1273,16 @@ function list(which, reuse = false) {
     tabs ? { top: 40, left: 7, width: 370 } : { width: 434 },
   );
   const field = $("#filter"), rows = $("#rows"), more = $(tabs ? "#moreTabs" : "#moreBookmarks");
+  if (stars) {
+    $("#importBookmarks").onclick = () => {
+      if (field.isConnected && !bookmarkFile)
+        requestBookmarkFile({action:"import", filter:field.value}, "chooseBookmarkFile");
+    };
+    $("#exportBookmarks").onclick = () => {
+      if (field.isConnected && !bookmarkFile && db.stars.length)
+        reviewBookmarks({action:"export", filter:field.value, count:db.stars.length});
+    };
+  }
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
   function fill(append = false, limit = bookmarkBatch) {
@@ -1306,6 +1329,84 @@ function list(which, reuse = false) {
   if (tabs) tabSearchKeys(field, rows, more);
   fill(false, tabs && reuse ? Number(rows.dataset.limit) : bookmarkBatch);
   if (!reuse) field.focus();
+}
+// Only one native file request can be in flight. The chooser owns the path.
+let bookmarkFile = null, bookmarkReview = null, lastImportToken = 0;
+function requestBookmarkFile(request, cmd) {
+  bookmarkReview = null;
+  hide();
+  bookmarkFile = {...request, cmd, active:state.active};
+  send(cmd, request.token ? {token:request.token} : {});
+}
+function returnToBookmarks(request, message = "", error = false) {
+  list("stars", false, request.filter);
+  if (message) {
+    const status = document.createElement("p");
+    status.id = "bookmarkMessage";
+    status.setAttribute("role", error ? "alert" : "status");
+    pop.querySelector(".bookmarkTools").before(status);
+    status.textContent = message;
+    bounds();
+  }
+  $(request.action === "import" || !db.stars.length ? "#importBookmarks" : "#exportBookmarks").focus({preventScroll:true});
+}
+function reviewBookmarks(request) {
+  const importing = request.action === "import", count = request.count;
+  const description = importing
+    ? tr("Luma keeps your bookmarks and the imported folder layout. Unsafe links and exact duplicates are skipped.")
+    : tr("Choose a new .html file. All bookmark titles, addresses and folders will be saved as plain text. Existing files stay untouched.");
+  const stat = (label, value) => '<span>' + esc(tr(label)) + '<b>' + value + '</b></span>';
+  show("bookmarkReview",
+    '<div id="bookmarkReview" role="dialog" aria-labelledby="reviewTitle" aria-describedby="reviewCounts reviewDetails">' +
+    '<h3 id="reviewTitle">' + esc(tr(importing ? "Import bookmarks" : "Export bookmarks")) + '</h3>' +
+    '<div id="reviewCounts">' + stat(importing ? "New bookmarks" : "All bookmarks", count) +
+      (importing ? stat("Skipped", request.skipped) : "") + '</div>' +
+    '<p id="reviewDetails">' + (count ? "" : '<strong>' + esc(tr("No new bookmarks in this file.")) + '</strong> ') +
+      esc(description) + '</p><div class="actions">' +
+    '<button id="reviewCancel">' + esc(tr(count ? "Cancel" : "Back to bookmarks")) + '</button>' +
+    (count ? '<button id="reviewConfirm" class="primary">' + esc(tr(importing ? "Import" : "Choose new file…")) + '</button>' : "") +
+    '</div></div>', {width:414, top:56});
+  bookmarkReview = request;
+  request.revision = libraryRevision;
+  const cancel = $("#reviewCancel"), confirm = $("#reviewConfirm");
+  cancel.focus();
+  cancel.onclick = () => {
+    if (bookmarkReview === request) returnToBookmarks(request);
+  };
+  if (confirm) confirm.onclick = () => {
+    if (bookmarkReview === request)
+      requestBookmarkFile(request, importing ? "confirmBookmarkImport" : "exportBookmarkFile");
+  };
+}
+function receiveBookmarkFile(m) {
+  const request = bookmarkFile;
+  if (!request) return;
+  const preview = m.kind === "bookmarkPreview";
+  if (preview) {
+    if (request.cmd !== "chooseBookmarkFile" || !Number.isSafeInteger(m.token) || m.token <= lastImportToken ||
+        !Number.isSafeInteger(m.count) || m.count < 0 || !Number.isSafeInteger(m.skipped) || m.skipped < 0) return;
+    lastImportToken = m.token;
+  } else {
+    if (request.action !== m.action) return;
+    if (m.ok === true) {
+      if (request.cmd === "chooseBookmarkFile" || !Number.isSafeInteger(m.count) || m.count < 0) return;
+    } else if (!m.cancelled && (m.ok !== false || typeof m.error !== "string")) return;
+  }
+  bookmarkFile = null;
+  if (request.superseded || state.active !== request.active) {
+    if (preview) send("cancelBookmarkImport", {token:m.token});
+    else if (!m.cancelled && !m.ok) notify(tr(m.error));
+    else if (m.ok && m.action === "import" && m.backup === false)
+      notify(tr("Bookmarks saved. Could not update the backup."));
+    return;
+  }
+  if (preview) return reviewBookmarks({...request, token:m.token, count:m.count, skipped:m.skipped});
+  if (m.cancelled) return returnToBookmarks(request);
+  if (!m.ok) return returnToBookmarks(request, tr(m.error), true);
+  if (m.action === "import") request.filter = "";
+  const warning = m.action === "import" && m.backup === false;
+  const result = tr(m.action === "import" ? "Bookmarks imported: {count}" : "Bookmarks exported: {count}", {count:m.count});
+  returnToBookmarks(request, result + (warning ? " " + tr("Bookmarks saved. Could not update the backup.") : ""), warning);
 }
 // Keep original paths separate from the localized option text. Imported names can
 // contain slashes and other characters that must not be parsed as separators.
@@ -2191,11 +2292,20 @@ function clearScope() {
     scopeView.input.removeAttribute(name);
   scopeView = null;
 }
-function scopedLinks({kind, term}) {
+function scopedLinks({kind, term}, scan = null) {
   const tabs = kind === "tabs", stars = kind === "bookmarks", q = term.toLowerCase();
   const source = tabs ? state.tabs : stars ? db.stars : db.history;
+  // A longer query cannot match a previously rejected row. Keep at most
+  // seven indices and the unexamined suffix, only while this popup is open.
+  // Recheck submissions independently, including the URL safety checks.
+  const last = scan && scopeView?.scan;
+  const narrow = last && last.source === source && last.labels === translations && q.startsWith(last.q);
+  if (scan) Object.assign(scan, {source, labels: translations, q, hits: [], next: source.length});
   const links = [];
-  for (const link of source) {
+  let cursor = narrow ? last.next : 0, hit = 0;
+  while ((narrow && hit < last.hits.length) || cursor < source.length) {
+    const index = narrow && hit < last.hits.length ? last.hits[hit++] : cursor++;
+    const link = source[index];
     const path = stars ? pathOf(link) : "";
     if (q && ![link.title, link.url, path].join(" ").toLowerCase().includes(q)) continue;
     if (tabs) {
@@ -2211,7 +2321,11 @@ function scopedLinks({kind, term}) {
     const title = (link.title || link.url || tr("New tab")) +
       (tabs && link.sleeping ? tr(" · Loads when selected") : "");
     links.push({ id: tabs ? link.id : null, url: link.url, title, path });
-    if (links.length === 7) break;
+    if (scan) scan.hits.push(index);
+    if (links.length === 7) {
+      if (scan) scan.next = index + 1;
+      break;
+    }
   }
   return links;
 }
@@ -2256,9 +2370,10 @@ function chooseScope(view, index, other) {
 }
 function showScope(input, {kind, term}, previous = null) {
   const tabs = kind === "tabs", stars = kind === "bookmarks";
-  const items = scopedLinks({kind, term}), more = items.length > 6;
+  const scan = stars ? {} : null;
+  const items = scopedLinks({kind, term}, scan), more = items.length > 6;
   if (more) items.pop();
-  const view = { input, kind, term, items, more, raw: input.value, active: state.active,
+  const view = { input, kind, term, items, more, scan, raw: input.value, active: state.active,
     index: -1, lost: previous?.lost || false };
   const label = tabs ? tr("Search tabs") : stars ? tr("Bookmarks") : tr("History");
   const empty = tabs ? tr("No matching tabs") : stars ? tr("No matching bookmarks") : tr("No matching history entries");
@@ -2718,6 +2833,7 @@ function receive(m) {
   if (panel === "recentTabs" && (selection || update || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
+  if (m.kind === "bookmarkPreview" || m.kind === "bookmarkTransfer") receiveBookmarkFile(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
   if (m.kind === "locale") {

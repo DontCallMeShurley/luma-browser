@@ -1,5 +1,6 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 #import <WebKit/WKDownload.h>
 #import <WebKit/WKDownloadDelegate.h>
@@ -7,6 +8,8 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <sys/stdio.h>
 #include <unistd.h>
@@ -182,7 +185,7 @@ static BOOL checkDownloadCollision(NSURL *directory) {
 - (BOOL)allows:(NSURL *)url {
     if (_stopped || !_window || _window.attachedSheet || _choosing || !webURL(url)) return NO;
     if (_testing) return !_testPassed && [url isEqual:_testURL];
-    return _window.isKeyWindow;
+    return _window.isKeyWindow && !NSApp.modalWindow;
 }
 - (BOOL)removeTestDirectory {
     if (!_testDirectory) return YES;
@@ -741,6 +744,7 @@ static NSArray<NSString *> *observations(void) {
 @interface LumaApp : NSObject <NSApplicationDelegate, NSWindowDelegate,
                                 WKScriptMessageHandler, WKNavigationDelegate>
 - (int)run:(NSString *)html testing:(BOOL)testing;
+- (int)chooseBookmarks:(BOOL)saving path:(char **)path;
 - (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL;
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value;
 @end
@@ -764,6 +768,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 
 @implementation LumaApp {
     NSWindow *_window;
+    NSSavePanel *_bookmarkPanel;
     LumaChrome *_chrome;
     WKWebView *_shell;
     WKWebsiteDataStore *_store;
@@ -875,11 +880,11 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 }
 
 - (void)lumaMenu:(NSMenuItem *)sender {
-    [self send:sender.representedObject];
+    if (!_bookmarkPanel) [self send:sender.representedObject];
 }
 
 - (NSEvent *)filter:(NSEvent *)event {
-    if (event.window != _window) return event;
+    if (_bookmarkPanel || event.window != _window) return event;
     if (event.type != NSEventTypeKeyDown) {
         if (!NSIsEmptyRect(_popup) && ![_chrome containsPoint:
             [_chrome convertPoint:event.locationInWindow fromView:nil]]) [self send:@"dismiss"];
@@ -921,6 +926,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 - (void)stop:(int)status {
     if (_stopped) return;
     _stopped = YES;
+    [_bookmarkPanel cancel:nil];
     [_downloads shutdown];
     _result = status;
     [NSApp stop:nil];
@@ -1062,6 +1068,45 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     return _result;
 }
 
+- (int)chooseBookmarks:(BOOL)saving path:(char **)path {
+    if (_testing || _stopped || !_window.isVisible || _window.attachedSheet ||
+        _bookmarkPanel || NSApp.modalWindow) return -1;
+    NSSavePanel *panel;
+    if (saving) {
+        panel = NSSavePanel.savePanel;
+        panel.message = @"Export bookmarks to a new HTML file.";
+        panel.nameFieldStringValue = @"Luma Bookmarks.html";
+        panel.canCreateDirectories = YES;
+        panel.extensionHidden = NO;
+        panel.canSelectHiddenExtension = NO;
+        panel.showsTagField = NO;
+    } else {
+        NSOpenPanel *open = NSOpenPanel.openPanel;
+        open.message = @"Import bookmarks from an HTML file.";
+        open.canChooseFiles = YES;
+        open.canChooseDirectories = NO;
+        open.allowsMultipleSelection = NO;
+        open.canDownloadUbiquitousContents = NO;
+        panel = open;
+    }
+    panel.allowedContentTypes = @[UTTypeHTML];
+    panel.allowsOtherFileTypes = NO;
+    // AppKit can process shutdown and WebKit callbacks during the modal loop.
+    _bookmarkPanel = panel;
+    NSModalResponse result = [panel runModal];
+    _bookmarkPanel = nil;
+    if (result == NSModalResponseCancel) return 0;
+    if (_stopped || result != NSModalResponseOK) return -1;
+    NSURL *url = panel.URL;
+    if (!url.isFileURL || !url.path.isAbsolutePath || url.hasDirectoryPath ||
+        (url.host.length && ![url.host.lowercaseString isEqualToString:@"localhost"])) return -1;
+    NSString *ext = url.pathExtension.lowercaseString;
+    if (![ext isEqualToString:@"html"] && ![ext isEqualToString:@"htm"]) return -1;
+    const char *file = url.fileSystemRepresentation;
+    *path = file ? strdup(file) : NULL;
+    return *path ? 1 : -1;
+}
+
 - (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL {
     LumaPage *page = _pages[@(tab)];
     if (_stopped || tab == _selected || ![page canUnload:expectedURL]) return NO;
@@ -1165,6 +1210,19 @@ int luma_run(const char *html, const char *locale, int test) {
         application = nil;
         return status;
     }
+}
+
+int luma_choose_bookmarks(int saving, char **path) {
+    if (!path) return -1;
+    *path = NULL;
+    if (!application || (saving != 0 && saving != 1)) return -1;
+    @autoreleasepool {
+        return [application chooseBookmarks:saving != 0 path:path];
+    }
+}
+
+void luma_free_path(char *path) {
+    free(path);
 }
 
 int luma_unload(uint64_t tab, const char *expected_url) {
