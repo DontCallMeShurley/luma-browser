@@ -810,6 +810,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(go, @"Downloads", @"j", @"downloads").keyEquivalentModifierMask =
         NSEventModifierFlagCommand | NSEventModifierFlagShift;
     item(go, @"Toggle Bookmark", @"d", @"star");
+    item(go, @"Bookmark All Tabs…", @"d", @"bookmarkAll").keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagShift;
     item(go, @"Show Bookmarks", @"O", @"stars");
 
     NSMenu *window = submenu(@"Window");

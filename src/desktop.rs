@@ -542,7 +542,25 @@ impl App {
                 return;
             }
             "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu"
-            | "downloads" => self.action(cmd),
+            | "downloads" | "bookmarkAll" => self.action(cmd),
+            "saveBookmark" | "saveAllBookmarks" => {
+                let tabs = self
+                    .tabs
+                    .iter()
+                    .filter(|t| !t.home && !t.url.is_empty())
+                    .map(Tab::link);
+                match crate::profile::change_bookmarks(&self.dir, &mut self.db, &m, tabs) {
+                    Ok((count, backup)) => {
+                        self.library();
+                        tell(
+                            json!({"kind":"bookmarkResult","ok":true,"count":count,"backup":backup}),
+                        );
+                    }
+                    Err(error) => {
+                        tell(json!({"kind":"bookmarkResult","ok":false,"error":tr(error)}))
+                    }
+                }
+            }
             "star" if !self.current().home => {
                 let link = self.current().link();
                 if let Some(j) = self.db.stars.iter().position(|t| t.url == link.url) {
@@ -875,6 +893,31 @@ mod tests {
         assert_eq!(restored.current().url, urls[1]);
         assert!(!restored.tabs[0].loaded);
         assert!(restored.current().loaded);
+    }
+
+    #[test]
+    fn bookmark_all_keeps_sleeping_tabs_asleep_and_rejects_a_stale_list() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        let urls = vec![
+            "https://example.org/".to_owned(),
+            "https://example.com/".to_owned(),
+        ];
+        app.restore(Snapshot {
+            clean: true,
+            active: Some(0),
+            pinned: 1,
+            urls: urls.clone(),
+        });
+        let active = app.active;
+        app.command(json!({"cmd":"saveAllBookmarks","folder":"Work","urls":[urls[0]]}));
+        assert!(app.db.stars.is_empty());
+        app.command(json!({"cmd":"saveAllBookmarks","folder":"Work","urls":urls}));
+        assert_eq!(app.db.stars.len(), 2);
+        assert_eq!(app.db.stars[1].url, urls[1]);
+        assert_eq!(app.db.stars[1].folders, ["Work"]);
+        assert!(!app.tabs[1].loaded);
+        assert_eq!(app.active, active);
     }
 
     #[test]

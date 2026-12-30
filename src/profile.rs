@@ -127,15 +127,51 @@ pub fn open(dir: &Path) -> io::Result<Opened> {
     }
 }
 
+fn write_primary(dir: &Path, library: &Library) -> io::Result<()> {
+    atomic_write(&dir.join(PRIMARY), &serde_json::to_vec(library)?)
+}
+
 pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
-    atomic_write(&dir.join(PRIMARY), &serde_json::to_vec(library)?)?;
+    write_primary(dir, library)?;
     snapshot(dir, library)
+}
+
+// If the primary file fails, keep both the previous library and the editor.
+// If only the backup fails, the edit is committed. Never ask to add it twice.
+pub fn change_bookmarks(
+    dir: &Path,
+    library: &mut Library,
+    msg: &serde_json::Value,
+    tabs: impl IntoIterator<Item = crate::library::Link>,
+) -> Result<(usize, bool), &'static str> {
+    let mut edited = library.stars.clone();
+    let count = crate::bookmarks::apply(&mut edited, msg, tabs)?;
+    std::mem::swap(&mut library.stars, &mut edited);
+    if write_primary(dir, library).is_err() {
+        library.stars = edited;
+        return Err("Could not save bookmarks. Check the profile folder.");
+    }
+    Ok((count, snapshot(dir, library).is_ok()))
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::library::Link;
+    #[test]
+    fn bookmark_edits_fail_safely_without_a_writable_profile() {
+        let temp = Temp::new();
+        let mut db = Library::default();
+        let message = serde_json::json!({"cmd":"saveBookmark","url":"https://example.org/","title":"Test","folder":""});
+        let missing = temp.0.join("missing").join("profile");
+        assert!(change_bookmarks(&missing, &mut db, &message, []).is_err());
+        assert!(db.stars.is_empty());
+        assert_eq!(
+            change_bookmarks(&temp.0, &mut db, &message, []),
+            Ok((1, true))
+        );
+        assert_eq!(open(&temp.0).unwrap().library.stars[0].title, "Test");
+    }
     pub(crate) struct Temp(pub(crate) PathBuf);
     impl Temp {
         pub(crate) fn new() -> Self {

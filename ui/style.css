@@ -765,6 +765,33 @@ nav .icon svg {
   width: 26px;
   height: 26px;
 }
+.bookmarkTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0 13px 5px;
+  gap: 6px;
+}
+.bookmarkTools button, .moreBookmarks {
+  padding: 7px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--accent);
+  border-radius: 18px;
+}
+.bookmarkTools button { background: var(--hover); }
+.bookmarkTools button:hover, .moreBookmarks:hover { background: var(--hover2); }
+.bookmarkTools svg {
+  width: 15px;
+  height: 15px;
+  margin-right: 5px;
+  vertical-align: -3px;
+}
+.moreBookmarks { margin: 4px 14px; }
+#panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
+#bookmarkForm { margin: 0; }
+#bookmarkForm select { text-overflow: ellipsis; }
+#bookmarkForm button:disabled { opacity: 0.6; }
 #panel .zoom {
   display: flex;
   align-items: center;

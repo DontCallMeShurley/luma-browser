@@ -1,0 +1,372 @@
+//! Bookmark folders are paths on links. The bar also includes imports whose
+//! group is explicitly named "bookmark_bar".
+use crate::library::{safe_url, Link};
+use serde::Deserialize;
+use serde_json::Value;
+
+const BAD_FOLDER: &str = "Enter a folder name of up to 80 characters";
+const DUPLICATE_FOLDER: &str = "That folder already exists";
+const NO_PAGES: &str = "No open pages to bookmark";
+const BAD_URL: &str = "Enter an HTTP or HTTPS address";
+const BAD_TITLE: &str = "Use up to 160 characters for the bookmark title";
+const STALE_LINK: &str = "This bookmark changed. Open it again.";
+const STALE_FOLDER: &str = "This folder no longer exists";
+const STALE_TABS: &str = "Open tabs changed. Try again.";
+
+/// Check exactly what was shown in the confirmation before filtering addresses
+/// or changing any bookmarks. A single-link edit does not enumerate the tabs.
+pub fn apply(
+    stars: &mut Vec<Link>,
+    m: &Value,
+    tabs: impl IntoIterator<Item = Link>,
+) -> Result<usize, &'static str> {
+    match m["cmd"].as_str() {
+        Some("saveBookmark") => save(stars, m).map(|()| 1),
+        Some("saveAllBookmarks") => {
+            let urls = m["urls"].as_array().ok_or(STALE_TABS)?;
+            let tabs: Vec<_> = tabs.into_iter().collect();
+            if !urls
+                .iter()
+                .map(Value::as_str)
+                .eq(tabs.iter().map(|tab| Some(tab.url.as_str())))
+            {
+                return Err(STALE_TABS);
+            }
+            bookmark_all(stars, m["folder"].as_str().ok_or(BAD_FOLDER)?, tabs)
+        }
+        _ => Err(STALE_LINK),
+    }
+}
+
+fn folder_name(raw: &str) -> Result<&str, &'static str> {
+    let name = raw.trim();
+    if name.is_empty() || name.chars().count() > 80 || raw.chars().any(char::is_control) {
+        return Err(BAD_FOLDER);
+    }
+    Ok(name)
+}
+
+fn address(raw: &str) -> Option<String> {
+    if raw.chars().any(char::is_control) {
+        return None;
+    }
+    safe_url(raw.trim())
+}
+
+/// Pass non-home tabs in display order. Saving a tab is independent of any
+/// other bookmark for its URL, including other open tabs in this same batch.
+pub fn bookmark_all(
+    stars: &mut Vec<Link>,
+    folder: &str,
+    tabs: impl IntoIterator<Item = Link>,
+) -> Result<usize, &'static str> {
+    let folder = folder_name(folder)?;
+    let key = folder.to_lowercase();
+    if stars.iter().any(|link| {
+        !matches!(link.group.as_str(), "other" | "synced")
+            && link
+                .folders
+                .first()
+                .is_some_and(|name| name.trim().to_lowercase() == key)
+    }) {
+        return Err(DUPLICATE_FOLDER);
+    }
+    let links: Vec<_> = tabs
+        .into_iter()
+        .filter_map(|mut tab| {
+            tab.url = address(&tab.url)?;
+            tab.group.clear();
+            tab.folders = vec![folder.to_owned()];
+            Some(tab)
+        })
+        .collect();
+    let count = links.len();
+    if count == 0 {
+        return Err(NO_PAGES);
+    }
+    stars.splice(..0, links);
+    Ok(count)
+}
+
+// Never fall back to searching by URL. Two entries can legitimately share
+// an address but have different names, dates or locations.
+fn edit_index(stars: &[Link], message: &Value) -> Result<Option<usize>, &'static str> {
+    let (index, original) = match (message.get("index"), message.get("original")) {
+        (None, None) => return Ok(None),
+        (Some(index), Some(original)) if original.is_object() => (index, original),
+        _ => return Err(STALE_LINK),
+    };
+    let index = index
+        .as_u64()
+        .and_then(|i| usize::try_from(i).ok())
+        .ok_or(STALE_LINK)?;
+    let current = stars.get(index).ok_or(STALE_LINK)?;
+    let old = Link::deserialize(original).map_err(|_| STALE_LINK)?;
+    if current.url != old.url
+        || current.title != old.title
+        || current.time != old.time
+        || current.group != old.group
+        || current.folders != old.folders
+    {
+        return Err(STALE_LINK);
+    }
+    Ok(Some(index))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Folder {
+    #[serde(default)]
+    group: String,
+    folders: Vec<String>,
+}
+
+fn root(group: &str) -> &str {
+    match group {
+        "bookmark_bar" => "",
+        name => name,
+    }
+}
+
+fn destination(stars: &[Link], target: &Value) -> Result<Folder, &'static str> {
+    if let Some(name) = target.as_str() {
+        return Ok(Folder {
+            group: String::new(),
+            folders: if name.is_empty() {
+                Vec::new()
+            } else {
+                vec![folder_name(name)?.to_owned()]
+            },
+        });
+    }
+    if !target.is_object() {
+        return Err(STALE_FOLDER);
+    }
+    // Validate the actual path components, including any slash in an imported
+    // folder name. A parent with links only in subfolders still exists.
+    let folder = Folder::deserialize(target).map_err(|_| STALE_FOLDER)?;
+    if !stars.iter().any(|link| {
+        root(&link.group) == root(&folder.group) && link.folders.starts_with(&folder.folders)
+    }) {
+        return Err(STALE_FOLDER);
+    }
+    Ok(folder)
+}
+
+/// Creating omits index and original. An edit supplies both. Omitting folder
+/// keeps the current location, while an empty string explicitly selects the bar.
+pub fn save(stars: &mut Vec<Link>, message: &Value) -> Result<(), &'static str> {
+    let index = edit_index(stars, message)?;
+    let original = index.map(|i| &stars[i]);
+    let title = message["title"].as_str().ok_or(BAD_TITLE)?;
+    let url = message["url"].as_str().ok_or(BAD_URL)?;
+    let canonical = address(url).ok_or(BAD_URL)?;
+    let same_title = original.is_some_and(|link| link.title == title);
+    if !same_title && (title.chars().any(char::is_control) || title.trim().chars().count() > 160) {
+        return Err(BAD_TITLE);
+    }
+    let mut link = Link::new(title, &canonical);
+    if let Some(old) = original {
+        // Imported titles may exceed the limit for newly entered text.
+        if same_title {
+            link.title.clone_from(&old.title);
+        }
+        if old.url == url {
+            link.url.clone_from(&old.url);
+        }
+        link.time = old.time;
+        link.group.clone_from(&old.group);
+        link.folders.clone_from(&old.folders);
+    }
+    if let Some(target) = message.get("folder") {
+        let location = destination(stars, target)?;
+        link.group = location.group;
+        link.folders = location.folders;
+    }
+    if let Some(index) = index {
+        stars[index] = link;
+    } else {
+        stars.insert(0, link);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const A: &str = "https://example.org/a";
+    const B: &str = "https://example.org/b";
+
+    fn nested() -> Link {
+        Link {
+            url: A.into(),
+            title: "Imported".into(),
+            group: "bookmark_bar".into(),
+            folders: vec!["Reading".into(), "Travel / Maps".into()],
+            time: 123,
+        }
+    }
+
+    #[test]
+    fn all_tabs_use_a_new_folder_and_preserve_order_and_duplicates() {
+        let mut existing = nested();
+        existing.group = "other".into();
+        let mut stars = vec![existing.clone()];
+        let m = json!({
+            "cmd":"saveAllBookmarks", "folder":" Reading ",
+            "urls":[A,"file:///local",B,A]
+        });
+        let tabs = [
+            Link::new("First", A),
+            Link::new("Invalid", "file:///local"),
+            Link::new("Second", B),
+            Link::new("Third", A),
+        ];
+        assert_eq!(apply(&mut stars, &m, tabs), Ok(3));
+        assert_eq!(stars.len(), 4);
+        assert_eq!(json!(stars[3]), json!(existing));
+        for (link, (title, url)) in stars
+            .iter()
+            .zip([("First", A), ("Second", B), ("Third", A)])
+        {
+            assert_eq!(link.title, title);
+            assert_eq!(link.url, url);
+            assert_eq!(link.folders, ["Reading"]);
+            assert!(link.group.is_empty());
+        }
+    }
+
+    #[test]
+    fn changed_confirmation_never_saves_a_partial_list() {
+        let mut stars = vec![nested()];
+        let before = json!(stars);
+        let tabs = [Link::new("A", A), Link::new("B", B), Link::new("A2", A)];
+        for urls in [
+            json!([A, B]),
+            json!([A, A, B]),
+            json!([A, B, B]),
+            json!([A, B, A, A]),
+            json!([A, null, A]),
+            Value::Null,
+        ] {
+            let m = json!({"cmd":"saveAllBookmarks","folder":"New","urls":urls});
+            assert_eq!(apply(&mut stars, &m, tabs.clone()), Err(STALE_TABS));
+            assert_eq!(json!(stars), before);
+        }
+    }
+
+    #[test]
+    fn reject_existing_or_invalid_batch_folders_and_empty_batches() {
+        let mut stars = vec![nested()];
+        let before = json!(stars);
+        let tabs = [Link::new("A", A)];
+        for name in ["", "  ", "A\nB", &"é".repeat(81)] {
+            assert_eq!(
+                bookmark_all(&mut stars, name, tabs.clone()),
+                Err(BAD_FOLDER)
+            );
+        }
+        assert_eq!(
+            bookmark_all(&mut stars, " reading ", tabs.clone()),
+            Err(DUPLICATE_FOLDER)
+        );
+        assert_eq!(bookmark_all(&mut stars, "Unused", []), Err(NO_PAGES));
+        assert_eq!(
+            bookmark_all(
+                &mut stars,
+                "Unused",
+                [Link::new("", "https://u:p@example.org/")]
+            ),
+            Err(NO_PAGES)
+        );
+        assert_eq!(json!(stars), before);
+        assert_eq!(bookmark_all(&mut stars, &"é".repeat(80), tabs), Ok(1));
+    }
+
+    #[test]
+    fn edit_only_the_selected_copy_and_keep_its_date_and_path() {
+        let mut stars = vec![Link::new("Copy", A), nested()];
+        let before = json!(stars[0]);
+        let edit = json!({"cmd":"saveBookmark","index":1,"original":stars[1],
+                          "title":" Revised ","url":B});
+        assert_eq!(apply(&mut stars, &edit, []), Ok(1));
+        assert_eq!(json!(stars[0]), before);
+        assert_eq!(stars[1].title, "Revised");
+        assert_eq!(stars[1].url, B);
+        assert_eq!(stars[1].time, 123);
+        assert_eq!(stars[1].group, "bookmark_bar");
+        assert_eq!(stars[1].folders, nested().folders);
+        let edited = json!(stars);
+        assert_eq!(save(&mut stars, &edit), Err(STALE_LINK));
+        assert_eq!(json!(stars), edited);
+    }
+
+    #[test]
+    fn moving_an_import_preserves_long_titles_and_unspecified_fields() {
+        let mut imported = Link::new("Example", "https://EXAMPLE.org");
+        imported.title = "Example ".repeat(30);
+        let mut mobile = nested();
+        mobile.group = "synced".into();
+        let mut stars = vec![imported.clone(), mobile.clone()];
+        let original = json!(imported);
+        assert!(original.get("group").is_none() && original.get("folders").is_none());
+        let m = json!({
+            "index":0, "original":original, "title":imported.title, "url":imported.url,
+            "folder":{"group":"synced","folders":mobile.folders}
+        });
+        save(&mut stars, &m).unwrap();
+        assert_eq!(stars[0].title, imported.title);
+        assert_eq!(stars[0].url, imported.url);
+        assert_eq!(stars[0].time, imported.time);
+        assert_eq!(stars[0].group, mobile.group);
+        assert_eq!(stars[0].folders, mobile.folders);
+        assert_eq!(json!(stars[1]), json!(mobile));
+    }
+
+    #[test]
+    fn explicit_moves_use_existing_paths_or_single_bar_folders() {
+        let mut stars = vec![nested()];
+        let create = json!({"title":"", "url":A, "folder":{"group":"","folders":["Reading"]}});
+        save(&mut stars, &create).unwrap();
+        assert_eq!(stars[0].title, A);
+        assert_eq!(stars[0].folders, ["Reading"]);
+        for (target, expected) in [
+            (
+                json!({"group":"bookmark_bar", "folders":nested().folders}),
+                nested().folders,
+            ),
+            (json!(" New "), vec!["New".into()]),
+            (json!(""), vec![]),
+        ] {
+            let m =
+                json!({"index":0,"original":stars[0],"title":"Updated","url":B,"folder":target});
+            save(&mut stars, &m).unwrap();
+            assert_eq!(stars[0].folders, expected);
+        }
+        assert_eq!(json!(stars[1]), json!(nested()));
+    }
+
+    #[test]
+    fn malformed_and_stale_edits_cannot_modify_another_link() {
+        let mut stars = vec![nested(), nested()];
+        stars[1].time += 1;
+        let before = json!(stars);
+        for m in [
+            json!({"index":1,"original":stars[0],"title":"Old","url":B}),
+            json!({"index":2,"original":stars[0],"title":"Old","url":B}),
+            json!({"index":0,"title":"Old","url":B}),
+            json!({"original":stars[0],"title":"Old","url":B}),
+            json!({"title":"A","url":B,"folder":{"group":"other","folders":["Reading"]}}),
+            json!({"title":"A","url":B,"folder":{"folders":["Reading","Gone"]}}),
+            json!({"title":"A","url":B,"folder":null}),
+            json!({"title":"A","url":"javascript:alert(1)"}),
+            json!({"title":"A","url":"https://example.org/a\nb"}),
+            json!({"title":"B".repeat(161),"url":B}),
+        ] {
+            assert!(save(&mut stars, &m).is_err());
+            assert_eq!(json!(stars), before);
+        }
+    }
+}

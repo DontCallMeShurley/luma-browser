@@ -881,7 +881,9 @@ impl Browser {
                     }
                 }
             }
-            "address" | "history" | "stars" | "tabs" | "settings" => self.ui_cmd(name),
+            "address" | "history" | "stars" | "tabs" | "settings" | "bookmarkAll" => {
+                self.ui_cmd(name)
+            }
             "downloads" => {
                 let view = if self.active().home {
                     self.ui.as_ref()
@@ -895,6 +897,22 @@ impl Browser {
                         .is_err()
                     {
                         self.notify("Downloads are unavailable right now")
+                    }
+                }
+            }
+            "saveBookmark" | "saveAllBookmarks" => {
+                let tabs = self
+                    .tabs
+                    .iter()
+                    .filter(|t| !t.home && !t.url.is_empty())
+                    .map(Tab::link);
+                match crate::profile::change_bookmarks(&self.dir, &mut self.db, &m, tabs) {
+                    Ok((count, backup)) => {
+                        self.library();
+                        self.tell(json!({"kind":"bookmarkResult","ok":true,"count":count,"backup":backup}));
+                    }
+                    Err(error) => {
+                        self.tell(json!({"kind":"bookmarkResult","ok":false,"error":tr(error)}))
                     }
                 }
             }

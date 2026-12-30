@@ -76,6 +76,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x50 if !shift => "print",
             0x48 => "history",
             0x4a => "downloads",
+            0x44 if shift => "bookmarkAll",
             0x44 => "star",
             0x09 if shift => "prev",
             0x09 => "next",
@@ -375,6 +376,14 @@ mod test {
     use super::*;
     #[test]
     fn keys() {
+        assert_eq!(
+            key_command(0x44, true, false, false).unwrap()["cmd"],
+            "star"
+        );
+        assert_eq!(
+            key_command(0x44, true, true, false).unwrap()["cmd"],
+            "bookmarkAll"
+        );
         for (key, name) in [(0x46, "find"), (0x50, "print")] {
             assert_eq!(key_command(key, true, false, false).unwrap()["cmd"], name);
             assert!(key_command(key, true, true, false).is_none());

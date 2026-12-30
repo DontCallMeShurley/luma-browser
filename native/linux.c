@@ -815,7 +815,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_p: if (!shift) cmd = "print"; break;
         case GDK_KEY_h: cmd = "history"; break;
         case GDK_KEY_j: if (!shift) cmd = "downloads"; break;
-        case GDK_KEY_d: cmd = "star"; break;
+        case GDK_KEY_d: cmd = shift ? "bookmarkAll" : "star"; break;
         case GDK_KEY_b: if (shift) cmd = "toggleBar"; break;
         case GDK_KEY_o: if (shift) cmd = "stars"; break;
         case GDK_KEY_Tab: case GDK_KEY_ISO_Left_Tab: cmd = shift ? "prev" : "next"; break;

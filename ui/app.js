@@ -89,6 +89,7 @@ const ico = {
     "M10 2h4l.7 2.3 2 .9 2.1-1.1 2.4 3.5-1.6 1.9.4 2.4 2 1-1.2 4.2-2.4-.2-1.6 1.8.2 2.2-4 1.1-1.2-2-2.4-.4-1.8 1.6-3.5-2.5 1-2.2-.9-2L2 14v-4l2.3-.7.9-2-1-2L7.6 3l1.8 1.5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z",
   full: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
   pin: "M8 3h8m-7 0v6l-4 5v1h14v-1l-4-5V3m-3 12v6",
+  edit: "M4 16L16 4l4 4L8 20H4zM14 6l4 4",
   duplicate: "M8 8h12v12H8zM4 16V4h12",
   speaker: "M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
   mute: "M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6",
@@ -499,6 +500,7 @@ function menu() {
       item("history", tr("History"), "history", "Ctrl+H") +
       item("download", tr("Downloads"), "downloads", "Ctrl+J") +
       item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
+      item("tabs", tr("Bookmark all tabs"), "bookmarkAll", "Ctrl+Shift+D", state.tabs.some(t => t.url) ? "" : "disabled") +
       `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
       item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
       item("print", tr("Print…"), "print", "Ctrl+P", disabled) +
@@ -511,44 +513,135 @@ function menu() {
   );
 }
 function list(which) {
-  const tabs = which === "tabs",
-    hist = which === "history",
-    title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
+  const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
+  const title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
   const a = tabs ? state.tabs : hist ? db.history : db.stars;
   const old = panel === which ? $("#filter")?.value || "" : "";
+  const tools = stars ? '<div class="bookmarkTools">' +
+    '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
+    '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button></div>' : "";
   show(
     which,
-    heading(title) +
+    heading(title) + tools +
       `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}"><div id="rows"></div>` +
+      (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : "") +
       (hist && a.length ? "<hr>" + item("bin", tr("Clear history"), "clear") : ""),
-    tabs ? { top: 40, left: 7, width: 370 } : { width: 384 },
+    tabs ? { top: 40, left: 7, width: 370 } : { width: stars ? 434 : 384 },
   );
-  const field = $("#filter");
-  function fill() {
+  const field = $("#filter"), rows = $("#rows"), more = $("#moreBookmarks");
+  const date = hist && new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
+  // Keep the original library index. A search can return several entries with the same URL.
+  let cursor = 0;
+  function fill(append = false) {
     const q = field.value.toLowerCase();
-    $("#rows").innerHTML =
-      a
-        .filter((l) =>
-          [l.title, l.url, which === "stars" ? pathOf(l) : ""].join(" ").toLowerCase().includes(q),
-        )
-        .map((l) => {
-          const id = tabs ? `data-select="${l.id}"` : `data-go="${esc(l.url)}"`;
-          const remove = tabs
-            ? `data-close="${l.id}"`
-            : `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : db.stars.indexOf(l)}"`;
-          const when = hist
-            ? new Date(l.time * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" }) +
-              " · "
-            : "";
-          return `<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${which === "stars" ? esc(pathOf(l)) + " · " : ""}${when}${esc(urlHost(l.url))}</small></span><button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`;
-        })
-        .join("") ||
-      `<p>${q ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page.")}</p>`;
+    if (!append) {
+      rows.replaceChildren();
+      cursor = 0;
+    }
+    const previous = rows.lastElementChild;
+    const html = [];
+    for (; cursor < a.length; cursor++) {
+      const l = a[cursor];
+      if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
+      if (stars && html.length === 80) break;
+      const id = tabs ? `data-select="${l.id}"` : `data-go="${esc(l.url)}"`;
+      const remove = tabs
+        ? `data-close="${l.id}"`
+        : `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : cursor}"`;
+      const when = hist && Number.isFinite(l.time) && Math.abs(l.time) < 8.64e12 ? date.format(l.time * 1000) + " · " : "";
+      const edit = stars ? `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>` : "";
+      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(urlHost(l.url))}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
+    }
+    if (more) more.hidden = cursor >= a.length;
+    if (!append && !html.length)
+      html.push(`<p>${esc(q ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
+    rows.insertAdjacentHTML("beforeend", html.join(""));
+    if (append) previous?.nextElementSibling?.focus();
     bounds();
   }
-  field.oninput = fill;
+  field.oninput = () => fill();
+  if (more) more.onclick = () => fill(true);
   fill();
   field.focus();
+}
+// Keep original paths separate from the localized option text. Imported names can
+// contain slashes and other characters that must not be parsed as separators.
+function bookmarkFolders() {
+  const found = new Map();
+  for (const link of db.stars) {
+    const group = link.group || "bookmark_bar", path = link.folders || [];
+    for (let depth = group === "bookmark_bar" ? 1 : 0; depth <= path.length; depth++) {
+      const entry = {group, folders: path.slice(0, depth)};
+      const key = JSON.stringify(entry);
+      if (found.has(key)) continue;
+      found.set(key, entry);
+    }
+  }
+  return [...found.values()];
+}
+function bookmarkForm(all, index) {
+  const original = index == null ? null : db.stars[index];
+  if (index != null && !original) return;
+  const urls = all ? state.tabs.map(tab => tab.url).filter(Boolean) : [];
+  if (all && !urls.length) return notify(tr("No open pages to bookmark"));
+  const folders = all ? [] : bookmarkFolders();
+  const title = tr(all ? "Bookmark all tabs" : original ? "Edit bookmark" : "Add bookmark");
+  const option = (value, text) => `<option value="${value}">${esc(text)}</option>`;
+  const options = [
+    original ? option("keep", pathOf(original)) : "",
+    option("bar", tr("Bookmarks bar")),
+    ...folders.map((folder, id) => option(id, pathOf(folder))),
+    option("new", tr("New folder on bookmarks bar")),
+  ].join("");
+  const input = (id, label, value = "") =>
+    `<label for="${id}">${esc(tr(label))}</label><input id="${id}" class="input" value="${esc(value)}" autocomplete="off">`;
+  const fields = all ? `<p>${esc(tr("Open pages to save: {count}", {count: urls.length}))}</p>` :
+    input("bookmarkTitle", "Name", original?.title || "") +
+    input("bookmarkUrl", "URL", original?.url || "") +
+    `<label for="bookmarkFolder">${esc(tr("Folder"))}</label><select id="bookmarkFolder">${options}</select>`;
+  show("bookmarkEditor", heading(title) +
+    `<form id="bookmarkForm">${fields}<div id="folderFields" ${all ? "" : "hidden"}>` +
+    input("newFolder", "Folder name") +
+    `</div><p role="alert" id="bookmarkError" hidden></p><div class="actions">` +
+    `<button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button type="submit" id="saveBookmark" class="primary">${esc(tr("Save"))}</button></div></form>`,
+    { width: 406 });
+  const picker = $("#bookmarkFolder"), save = $("#saveBookmark");
+  if (picker) picker.onchange = () => {
+    $("#folderFields").hidden = picker.value !== "new";
+    if (picker.value === "new") $("#newFolder").focus();
+  };
+  $("#bookmarkForm").onsubmit = event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    $("#bookmarkError").hidden = true;
+    if (all) return send("saveAllBookmarks", {folder: $("#newFolder").value, urls});
+    const fields = {title: $("#bookmarkTitle").value, url: $("#bookmarkUrl").value};
+    if (original) Object.assign(fields, {index, original});
+    const dest = picker.value;
+    if (dest === "bar") fields.folder = "";
+    else if (dest === "new") {
+      fields.folder = $("#newFolder").value;
+      if (!fields.folder.trim()) return bookmarkResult({ok:false, error:tr("Enter a folder name of up to 80 characters")});
+    } else if (dest !== "keep") fields.folder = folders[Number(dest)];
+    send("saveBookmark", fields);
+  };
+  const first = $(all ? "#newFolder" : "#bookmarkTitle");
+  first.focus();
+  first.select();
+}
+function bookmarkResult(m) {
+  if (!m.ok) {
+    if (panel !== "bookmarkEditor") return notify(m.error);
+    $("#bookmarkError").textContent = m.error;
+    $("#bookmarkError").hidden = false;
+    $("#saveBookmark").disabled = false;
+    return;
+  }
+  if (panel === "bookmarkEditor") hide();
+  notify(m.backup === false ? tr("Bookmarks saved. Could not update the backup.") :
+    tr("Bookmarks saved: {count}", { count: m.count || 1 }));
 }
 function recovery() {
   const n = state.recovery;
@@ -964,6 +1057,11 @@ function action(cmd, id) {
       addr.focus();
       addr.select();
       break;
+    case "bookmarkAll":
+    case "addBookmark":
+    case "editBookmark":
+      bookmarkForm(cmd === "bookmarkAll", id);
+      break;
     case "pin":
       pinEditor(-1);
       break;
@@ -1267,6 +1365,7 @@ let captured = false,
 let saveState = null,
   sessionStatus = null;
 function receive(m) {
+  if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
   if (m.kind === "locale") setLocale(m);
@@ -1343,6 +1442,15 @@ function checkLargeLibrary() {
     const nested = $$("#panel [data-go]");
     if (nested.length !== 2 || nested[1].dataset.go !== stars[1].url)
       throw Error("Bookmark folder in overflow");
+    list("stars");
+    if ($$("#rows .row").length !== 80 || $("#moreBookmarks").hidden)
+      throw Error("Initial bookmark window");
+    $("#moreBookmarks").click();
+    if ($$("#rows .row").length !== 160) throw Error("Show more bookmarks");
+    $("#filter").value = "nested";
+    $("#filter").dispatchEvent(new Event("input"));
+    if ($$("#rows .row").length !== 1 || $("#rows [data-action=editBookmark]").dataset.onid !== "257")
+      throw Error("Original index after filtering");
     query.value = "example";
     suggestions(query);
     const matches = $$("#panel [data-go]");
@@ -1354,6 +1462,27 @@ function checkLargeLibrary() {
     db = previous;
     renderBar();
   }
+}
+async function checkBookmarkEdits(wait, url) {
+  action("stars");
+  $("#rows [data-action=editBookmark]").click();
+  $("#bookmarkTitle").value = "First page";
+  $("#bookmarkFolder").value = "new";
+  $("#bookmarkFolder").dispatchEvent(new Event("change"));
+  $("#newFolder").value = "Saved & edited";
+  $("#saveBookmark").click();
+  await wait("edit bookmark", () => !panel && db.stars[0]?.title === "First page" &&
+    db.stars[0].folders?.[0] === "Saved & edited" && db.stars[0].url === url);
+  send("bookmarkAll");
+  await wait("bookmark all dialog", () => !!$("#newFolder"));
+  $("#newFolder").value = "Saved & edited";
+  $("#saveBookmark").click();
+  await wait("duplicate folder stays open", () => $("#bookmarkError")?.textContent === "That folder already exists");
+  $("#newFolder").value = "Open pages";
+  $("#saveBookmark").click();
+  await wait("save tabs in order", () => !panel && db.stars.length === 2 &&
+    db.stars[0].url === url && db.stars[0].folders?.[0] === "Open pages" &&
+    db.stars[1].title === "First page");
 }
 async function checkTabGroups(wait) {
   const keep = state.active;
@@ -1433,6 +1562,7 @@ async function checkDesktop(url) {
     await wait("unpin tab", () => !current().pinned);
     $("#star").click();
     await wait("bookmark", () => db.stars.length === 1);
+    await checkBookmarkEdits(wait, url);
     go(url + "second");
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     send("back");
@@ -1522,6 +1652,7 @@ async function check(url, online) {
     await checkFind(wait);
     $("#star").click();
     await wait("bookmark", () => db.stars.some((v) => v.url === url));
+    await checkBookmarkEdits(wait, url);
     go(url + "second");
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
     $("#back").click();
@@ -1597,6 +1728,12 @@ async function check(url, online) {
       state.active !== beforeRestart && state.tabs.length === 2 && current().title === "Luma First" &&
       !current().busy && current().pinned && !!state.tabs[1].sleeping && !state.recovery);
     await checkSession("no background controller", 1, true);
+    action("bookmarkAll");
+    $("#newFolder").value = "Session";
+    $("#saveBookmark").click();
+    await wait("bookmark a sleeping tab", () => !panel && state.tabs[1].sleeping &&
+      db.stars[1]?.url === state.tabs[1].url && db.stars[1].folders?.[0] === "Session");
+    await checkSession("bookmarks keep one controller", 1, true);
     send("togglePinned", { id: state.active });
     await wait("unpin after restore", () => !current().pinned && state.tabs[0].id === state.active);
     send("move", { id: state.active, to: state.tabs[1].id });
