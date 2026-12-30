@@ -478,11 +478,13 @@ static void forget_direct(Page *page)
 
 static void load_direct(Page *page, const char *uri)
 {
-    g_autofree char *target = g_strdup(uri);
-    forget_direct(page);
-    if (strlen(target) <= 8192)
-        page->direct = g_strdup(target);
-    webkit_web_view_load_uri(page->view, target);
+    // A retry passes the previous direct URI back in. Keep it alive until
+    // WebKit has copied it, even if a callback invalidates the next request.
+    g_autofree char *previous = page->direct;
+    page->sent = FALSE;
+    page->retry = 0;
+    page->direct = strlen(uri) <= 8192 ? g_strdup(uri) : NULL;
+    webkit_web_view_load_uri(page->view, uri);
 }
 
 static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision,
@@ -771,8 +773,12 @@ static void page_load(WebKitWebView *view, WebKitLoadEvent event, Page *page)
     report(page, event != WEBKIT_LOAD_FINISHED, visited);
 }
 
-static gboolean connection_error(const GError *error)
+static gboolean retryable_failure(const Page *page, WebKitLoadEvent event, const char *uri,
+                                  const GError *error)
 {
+    if (event != WEBKIT_LOAD_STARTED || !page->sent || page->retry || !page->direct ||
+        g_strcmp0(page->direct, uri))
+        return FALSE;
     return g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_TRANSPORT) ||
            g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) ||
            g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE) ||
@@ -781,6 +787,22 @@ static gboolean connection_error(const GError *error)
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NETWORK_UNREACHABLE) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+}
+
+static gboolean check_retry(void)
+{
+    Page page = { .direct = "http://127.0.0.1/", .sent = TRUE };
+    GError refused = { G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED, NULL };
+    GError tls = { G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, NULL };
+    GError cancelled = { WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED, NULL };
+    if (!retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &refused) ||
+        retryable_failure(&page, WEBKIT_LOAD_COMMITTED, page.direct, &refused) ||
+        retryable_failure(&page, WEBKIT_LOAD_STARTED, "http://127.0.0.1/other", &refused) ||
+        retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &tls) ||
+        retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &cancelled))
+        return FALSE;
+    page.sent = FALSE;
+    return !retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &refused);
 }
 
 static gboolean tls_failed(WebKitWebView *view, const char *uri, GTlsCertificate *certificate,
@@ -801,8 +823,7 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
         return TRUE;
     }
     page->failed = TRUE;
-    if (event == WEBKIT_LOAD_STARTED && page->sent && !page->retry &&
-        !g_strcmp0(page->direct, uri) && connection_error(error))
+    if (retryable_failure(page, event, uri, error))
         page->retry = ++app.retry_id;
     else
         forget_direct(page);
@@ -1015,7 +1036,7 @@ int luma_unload(uint64_t id, const char *expected_url)
     if (!app.running || !id || !expected_url || !website(expected_url))
         return 0;
     Page *page = g_hash_table_lookup(app.pages, &id);
-    if (!page || page == app.selected || !page->committed || page->failed ||
+    if (!page || page == app.selected || !page->committed || page->failed || page->retry ||
         webkit_web_view_is_loading(page->view) ||
         g_strcmp0(webkit_web_view_get_uri(page->view), expected_url))
         return 0;
@@ -1028,7 +1049,7 @@ static WebKitBackForwardListItem *history_entry(uint64_t id, int offset, const c
 {
     Page *page = app.selected;
     if (!app.running || !id || !page || page->id != id || page->view == app.shell ||
-        offset < -12 || offset > 12 || !page->committed || page->failed ||
+        offset < -12 || offset > 12 || !page->committed || page->failed || page->retry ||
         webkit_web_view_is_loading(page->view))
         return NULL;
 
@@ -1185,6 +1206,10 @@ void luma_native(const char *action, uint64_t id, const char *value)
 
 int luma_run(const char *html, const char *locale, int test)
 {
+    if (test && !check_retry()) {
+        g_printerr("Luma failed-navigation retry policy check failed.\n");
+        return 1;
+    }
     g_set_prgname("luma");
     g_set_application_name("Luma");
     if (!gtk_init_check(NULL, NULL)) {
