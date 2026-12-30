@@ -222,18 +222,28 @@ class Handler(LocalHandler):
         # Keep a single request for the foreground page. Opening a separate
         # connection after eight simultaneous reports can stall the workload.
         release = seq.hold_switch()
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Cache-Control", "no-store")
-        self.send_header("Content-Length", str(len(b"ready\nresume\n")))
-        self.end_headers()
-        self.wfile.write(b"ready\n")
-        self.wfile.flush()
-        if not release.wait(40):
-            seq.error = "Timed out during the eight-tab switch checkpoint"
-            return
-        self.wfile.write(b"resume\n")
+        phase = "ready"
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(b"ready\nresume\n")))
+            self.end_headers()
+            self.wfile.write(b"ready\n")
+            self.wfile.flush()
+            if not release.wait(40):
+                seq.error = "Timed out during the eight-tab switch checkpoint"
+                return
+            phase = "resume"
+            self.wfile.write(b"resume\n")
+        except OSError as exc:
+            # Only this foreground response must stay open across the readings.
+            # Report the failed phase without exposing the path or request token.
+            self.close_connection = True
+            with seq.lock:
+                if seq.error is None:
+                    seq.error = f"Eight-tab verification response failed at {phase} ({type(exc).__name__})"
 
     def do_GET(self):
         seq = self.server.seq

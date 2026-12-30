@@ -311,7 +311,7 @@ class MemoryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Unexpected switch"):
             seq.hold_switch()
 
-    def test_switch_response_is_not_finished_before_the_native_measurements(self):
+    def switch_handler(self):
         self.seq = seq = Sequence("luma", switch_test=True)
         self.load_tabs()
         for i in range(7):
@@ -323,6 +323,11 @@ class MemoryTest(unittest.TestCase):
         handler.headers = {"Host": "fixture", "Origin": "http://fixture", "Content-Length": str(len(body))}
         handler.rfile, handler.wfile = BytesIO(body), BytesIO()
         handler.send_response, handler.send_header, handler.end_headers = Mock(), Mock(), Mock()
+        return handler
+
+    def test_switch_response_is_not_finished_before_the_native_measurements(self):
+        handler = self.switch_handler()
+        seq = self.seq
 
         def release(timeout):
             self.assertEqual(handler.wfile.getvalue(), b"ready\n")
@@ -334,6 +339,25 @@ class MemoryTest(unittest.TestCase):
         wait.assert_called_once_with(40)
         handler.send_header.assert_any_call("Content-Length", "13")
         self.assertEqual(handler.wfile.getvalue(), b"ready\nresume\n")
+
+    def test_switch_reset_reports_failed_verification_without_waiting_for_native(self):
+        handler = self.switch_handler()
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = ConnectionResetError(handler.path)
+        with patch.object(self.seq.release["eight"], "wait") as wait:
+            handler.do_POST()
+        wait.assert_not_called()
+        self.assertTrue(handler.close_connection)
+        self.assertEqual(self.seq.error, "Eight-tab verification response failed at ready (ConnectionResetError)")
+
+    def test_switch_disconnect_after_measurement_reports_resume(self):
+        handler = self.switch_handler()
+        handler.wfile = Mock()
+        handler.wfile.write.side_effect = [6, BrokenPipeError(handler.path)]
+        with patch.object(self.seq.release["eight"], "wait", return_value=True):
+            handler.do_POST()
+        self.assertTrue(handler.close_connection)
+        self.assertEqual(self.seq.error, "Eight-tab verification response failed at resume (BrokenPipeError)")
 
     def test_active_verification_last_replies_immediately(self):
         self.seq = seq = Sequence("luma", switch_test=True)
