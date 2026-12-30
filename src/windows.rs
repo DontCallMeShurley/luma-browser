@@ -29,6 +29,7 @@ enum Event {
     Moved,
     Quit,
     Timeout,
+    ExpireBlank,
     Captured(bool),
     FindReady(u64, bool, bool),
     PageHistory(page_history::Query, Vec<page_history::Entry>),

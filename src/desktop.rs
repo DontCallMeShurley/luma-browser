@@ -96,9 +96,10 @@ fn native(action: &str, id: u64, value: &str) {
 #[cfg(test)]
 thread_local! {
     static TEST_MESSAGES: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+    static TEST_VIEWS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
 }
 #[cfg(test)]
-fn native(action: &str, _: u64, value: &str) {
+fn native(action: &str, id: u64, value: &str) {
     if action == "eval" {
         TEST_MESSAGES.with(|cell| {
             if let Some(messages) = cell.borrow_mut().as_mut() {
@@ -108,6 +109,12 @@ fn native(action: &str, _: u64, value: &str) {
                     .strip_suffix(')')
                     .unwrap();
                 messages.push(serde_json::from_str(json).unwrap());
+            }
+        });
+    } else if matches!(action, "load" | "select" | "focus" | "close") {
+        TEST_VIEWS.with(|cell| {
+            if let Some(calls) = cell.borrow_mut().as_mut() {
+                calls.push(json!([action, id, value]));
             }
         });
     }
@@ -310,7 +317,12 @@ impl App {
         // Platform accelerators can precede the first ready message.
         let mode = if self.ready { mode } else { SyncMode::Full };
         let t = self.current();
-        if !matches!(mode, SyncMode::Move { .. }) {
+        let update_title = match mode {
+            SyncMode::Move { .. } => false,
+            SyncMode::Insert(index) => self.tabs.get(index).is_none_or(|tab| tab.id == self.active),
+            _ => true,
+        };
+        if update_title {
             native("title", 0, &format!("{} — Luma", t.label()));
         }
         tell(crate::tab_state::State {
@@ -813,6 +825,21 @@ impl App {
                     (Some(false), Some(url)) => return self.navigate(&url),
                     _ => notice("Check the search shortcut and try again."),
                 }
+            }
+            "openBackground" if self.ready => {
+                let Some(url) = background_url(&m, self.active) else {
+                    return;
+                };
+                self.seq += 1;
+                self.tabs.push(Tab {
+                    home: false,
+                    title: host_name(&url).unwrap_or_default(),
+                    resumable: session::eligible(&url, None),
+                    url,
+                    ..Tab::new(self.seq)
+                });
+                // Keep the shell's current draft, panel and focused view intact.
+                return self.sync_with(SyncMode::Insert(n));
             }
             "go" | "open" => {
                 if let Some(s) = resolve(url, &self.db.engine) {
@@ -2333,6 +2360,117 @@ mod tests {
         let selected = messages(|| app.command(json!({"cmd":"select","id":4})));
         assert_eq!(selected[1]["kind"], "selection");
         assert_eq!(selected[1]["revision"], 5);
+    }
+
+    #[test]
+    fn background_open_publishes_one_sleeper_and_only_loads_it_on_selection() {
+        for home in [false, true] {
+            let mut app = background_tabs();
+            app.ready = true;
+            app.tabs[2].home = home;
+            app.panel = Some([10, 20, 300, 400]);
+            app.sync();
+            assert!(TEST_VIEWS
+                .with(|cell| cell.replace(Some(Vec::new())))
+                .is_none());
+            let sent = messages(|| {
+                app.command(json!({"cmd":"openBackground","id":3,
+                    "url":"https://EXAMPLE.org:443/reading"}))
+            });
+            let url = "https://example.org/reading";
+            assert_eq!(sent.len(), 1);
+            assert_eq!(sent[0]["kind"], "tabInserted");
+            assert_eq!(sent[0]["revision"], 2);
+            assert_eq!(sent[0]["active"], 3);
+            assert_eq!(sent[0]["home"], home);
+            assert_eq!(sent[0]["index"], 5);
+            assert_eq!(sent[0]["count"], 6);
+            assert_eq!(
+                sent[0]["tab"],
+                json!({"id":6,"url":url,"title":"example.org","busy":false,
+                    "sleeping":true,"pinned":false,"mute":false,"icon":""})
+            );
+            assert!(sent[0].get("tabs").is_none());
+            assert_eq!(app.active, 3);
+            assert_eq!(app.panel, Some([10, 20, 300, 400]));
+            assert!(app.current().loaded && app.current().forward);
+            assert_eq!(app.current().url, "https://example.org/1");
+            assert!(app.tabs[5].resumable && !app.tabs[5].loaded);
+            assert!(TEST_VIEWS.with(|cell| cell.borrow().as_ref().unwrap().is_empty()));
+
+            let wake = messages(|| app.command(json!({"cmd":"select","id":6})));
+            assert_eq!(
+                TEST_VIEWS.with(|cell| cell.take().unwrap()),
+                [
+                    json!(["load", 6, url]),
+                    json!(["select", 6, ""]),
+                    json!(["focus", 6, ""])
+                ]
+            );
+            assert_eq!(wake[1]["kind"], "state");
+            assert_eq!(wake[1]["active"], 6);
+            assert_eq!(wake[1]["tabs"][5]["sleeping"], false);
+            assert!(app.current().loaded && app.current().busy);
+            assert!(app.db.history.is_empty());
+        }
+    }
+
+    #[test]
+    fn background_open_rejects_missing_stale_or_unsafe_targets() {
+        let mut app = background_tabs();
+        let url = "https://example.org/page";
+        let request = json!({"cmd":"openBackground","id":3,"url":url});
+        assert!(messages(|| app.command(request.clone())).is_empty());
+        app.ready = true;
+        for invalid in [
+            json!({"cmd":"openBackground","url":url}),
+            json!({"cmd":"openBackground","id":3}),
+            json!({"cmd":"openBackground","id":"3","url":url}),
+            json!({"cmd":"openBackground","id":2,"url":url}),
+            json!({"cmd":"openBackground","id":99,"url":url}),
+            json!({"cmd":"openBackground","id":3,"url":17}),
+        ] {
+            assert!(messages(|| app.command(invalid)).is_empty());
+        }
+        for bad in [
+            "",
+            "search terms",
+            "example.org",
+            "javascript:alert(1)",
+            "file:///tmp/doc",
+            "https://user@example.org/",
+            "https://example.org/a\nb",
+        ] {
+            let mut invalid = request.clone();
+            invalid["url"] = json!(bad);
+            assert!(messages(|| app.command(invalid)).is_empty());
+        }
+        assert_eq!((app.active, app.seq, app.tabs.len()), (3, 5, 5));
+        assert!(app.db.history.is_empty());
+    }
+
+    #[test]
+    fn background_open_preserves_full_addresses_but_checkpoints_only_eligible_pages() {
+        let dir = crate::profile::tests::Temp::new();
+        let mut app = App::new(dir.0.clone(), Library::default(), false);
+        app.db.startup = Startup::Continue;
+        app.start();
+        let urls = [
+            "https://example.org/article",
+            "https://example.org/search?q=x#part",
+            "http://example.org/article",
+        ];
+        for url in urls {
+            app.command(json!({"cmd":"openBackground","id":1,"url":url}));
+        }
+        assert_eq!(app.active, 1);
+        assert!(app.current().home && !app.current().loaded);
+        assert!(app.tabs[1..].iter().map(|t| t.url.as_str()).eq(urls));
+        assert!(app.tabs[1..]
+            .iter()
+            .all(|t| !t.loaded && !t.busy && !t.home));
+        app.checkpoint(false);
+        assert_eq!(app.cached.as_ref().unwrap().urls, [urls[0]]);
     }
 
     #[test]

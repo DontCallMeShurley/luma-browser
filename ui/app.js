@@ -482,9 +482,19 @@ function memorySetting() {
     esc(tr("WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.")) +
     '</p></div>';
 }
+function prepareSetting() {
+  if (!isWindows) return "";
+  return '<div id="prepareSetting">' +
+    optionSwitch("prepareNewTabs", tr("Prepare new tabs while typing"), db.prepare_new_tabs === true) +
+    '<p class="note" id="prepareNote">' +
+    esc(tr("Uses extra memory. Luma waits for Enter or a click before requesting a page.")) +
+    '</p></div>';
+}
 document.addEventListener("change", (e) => {
   const key = e.target.dataset.switch;
-  if (key) send(key);
+  if (key === "prepareNewTabs") {
+    if (isWindows) send(key, { enabled: e.target.checked });
+  } else if (key) send(key);
 });
 
 function library() {
@@ -879,8 +889,9 @@ function refreshTabs(selection, change) {
     // The complete short strip is already in DOM order. Only one node
     // enters or leaves, but every accessible row needs the new set size.
     if (change.kind === "tabInserted") {
-      const row = updateTab(tabs[selected], selected);
-      tablist.insertBefore(row, tablist.children[selected] ?? null);
+      const at = change.index;
+      const row = updateTab(tabs[at], at);
+      tablist.insertBefore(row, tablist.children[at] ?? null);
     } else {
       tabNodes.get(change.id).remove();
       tabNodes.delete(change.id);
@@ -935,6 +946,7 @@ function refresh(selection = false, change = null, toolbar = true) {
 }
 // Replacing a draft in code doesn't fire the input event that clears its shortcut.
 function resetSearchField(field, value = "") {
+  cancelPreparation(field);
   field.value = value;
   field.shortcut = null;
 }
@@ -2776,6 +2788,7 @@ function prefs() {
       optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
       optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
       memorySetting() +
+      prepareSetting() +
       optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
       `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p><hr>` +
       item("key", tr("Passwords and import"), "vault") +
@@ -2791,6 +2804,7 @@ function prefs() {
     $("#languageNote").textContent = tr("Some changes take effect when you restart Luma.");
   }
   $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
+  $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
@@ -2823,10 +2837,32 @@ function go(url, other = false) {
   const keyword = siteKeyword(url);
   if (keyword && (siteEntries().some(site => site?.keyword === keyword) ||
       [addr, query].some(field => field.shortcut?.keyword === keyword && field.value === url))) return;
+  // The native same-tab navigation claims the prepared view. Don't cancel it on blur.
+  if (!other) preparation = null;
   hide();
   editing = false;
   document.activeElement?.blur();
   send(other ? "open" : "go", { url });
+}
+function newTabClick(e) {
+  return e.button === 1 || (e.button === 0 && (isMac ? e.metaKey : e.ctrlKey));
+}
+function backgroundClick(e, row) {
+  if (!newTabClick(e) || e.shiftKey) return false;
+  row ??= e.target.closest("button,[data-go]");
+  return row?.dataset.go && !row.hasAttribute("data-query");
+}
+function followLink(e, row, url = row.dataset.go) {
+  if (!backgroundClick(e, row)) return go(url, newTabClick(e));
+  // Raw search text stays on the regular navigation path. Never turn a
+  // malformed stored link into a search, or blur a draft to open a background tab.
+  if (!/^https?:\/\/[^/\\\s]/i.test(url) || /[\s\\\x00-\x1f\x7f-\x9f]/.test(url) ||
+      url.length > 8192 || new TextEncoder().encode(url).length > 8192) return;
+  try {
+    const link = new URL(url);
+    if (!link.hostname || link.username || link.password || link.href.length > 8192) return;
+  } catch { return; }
+  send("openBackground", {id:state.active, url});
 }
 function passwords(m) {
   const info = m.total
@@ -3683,7 +3719,7 @@ function markScope(index) {
 function sameDestination(a, b) {
   return a.id === b.id && a.url === b.url && a.path === b.path;
 }
-function chooseScope(view, index, other) {
+function chooseScope(view, index, follow) {
   if (!view || view !== scopeView || view.input === composingField) return;
   if (view.input.value !== view.raw || view.active !== state.active) return hide();
   if (view.more && index === view.items.length) {
@@ -3708,7 +3744,7 @@ function chooseScope(view, index, other) {
     showScope(view.input, view, view);
     return;
   }
-  if (item.id == null) return go(item.url, other);
+  if (item.id == null) return follow(item.url);
   hide();
   editing = false;
   view.input.blur();
@@ -3759,7 +3795,7 @@ function showScope(input, {kind, term}, previous = null) {
     e.stopPropagation();
     const row = e.target.closest("[role=option]");
     if (row && (e.button === 0 || e.button === 1))
-      chooseScope(view, [...results.children].indexOf(row), e.ctrlKey || e.metaKey || e.button === 1);
+      chooseScope(view, [...results.children].indexOf(row), url => followLink(e, row, url));
   };
   if (previous && previous.index >= 0) {
     const chosen = previous.items[previous.index];
@@ -3835,7 +3871,7 @@ function scopeKey(input, key, other = false) {
   }
   if (!scopeView || scopeView.input !== input || scopeView.raw !== input.value) showScope(input, scope);
   if (key === "Enter") {
-    if (!scopeView.lost) chooseScope(scopeView, Math.max(0, scopeView.index), other);
+    if (!scopeView.lost) chooseScope(scopeView, Math.max(0, scopeView.index), url => go(url, other));
   } else if (key === "ArrowDown") markScope(scopeView.index + 1);
   else markScope(scopeView.index < 0 ? -1 : scopeView.index - 1);
   return true;
@@ -3928,7 +3964,7 @@ function suggestions(input) {
   }
   show(
     "suggest",
-    `<button class="row" data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis">${esc(input.value)} — ${db.engine}</span></button>` +
+    `<button class="row" data-query data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis">${esc(input.value)} — ${db.engine}</span></button>` +
       rows
         .map(
           (l) =>
@@ -3941,6 +3977,27 @@ function suggestions(input) {
     input, rows, index, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
   };
 }
+let preparation = null;
+function cancelPreparation(field) {
+  if (!preparation || (field && field !== preparation.field)) return;
+  const {id} = preparation;
+  preparation = null;
+  send("cancelPrepare", {id});
+}
+function blankTab() {
+  // Home can also cover a live page reachable with Forward.
+  if (!hasState || !state.home || state.forward) return false;
+  const tab = current();
+  return tab.id === state.active && tab.url === "" && !tab.busy && !tab.sleeping;
+}
+function prepareInput(field, composing) {
+  if (!isWindows || db.prepare_new_tabs !== true || document.activeElement !== field) return;
+  const text = field.value.trimStart();
+  if (!text || text.startsWith("@") || !blankTab()) return cancelPreparation(field);
+  if (preparation || composing || composingField === field) return;
+  preparation = { id: state.active, field };
+  send("preparePage", { id: state.active });
+}
 for (const field of [addr, query]) {
   field.onfocus = () => {
     if ((scopeView && scopeView.input !== field) ||
@@ -3948,10 +4005,13 @@ for (const field of [addr, query]) {
     if (field === addr) editing = true;
   };
   field.addEventListener("compositionstart", () => { composingField = field; });
-  field.addEventListener("compositionend", () => {
+  field.addEventListener("blur", () => cancelPreparation(field));
+  field.addEventListener("compositionend", e => {
     if (composingField === field) composingField = null;
+    if (e.data) prepareInput(field);
   });
-  field.oninput = () => {
+  field.oninput = e => {
+    prepareInput(field, e?.isComposing);
     $("#qclear").hidden = !query.value;
     suggestions(field);
   };
@@ -4021,6 +4081,7 @@ $("#site").onclick = () => {
 };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !e.isComposing && composingField !== e.target) {
+    cancelPreparation();
     if (panel === "find") closeFind();
     else if (panel) hide();
     else if (e.target === addr) {
@@ -4034,6 +4095,12 @@ document.addEventListener("keydown", (e) => {
 let pendingTabClick = 0, draggedMarks = null;
 document.addEventListener("mousedown", (e) => {
   pendingTabClick = 0;
+  // Match the nearest button first so edit/remove controls inside a link
+  // remain independent. Preserve focus, popup and draft across repeated opens.
+  if (backgroundClick(e)) {
+    e.preventDefault();
+    return;
+  }
   const item = e.target.closest("[data-tab]");
   if (item && e.target.closest("[data-group-toggle]")) {
     e.preventDefault();
@@ -4096,7 +4163,7 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (data.go) {
-    go(data.go, e.ctrlKey);
+    followLink(e, target);
     return;
   }
   if (data.edit != null) {
@@ -4117,8 +4184,8 @@ document.addEventListener("click", (e) => {
   if (data.action) action(data.action, data.onid ? +data.onid : undefined);
 });
 document.addEventListener("auxclick", (e) => {
-  const el = e.target.closest("[data-go]");
-  if (el && e.button === 1) go(el.dataset.go, true);
+  const el = e.target.closest("button,[data-go]");
+  if (e.button === 1 && el?.dataset.go && !el.disabled) followLink(e, el);
 });
 tablist.ondragstart = (e) => {
   if (e.target.closest("[data-group-toggle]")) return e.preventDefault();
@@ -4302,9 +4369,15 @@ function validCompactState(m) {
         !Number.isSafeInteger(index) || index < 0 || index >= (insert ? count : tabs.length) ||
         "from" in m || "to" in m || "target" in m) return false;
     if (insert) {
-      // The new active ID must be absent and the insertion cannot split the pinned prefix.
-      if (active || "id" in m || !validTabRow(tab) || tab.pinned || tabs[index]?.pinned) return false;
-      active = tab;
+      if ("id" in m || !validTabRow(tab) || tab.pinned || tabs[index]?.pinned) return false;
+      if (tab.sleeping) {
+        // Background links only append. They cannot replace a row or change selection.
+        if (m.active !== state.active || index !== tabs.length || tabIndex(tab.id) !== -1 ||
+            tab.busy || !tab.url) return false;
+      } else {
+        if (active) return false;
+        active = tab;
+      }
     } else {
       if ("tab" in m || !Number.isSafeInteger(id) || id <= 0 || id !== tabs[index].id) return false;
       if (id === state.active) active = tabs[index + 1] || tabs[index - 1];
@@ -4414,6 +4487,7 @@ function receive(m) {
       tabPositions = null;
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
     }
+    if (preparation && (preparation.id !== state.active || !blankTab())) cancelPreparation();
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
     if (m.kind === "state" && groupedTabs.size) reconcileGroups();
     if (panel === "tabGroup" && !$("#tabGroupEditor").isCurrent(m)) {
@@ -4460,6 +4534,7 @@ function receive(m) {
     libraryRevision = m.revision;
     historyRevision = m.historyRevision;
     db = m.data;
+    if (db.prepare_new_tabs !== true) cancelPreparation();
     if (panel === "siteSearch" && !pendingSiteSearch) $("#siteSearch").sync();
     syncStartupMode();
     $("#homeEditor")?.sync();
@@ -4467,6 +4542,7 @@ function receive(m) {
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,
       toggleMemory: db.reduce_background_memory === true,
+      prepareNewTabs: db.prepare_new_tabs === true,
       togglePins: db.show_pins,
       toggleBar: db.show_bar,
     })) {
@@ -4477,6 +4553,7 @@ function receive(m) {
     refreshSuggestions("library");
   }
   if (m.kind === "dismiss") {
+    cancelPreparation();
     editing = false;
     resetSearchField(addr, current().url || "");
     hide();

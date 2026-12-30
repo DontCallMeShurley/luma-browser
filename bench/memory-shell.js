@@ -5,6 +5,45 @@
   const report = stage => send("benchmarkMemory", { stage });
   const switches = [];
   let start, target;
+  let typed;
+  function fail(error) {
+    stage = "failed";
+    send("finishCheck", { ok: false, error: String(error) });
+  }
+  function typePage() {
+    const id = state.active, url = origin + "page/" + next;
+    function checkDraft(value) {
+      if (!state.home || state.active !== id || current().url !== "" || current().busy ||
+          current().sleeping || state.tabs.length !== next + 1 || state.tabs[next].id !== id ||
+          document.activeElement !== addr || addr.value !== value) throw Error("Incorrect address draft");
+    }
+    function input(text) {
+      addr.value += text;
+      addr.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+    }
+    checkDraft("");
+    if (!Number.isSafeInteger(id) || id <= 0 || state.tabs[0].id === id || typed.ids.includes(id))
+      throw Error("Expected a new tab");
+    typed.ids.push(id);
+    stage = "draft";
+    if (next === 1) send("benchmarkDraft", { id });
+    input(url[0]);
+    const draft = performance.now();
+    setTimeout(() => {
+      try {
+        checkDraft(url[0]);
+        typed.delays.push(performance.now() - draft);
+        input(url.slice(1));
+        checkDraft(url);
+        const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
+        stage = "loading";
+        start = performance.now();
+        addr.dispatchEvent(enter);
+      } catch (error) {
+        fail(error);
+      }
+    }, 300);
+  }
   function switchPage() {
     target = switches.length % 2 ? 7 : switches.length / 2;
     const id = state.tabs[target].id;
@@ -22,19 +61,39 @@
     $("#confirmUnloadBackground").click();
   }
   bridge.addEventListener("message", ({data}) => {
-    if (data.kind === "benchmarkShell") origin = data.url;
-    else if (!["state", "tabUpdated", "tabInserted", "tabRemoved"].includes(data.kind)) return;
-    if (!origin || current().busy || state.home) return;
-    const tabs = state.tabs, title = current().title;
     try {
+      if (data.kind === "benchmarkShell") {
+        origin = data.url;
+        if (data.typing === true) typed = { times: [], delays: [], ids: [] };
+      } else if (stage === "new tab" && data.kind === "action" && data.cmd === "address") {
+        return typePage();
+      } else if (!["state", "tabUpdated", "tabInserted", "tabRemoved"].includes(data.kind)) return;
+      if (!origin || current().busy || state.home) return;
+      const tabs = state.tabs, title = current().title;
+      // The title and the end of loading can arrive in either order.
+      if (stage === "loading") {
+        if (title !== (next === 7 ? "Measure eight" : "Next " + (next + 1))) return;
+        const elapsed = performance.now() - start;
+        if (!Number.isFinite(elapsed) || elapsed <= 0 || tabs.length !== next + 1 ||
+            state.active !== typed.ids[next - 1] || tabs[next].id !== state.active ||
+            current().url !== origin + "page/" + next || current().sleeping)
+          throw Error("Incorrect typed navigation");
+        typed.times.push(elapsed);
+        next++;
+        stage = "more";
+      }
       if (stage === "one" && title === "Measure one") {
         stage = "more";
         report("one");
       } else if (stage === "more" && next < 8 && tabs.length === next && title === "Next " + next) {
-        send("open", { url: origin + "page/" + next++ });
+        if (typed) {
+          stage = "new tab";
+          send("new");
+        } else send("open", { url: origin + "page/" + next++ });
       } else if (stage === "more" && next === 8 && title === "Measure eight" &&
                  tabs.length === 8 && tabs.every(t => !t.busy && !t.sleeping)) {
         stage = "unload";
+        if (typed) send("benchmarkTyped", typed);
         report("eight");
       } else if (stage === "unload" && title === "Unload seven") {
         unload();
@@ -58,7 +117,7 @@
         report("restored");
       }
     } catch (error) {
-      send("finishCheck", { ok: false, error: String(error) });
+      fail(error);
     }
   });
 })();

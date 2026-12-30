@@ -209,6 +209,8 @@
   "New tab shortcuts": "Ярлыки на новой вкладке",
   "Offer to save passwords": "Предлагать сохранять пароли",
   "Reduce background memory": "Экономить память в фоне",
+  "Prepare new tabs while typing": "Готовить новые вкладки при вводе текста",
+  "Uses extra memory. Luma waits for Enter or a click before requesting a page.": "Расходует дополнительную память. Luma запрашивает страницу только после нажатия Enter или щелчка мышью.",
   "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.": "WebView2 может экономить память, не закрывая неактивные вкладки. Возврат к ним может занять больше времени.",
   "WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords.": "Пароли сохраняет WebView2 в профиле Luma после вашего подтверждения. Отключение убирает новые предложения, уже сохранённые данные остаются.",
   "Browsing history": "История просмотров",

@@ -347,6 +347,9 @@ pub struct Browser {
     test_origin: Option<String>,
     benchmark_url: Option<String>,
     memory_test: bool,
+    typing: Option<bool>,
+    prepared: Vec<bool>,
+    blank: Option<BlankController>,
     visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
     // Only one restored page can load before the first native UI snapshot.
@@ -392,6 +395,9 @@ impl Browser {
                     .then(crate::visit_check::Visits::default)
             },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
+            typing: testing.then(crate::visit_check::typing_mode).flatten(),
+            prepared: Vec::new(),
+            blank: None,
             benchmark_url: if testing {
                 startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
             } else {
@@ -416,6 +422,9 @@ impl Browser {
         }
         if app.memory_test && std::env::args_os().any(|a| a == "--benchmark-memory-low") {
             app.db.reduce_background_memory = true;
+        }
+        if let Some(enabled) = app.typing {
+            app.db.prepare_new_tabs = enabled;
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
@@ -604,7 +613,7 @@ impl Browser {
         }
         let t = self.active();
         if !matches!(mode, SyncMode::Move { .. })
-            && !matches!(mode, SyncMode::Update(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
+            && !matches!(mode, SyncMode::Update(i) | SyncMode::Insert(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
         {
             self.frame.set_caption(t.name());
         }
@@ -648,13 +657,14 @@ impl Browser {
     }
     unsafe fn choose_with(&mut self, id: u64, focus: bool, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
+        self.blank = None;
         self.page_history.clear();
         let target = &self.tabs[i];
         let mode = mode.for_target(target.home, target.view.is_some(), target.busy);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
-            if self.memory_test && i > 0 {
+            if self.memory_test && self.typing.is_none() && i > 0 {
                 startup::mark_tab(id, "request");
             }
             if let Err(e) = create(&self.env, self.frame.content, id) {
@@ -725,7 +735,13 @@ impl Browser {
             return Ok(());
         }
         if init {
-            if let Err(e) = create(&self.env, self.frame.content, id) {
+            let prepared = self.blank.take().and_then(|blank| blank.claim(id));
+            if self.typing.is_some() {
+                self.prepared.push(prepared.is_some());
+            }
+            if let Some(controller) = prepared {
+                post(Event::Created(id, controller));
+            } else if let Err(e) = create(&self.env, self.frame.content, id) {
                 post(Event::Error(id, e.to_string()))
             }
         }
@@ -907,7 +923,8 @@ impl Browser {
                 self.startup();
                 if let Some(url) = &self.benchmark_url {
                     // The state message must reach the shell before it can acknowledge layout.
-                    self.tell(json!({"kind":"benchmarkShell","id":self.active,"url":url}));
+                    self.tell(json!({"kind":"benchmarkShell","id":self.active,"url":url,
+                        "typing":self.typing.is_some()}));
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
@@ -918,6 +935,60 @@ impl Browser {
             "interfaceError" if self.testing => {
                 let line = m["line"].as_u64().unwrap_or_default();
                 return Err(format!("Interface error at script line {line}").into());
+            }
+            "benchmarkDraft" if self.typing.is_some() && self.memory_test && self.ready => {
+                if i == 1 && m["id"].as_u64() == Some(self.active) && self.active().home {
+                    fs::File::create_new(self.dir.join("benchmark-first-draft"))?;
+                }
+            }
+            "prepareNewTabs" if self.ready => {
+                if let Some(enabled) = m["enabled"].as_bool() {
+                    if !enabled {
+                        self.blank = None;
+                    }
+                    self.db.prepare_new_tabs = enabled;
+                    self.save();
+                }
+            }
+            "cancelPrepare" if m["id"].as_u64() == Some(self.active) => {
+                self.blank = None;
+            }
+            "preparePage" if self.ready && self.db.prepare_new_tabs => {
+                let tab = &self.tabs[i];
+                if m["id"].as_u64() == Some(self.active)
+                    && tab.home
+                    && tab.url.is_empty()
+                    && tab.view.is_none()
+                    && !tab.busy
+                    && self.blank.is_none()
+                {
+                    self.blank =
+                        BlankController::request(&self.env, self.frame.content, self.active);
+                }
+            }
+            "benchmarkTyped" if self.typing.is_some() && self.memory_test && self.ready => {
+                let times: [f64; 7] = serde_json::from_value(m["times"].clone())?;
+                let delays: [f64; 7] = serde_json::from_value(m["delays"].clone())?;
+                let ids: [u64; 7] = serde_json::from_value(m["ids"].clone())?;
+                if !times.iter().all(|t| *t > 0.0 && *t < 39000.0)
+                    || !delays.iter().all(|d| (250.0..5000.0).contains(d))
+                    || self.prepared.len() != 7
+                    || self.tabs.len() != 8
+                    || self.active != ids[6]
+                    || self.tabs.iter().skip(1).map(|t| t.id).ne(ids)
+                    || self
+                        .tabs
+                        .iter()
+                        .any(|t| t.view.is_none() || t.busy || t.home)
+                {
+                    return Err("Invalid typed navigation sequence".into());
+                }
+                let mut file = fs::File::create_new(self.dir.join("benchmark-typing.json"))?;
+                serde_json::to_writer(
+                    &mut file,
+                    &json!({"times":times, "delays":delays,
+                    "ids":ids,"prepared":self.prepared}),
+                )?;
             }
             "benchmarkSwitches" if self.memory_test && self.ready => {
                 let times: [f64; 14] = serde_json::from_value(m["times"].clone())?;
@@ -960,6 +1031,7 @@ impl Browser {
                 fs::write(self.dir.join("benchmark-shell-ready"), b"")?;
             }
             "testRestart" if self.testing => {
+                self.blank = None;
                 if m["clean"] == true {
                     self.checkpoint(true);
                 }
@@ -971,6 +1043,10 @@ impl Browser {
                 self.library();
                 self.prepare_startup();
                 self.startup();
+            }
+            "testPreparation" if self.testing => {
+                self.tell(json!({"kind":"preparation","pending":self.blank.is_some(),
+                    "view":self.active().view.is_some(),"busy":self.active().busy}));
             }
             "testMemoryTargets" if self.testing => {
                 let targets: Vec<_> = self
@@ -1437,6 +1513,19 @@ impl Browser {
                     }
                 }
             }
+            "openBackground" if self.ready => {
+                if let Some(url) = background_url(&m, self.active) {
+                    let index = self.tabs.len();
+                    self.seq += 1;
+                    let mut tab = Tab::new(self.seq);
+                    tab.home = false;
+                    tab.title = host_name(&url).unwrap_or_default();
+                    tab.resumable = session::eligible(&url, self.test_origin.as_deref());
+                    tab.url = url;
+                    self.tabs.push(tab);
+                    self.sync_with(SyncMode::Insert(index));
+                }
+            }
             "openFolder" => {
                 let pages =
                     match crate::bookmarks::open_folder(&self.db.stars, self.revision.get(), &m) {
@@ -1699,6 +1788,11 @@ impl Browser {
         match e {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
+            Event::ExpireBlank => {
+                if self.blank.as_ref().is_some_and(BlankController::expired) {
+                    self.blank = None;
+                }
+            }
             Event::PageHistory(query, entries) => self.history_ready(query, entries),
             Event::HistoryUnavailable(id) => {
                 if self.active == id {
@@ -1757,7 +1851,7 @@ impl Browser {
                     let _ = c.Close();
                     return Ok(true);
                 };
-                if self.memory_test && i > 0 {
+                if self.memory_test && self.typing.is_none() && i > 0 {
                     startup::mark_tab(id, "controller");
                 }
                 let v = View::attach(c, id, self.db.save_passwords)?;
@@ -1778,7 +1872,7 @@ impl Browser {
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
                 startup::mark("page_nav");
-                if self.memory_test && i > 0 {
+                if self.memory_test && self.typing.is_none() && i > 0 {
                     startup::mark_tab(id, "navigate");
                 }
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
@@ -1819,7 +1913,7 @@ impl Browser {
                         return Ok(true);
                     }
                     if action == PageAction::Visit {
-                        if self.memory_test && i > 0 {
+                        if self.memory_test && self.typing.is_none() && i > 0 {
                             startup::mark_tab(id, "complete");
                         }
                         let visit = if let Some(origin) = &self.benchmark_url {

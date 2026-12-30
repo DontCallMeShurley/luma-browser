@@ -1340,6 +1340,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn new_tab_preparation_survives_visits_and_can_be_disabled_in_both_copies() {
+        let tmp = Temp::new();
+        let mut db = visit_library();
+        let page = Link::new("Private", "https://visit.example/");
+        for enabled in [true, false] {
+            db.prepare_new_tabs = enabled;
+            assert!(db.tail.is_none());
+            db.save(&tmp.0).unwrap();
+            assert_eq!(open(&tmp.0).unwrap().library.prepare_new_tabs, enabled);
+            check_visit(&tmp.0, &mut db, page.clone());
+            assert!(db.tail.is_some());
+            let backup = load(&tmp.0.join(BACKUP)).unwrap();
+            assert_eq!(backup.prepare_new_tabs, enabled);
+            assert!(backup.history.is_empty());
+        }
+    }
+
+    #[test]
     fn mutable_borrows_invalidate_even_same_size_or_rolled_back_edits() {
         let tmp = Temp::new();
         let mut db = visit_library();

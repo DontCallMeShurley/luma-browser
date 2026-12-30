@@ -285,6 +285,74 @@ pub unsafe fn create(
     )
 }
 
+// One hidden controller at most, with neither a URL nor access to the draft.
+// A late callback closes its own controller if the draft has been abandoned.
+pub struct BlankController {
+    id: u64,
+    host: HWND,
+    since: std::time::Instant,
+    idle: Rc<Cell<Option<ICoreWebView2Controller>>>,
+}
+
+impl BlankController {
+    pub const TIMER: usize = 46;
+    const TTL_MS: u32 = 10000;
+
+    pub fn expired(&self) -> bool {
+        self.since.elapsed() >= std::time::Duration::from_millis(Self::TTL_MS.into())
+    }
+    pub unsafe fn request(env: &ICoreWebView2Environment, host: HWND, id: u64) -> Option<Self> {
+        let idle = Rc::new(Cell::new(None));
+        let weak = Rc::downgrade(&idle);
+        env.CreateCoreWebView2Controller(
+            host,
+            &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
+                move |status, controller| {
+                    if let Some(c) = controller {
+                        if status.is_ok() && c.SetIsVisible(false).is_ok() {
+                            if let Some(slot) = weak.upgrade() {
+                                slot.set(Some(c));
+                                return Ok(());
+                            }
+                        }
+                        let _ = c.Close();
+                    }
+                    Ok(())
+                },
+            )),
+        )
+        .ok()?;
+        let blank = Self {
+            id,
+            host,
+            since: std::time::Instant::now(),
+            idle,
+        };
+        (SetTimer(Some(host), Self::TIMER, Self::TTL_MS, None) != 0).then_some(blank)
+    }
+
+    pub fn claim(self, id: u64) -> Option<ICoreWebView2Controller> {
+        if id == self.id && !self.expired() {
+            self.idle.take()
+        } else {
+            None
+        }
+    }
+}
+
+impl Drop for BlankController {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = KillTimer(Some(self.host), Self::TIMER);
+        }
+        if let Some(c) = self.idle.take() {
+            unsafe {
+                let _ = c.Close();
+            }
+        }
+    }
+}
+
 fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
     let name = if ctrl && !alt {
         match key {

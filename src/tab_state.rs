@@ -124,7 +124,8 @@ impl TabRevision {
             },
             SyncMode::Insert(index) if next != 1 && tabs.len() > 1 && index < tabs.len() => {
                 let tab = tabs[index].describe();
-                if !tab.pinned && !tab.sleeping && tab.id != 0 {
+                let background = index + 1 == tabs.len() && !tab.busy && !tab.url.is_empty();
+                if !tab.pinned && (!tab.sleeping || background) && tab.id != 0 {
                     Payload::TabInserted {
                         revision: next,
                         count: tabs.len(),
@@ -407,6 +408,11 @@ mod tests {
             );
         }
         tabs.insert(1, row);
+        let appended = update(SyncMode::Insert(tabs.len() - 1), &tabs);
+        assert_eq!(appended["kind"], "tabInserted");
+        assert_eq!(appended["tab"]["sleeping"], true);
+        assert_eq!(appended["tab"]["id"], 5000);
+        assert!(appended.get("tabs").is_none());
         for mode in [
             SyncMode::Insert(0),
             SyncMode::Insert(10),

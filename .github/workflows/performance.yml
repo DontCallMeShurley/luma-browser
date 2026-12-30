@@ -33,6 +33,8 @@ jobs:
           if ($LASTEXITCODE) { throw "History traversal harness tests failed" }
           python -B bench/test_memory.py
           if ($LASTEXITCODE) { throw "Memory harness tests failed" }
+          python -B bench/test_typed_tabs.py
+          if ($LASTEXITCODE) { throw "Typed navigation tests failed" }
           node --check bench/memory-shell.js
           if ($LASTEXITCODE) { throw "Memory driver is invalid" }
           ./build.ps1 -Package -MeasureBackups -MeasureTabState -MeasureProfile
@@ -90,6 +92,12 @@ jobs:
       - name: Diagnose history restoration in an isolated development run
         shell: pwsh
         run: python -B bench/cache_trial.py --luma dist/Luma.exe --pairs 6 --output cache-trial.json
+      - name: Compare new tabs with preparation off and on
+        shell: pwsh
+        run: |
+          python -B bench/typed_tabs.py --luma dist/Luma.exe --pairs 6 --output typed-tabs.json
+          if ($LASTEXITCODE) { throw "Typed navigation failed" }
+          python -B -c "import json, hashlib, pathlib, scripts.typed_report as check; check.validate(json.load(open('typed-tabs.json')), hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest())"
       - name: Keep the exact EXE used for the Windows results
         uses: actions/upload-artifact@v4
         with:
@@ -114,6 +122,7 @@ jobs:
             memory-pair.json
             traversal.json
             cache-trial.json
+            typed-tabs.json
             launch-pair.json
             populated-pair.json
             navigation-pair.json
@@ -145,6 +154,7 @@ jobs:
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
+          python -B bench/background_links.py
           python -B bench/site_search.py
           python -B bench/page_history.py
           python -B bench/bookmark_edit.py

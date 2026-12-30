@@ -1,5 +1,5 @@
 // Loaded only by native --self-test, before the shell announces readiness.
-let frameValid = false, memoryTargets = null;
+let frameValid = false, memoryTargets = null, blankStatus = null;
 let captured = false,
   regionOK = false;
 let saveState = null,
@@ -22,6 +22,7 @@ function receiveCheck(m) {
     movedRow = m;
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "memoryTargets") memoryTargets = m.targets;
+  if (m.kind === "preparation") blankStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
   if (m.kind === "captured") captured = m.ok;
@@ -450,6 +451,80 @@ async function checkTabGroups(wait) {
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
+async function checkBackgroundLink(wait, origin) {
+  const url = origin + "queued-link", id = state.active, count = state.tabs.length;
+  const unvisited = () => !db.history.some(link => link.url === url);
+  const revision = state.revision;
+  send("openBackground", { id: id + 1, url });
+  send("openBackground", { id, url: "ignored text" });
+  send("openBackground", { id, url });
+  await wait("append a background link without loading it", () => {
+    const last = state.tabs.at(-1);
+    return state.revision === revision + 1 && state.active === id && state.tabs.length === count + 1 &&
+      last.url === url && last.sleeping && !last.busy && !last.pinned && unvisited() &&
+      tabNodes.get(last.id)?.getAttribute("aria-selected") === "false";
+  });
+  const added = state.tabs.at(-1).id;
+  if (isWindows) {
+    sessionStatus = null;
+    send("testSession");
+    await wait("no added Windows page controller before selection", () =>
+      sessionStatus?.views === count && unvisited());
+  }
+  send("select", {id:added});
+  await wait("load a background link on selection", () =>
+    state.active === added && !current().busy && !current().sleeping && current().title === "Luma First" &&
+    current().url === url && db.history[0]?.url === url);
+  send("select", {id});
+  await wait("reselect original after background link", () => state.active === id);
+  send("close", {id:added});
+  await wait("close background link", () => state.active === id && state.tabs.length === count &&
+    !state.tabs.some(t => t.id === added));
+}
+async function checkPreparation(wait) {
+  const original = state.active;
+  const type = value => {
+    addr.focus();
+    addr.value = value;
+    addr.dispatchEvent(new InputEvent("input", { bubbles:true, inputType:"insertText", data:value }));
+  };
+  const status = async (label, expected) => {
+    blankStatus = null;
+    send("testPreparation");
+    await wait(label, () => blankStatus?.pending === expected && !blankStatus.view && !blankStatus.busy &&
+      state.home && current().url === "" && !current().busy && original === state.active);
+  };
+  send("preparePage", {id:original});
+  await status("new tab preparation defaults to off", false);
+  action("settings");
+  const toggle = $('#prepareSetting input[data-switch="prepareNewTabs"]');
+  if (!toggle || toggle.checked || !$("#prepareNote")?.textContent) throw Error("Missing new tab preparation");
+  toggle.click();
+  await wait("enable new tab preparation", () => db.prepare_new_tabs && toggle.checked);
+  hide();
+  type("@tabs");
+  await status("no preparation for tab search", false);
+  type("a");
+  await status("prepare one blank view without navigating", true);
+  send("cancelPrepare", {id:original + 1});
+  await status("ignore a stale cancellation", true);
+  type("");
+  await status("release the view when the draft is cleared", false);
+  type("a");
+  await status("prepare again after clearing", true);
+  // A hidden self-test window can be inactive throughout, so Chromium may
+  // skip the focus event when the DOM focus moves away.
+  addr.blur();
+  addr.dispatchEvent(new FocusEvent("blur"));
+  await status("release the view on blur", false);
+  type("ab");
+  await status("prepare after refocusing", true);
+  send("prepareNewTabs", {enabled:false});
+  await wait("disable new tab preparation", () => !db.prepare_new_tabs);
+  await status("release the view when disabled", false);
+  type("");
+  hide();
+}
 async function checkLiveDraft(wait, url) {
   const previous = state.active;
   const targets = async (label, low) => {
@@ -800,6 +875,7 @@ async function checkDesktop(url) {
     hide();
     send("close");
     await wait("close tab", () => state.home && state.tabs.length === 1);
+    await checkBackgroundLink(wait, url);
     send("finishCheck", { ok: true });
   } catch (e) {
     send("finishCheck", { ok: false, error: String(e) });
@@ -891,6 +967,7 @@ async function check(url, online) {
     captured = false;
     $("#newtab").click();
     await wait("plus", () => state.tabs.length === 2);
+    if (isWindows) await checkPreparation(wait);
     const last = state.active;
     addr.value = url;
     addr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
@@ -1087,6 +1164,7 @@ async function check(url, online) {
     await checkSession("custom pages stay out of recovery", 2, false);
     await startupMode("new");
     await wait("clear saved startup sites", () => !db.startup_pages?.length);
+    await checkBackgroundLink(wait, url);
     if (online) {
       go("https://example.com/");
       await wait(

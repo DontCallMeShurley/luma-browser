@@ -184,7 +184,7 @@ def exercise(page):
     assert commands(page) == [{"cmd": "go", "url": "https://recent.invalid/"}]
     search.fill("@history")
     local.locator("[data-go]").first.click(button="middle")
-    assert commands(page) == [{"cmd": "open", "url": "https://saved.invalid/1"}]
+    assert commands(page) == [{"cmd": "openBackground", "id": 8, "url": "https://saved.invalid/1"}]
     search.fill("@history saved")
     press("ArrowDown")
     page.evaluate("deliver({kind:'historyUpdated',history:[]})")

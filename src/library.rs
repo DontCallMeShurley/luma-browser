@@ -58,19 +58,21 @@ pub struct Library {
     pub show_pins: bool,
     #[serde(
         default,
-        deserialize_with = "home_field",
+        deserialize_with = "optional_setting",
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub show_home: bool,
     #[serde(
         default,
-        deserialize_with = "home_field",
+        deserialize_with = "optional_setting",
         skip_serializing_if = "String::is_empty"
     )]
     pub home_url: String,
     pub save_passwords: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reduce_background_memory: bool,
+    #[serde(default, deserialize_with = "optional_setting")]
+    pub prepare_new_tabs: bool,
     pub startup: crate::session::Startup,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub startup_pages: Vec<String>,
@@ -103,6 +105,7 @@ impl Default for Library {
             home_url: String::new(),
             save_passwords: false,
             reduce_background_memory: false,
+            prepare_new_tabs: false,
             startup: crate::session::Startup::default(),
             startup_pages: vec![],
             accent: String::new(),
@@ -112,9 +115,9 @@ impl Default for Library {
         }
     }
 }
-// An incorrectly typed optional Home field must not force restoration of
+// An incorrectly typed optional setting must not force restoration of
 // the entire library from its history-free backup.
-fn home_field<'de, D, T>(input: D) -> Result<T, D::Error>
+fn optional_setting<'de, D, T>(input: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned + Default,
@@ -273,6 +276,16 @@ pub fn safe_url(raw: &str) -> Option<String> {
         None
     }
 }
+// Shell links already have an address. Never turn a stale or invalid link
+// into a search request sent to the user's default engine.
+pub fn background_url(message: &serde_json::Value, active: u64) -> Option<String> {
+    let raw = message["url"].as_str()?;
+    if message["id"].as_u64()? != active || raw.len() > 8192 || raw.contains(char::is_control) {
+        return None;
+    }
+    safe_url(raw).filter(|url| url.len() <= 8192)
+}
+
 pub fn resolve(text: &str, engine: &str) -> Option<String> {
     let s = text.trim();
     if s.is_empty() || s.len() > 8192 || s.contains('\0') {
@@ -459,6 +472,55 @@ mod tests {
         assert_eq!(home_address(origin, Some(origin)).as_deref(), Ok(origin));
         assert!(home_address("http://127.0.0.1:1235/", Some(origin)).is_err());
         assert!(home_address("http://127.0.0.1:1234/?private", Some(origin)).is_err());
+    }
+
+    #[test]
+    fn background_links_require_an_explicit_source_and_an_http_address() {
+        use serde_json::json;
+        let link = |s: &str| background_url(&json!({"id":3,"url":s}), 3);
+        assert_eq!(
+            link("https://example.org").as_deref(),
+            Some("https://example.org/")
+        );
+        assert!(link("http://localhost:8000/page").is_some());
+        for url in [
+            "example.org",
+            "two words",
+            "file:///x",
+            "javascript:alert(1)",
+            "https://user:secret@example.org/",
+            "https://exam\nple.org/",
+            &format!("https://example.org/{}", "a".repeat(8192)),
+            &format!("https://example.org/{}", " ".repeat(3000) + "a"),
+        ] {
+            assert!(link(url).is_none());
+        }
+        for id in [json!(2), json!("3"), json!(null)] {
+            assert!(background_url(&json!({"id":id,"url":"https://example.org"}), 3).is_none());
+        }
+        assert!(background_url(&json!({"url":"https://example.org"}), 3).is_none());
+    }
+
+    #[test]
+    fn new_tab_preparation_requires_an_explicit_boolean_opt_in() {
+        use serde_json::json;
+        let mut data = json!({"history":[{"title":"Keep"}],"stars":[],"pins":[]});
+        let old = Library::from_profile(&data.to_string()).unwrap();
+        assert!(!old.prepare_new_tabs);
+        assert_eq!(json!(old)["prepare_new_tabs"], false);
+        for value in [
+            json!("true"),
+            json!(1),
+            json!(null),
+            json!(false),
+            json!(true),
+        ] {
+            data["prepare_new_tabs"] = value;
+            let db = Library::from_profile(&data.to_string()).unwrap();
+            assert_eq!(db.prepare_new_tabs, data["prepare_new_tabs"] == true);
+            assert_eq!(db.history[0].title, "Keep");
+            assert!(!db.reduce_background_memory);
+        }
     }
 
     #[test]

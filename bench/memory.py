@@ -226,7 +226,30 @@ def stage_medians(sample, metric="private_bytes"):
     return {stage: median(sample[stage][metric]) for stage in STAGES[:-1]}
 
 
-def measure(seq, root, folder, children):
+def sample_draft(seq, root, children):
+    # One sample during the first draft. Never include the subsequent page load.
+    seen = time.perf_counter()
+    time.sleep(0.14)
+    while True:
+        require(time.perf_counter() - seen < 0.23, "Missed the draft sampling interval")
+        try:
+            tree = [root, *root.children(recursive=True)]
+            children.update(tree[1:])
+            require(any(p.name().lower() == "msedgewebview2.exe" for p in tree[1:]), "Missing engine process")
+            private, resident = tree_totals(tree)
+            break
+        except psutil.NoSuchProcess:
+            require(root.is_running(), "Browser exited during draft sampling")
+            time.sleep(0.01)
+    elapsed_ms = (time.perf_counter() - seen) * 1000
+    with seq.lock:
+        require(130 <= elapsed_ms < 245 and seq.requested == 1 and seq.loaded == [0],
+                "Navigation overlapped the draft sample")
+    return dict(after_marker_ms=round(elapsed_ms, 2), private_bytes=private,
+                working_set_bytes=resident, processes=len(tree))
+
+
+def measure(seq, root, folder, children, *, typing=None):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
@@ -248,11 +271,15 @@ def measure(seq, root, folder, children):
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
             result[stage] = snapshots(root, engine, children)
         seq.release[stage].set()
+        if stage == "one" and typing is not None:
+            wait("one", (profile / "benchmark-first-draft").is_file, "first address draft")
+            result["first_draft"] = sample_draft(seq, root, children)
     if seq.luma:
         wait("reload", lambda: seq.checkpoint(profile, "restored"), "native checkpoint")
     require(not seq.error, seq.error)
     require(seq.loaded == list(range(8)) + ([0] if seq.luma else []), "Incomplete sequence")
-    result.update(seq.opening_times())
+    if typing is None:
+        result.update(seq.opening_times())
     if seq.switch_test:
         timings = json.loads((profile / "benchmark-switches.json").read_bytes())
         require(len(timings) == 14 and all(0 < t < 39000 for t in timings), "Switch durations")
@@ -262,7 +289,11 @@ def measure(seq, root, folder, children):
     return result
 
 
-def luma_flags(browser, reduce_background):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False):
+    if typing is not None:
+        if browser != "luma" or typing not in ("cold", "warm") or reduce_background or switch_test:
+            raise ValueError("Use cold or warm typing alone in the Luma memory workload")
+        return ["--benchmark-memory", "--benchmark-typing-warm" if typing == "warm" else "--benchmark-typing"]
     if browser != "luma":
         if reduce_background:
             raise ValueError("Reduced background memory is a Luma-only experiment")
@@ -289,8 +320,26 @@ def native_tab_phases(rows, ids):
     return result
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False):
-    flags = luma_flags(browser, reduce_background)
+def typed_tab_times(profile, ids, mode):
+    """Require seven timed submissions to the same tabs observed at the native checkpoints."""
+    try:
+        trace = json.loads((profile / "benchmark-typing.json").read_bytes())
+    except (OSError, ValueError):
+        raise RuntimeError("Missing or invalid typing trace") from None
+    require(isinstance(trace, dict) and set(trace) == {"times", "delays", "ids", "prepared"} and
+            all(isinstance(v, list) and len(v) == 7 for v in trace.values()), "Typing trace shape")
+    require(len(ids) == 8 and all(type(i) is int and 0 < i < 2**53 for i in ids + trace["ids"]) and
+            len(set(ids)) == 8 and trace["ids"] == ids[1:], "Typed tab identity or order changed")
+    require(all(type(t) in (int, float) and 0 < t < 39000 for t in trace["times"]), "Typing durations")
+    require(all(type(t) in (int, float) and 250 <= t < 5000 for t in trace["delays"]), "Draft delays")
+    require(all(type(p) is bool for p in trace["prepared"]) and
+            (mode == "warm" or not any(trace["prepared"])), "Unexpected controller preparation")
+    return dict(typing_ms=trace["times"], draft_ms=trace["delays"],
+                typed_ids=trace["ids"], prepared=trace["prepared"])
+
+
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None):
+    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test)
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser, switch_test)
@@ -313,7 +362,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False):
             root = psutil.Process(process.pid)
             Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
-                result = measure(seq, root, folder, children)
+                result = measure(seq, root, folder, children, typing=typing)
                 try:
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"
@@ -330,8 +379,11 @@ def run(browser, exe, *, reduce_background=False, switch_test=False):
                 time.sleep(0.6)
             require(not seq.error, seq.error)
             require(not psutil.wait_procs(list(children), timeout=10)[1], "Children survived shutdown")
-            trace = Path(folder) / f"LumaCheck-{root.pid}" / "benchmark-open-tabs.json"
-            if seq.luma and trace.is_file():
+            profile = Path(folder) / f"LumaCheck-{root.pid}"
+            trace = profile / "benchmark-open-tabs.json"
+            if typing is not None:
+                result.update(typed_tab_times(profile, seq.ids, typing))
+            elif seq.luma and trace.is_file():
                 result["native_tab_phases_ms"] = native_tab_phases(json.loads(trace.read_bytes()), seq.ids)
             return result
 

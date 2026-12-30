@@ -6,13 +6,25 @@ use std::ffi::OsString;
 const LINKS: &[usize] = &[0, 1, 2, 3, 4, 5, 6, 7, 8];
 const TRAVERSAL: &[usize] = &[0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4];
 
-/// Validate dedicated traversal and low-memory runs before choosing a profile path.
+/// Validate dedicated benchmark runs before choosing a profile path.
 /// Other modes keep their existing --self-test behavior.
 pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static str> {
+    launch_options(args).map(|(test, _)| test)
+}
+
+#[cfg(windows)]
+pub(crate) fn typing_mode() -> Option<bool> {
+    launch_options(std::env::args_os().skip(1)).ok()?.1
+}
+
+fn launch_options(
+    args: impl Iterator<Item = OsString>,
+) -> Result<(bool, Option<bool>), &'static str> {
     let mut test = false;
     let mut traversal = false;
     let mut memory = false;
     let mut low = false;
+    let mut typing = None;
     let mut port = false;
     let mut count = 0;
     for arg in args {
@@ -25,6 +37,14 @@ pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static 
             memory = true;
         } else if arg == "--benchmark-memory-low" {
             low = true;
+        } else if arg == "--benchmark-typing" || arg == "--benchmark-typing-warm" {
+            typing = Some(arg == "--benchmark-typing-warm");
+        } else if arg.as_encoded_bytes().starts_with(b"--benchmark-typing=")
+            || arg
+                .as_encoded_bytes()
+                .starts_with(b"--benchmark-typing-warm=")
+        {
+            return Err("Typing measurement takes no argument");
         } else if let Some(s) = arg.to_str() {
             if s.starts_with("--benchmark-memory-low=") {
                 return Err("Low memory mode takes no argument");
@@ -43,7 +63,10 @@ pub fn self_test(args: impl Iterator<Item = OsString>) -> Result<bool, &'static 
     if low && !(test && port && memory && count == 4) {
         return Err("Low memory measurement requires an isolated memory test");
     }
-    Ok(test)
+    if typing.is_some() && !(test && port && memory && count == 4) {
+        return Err("Typing measurement requires an isolated memory test");
+    }
+    Ok((test, typing))
 }
 
 #[derive(Default)]
@@ -159,6 +182,63 @@ mod tests {
         assert!(launch(&[test, memory, low]).is_err());
         assert!(launch(&[test, port, memory, low, low]).is_err());
         assert!(launch(&["--benchmark-memory-low=on"]).is_err());
+    }
+
+    #[test]
+    fn typing_requires_exactly_one_mode_and_an_isolated_memory_test() {
+        let launch = |args: &[&str]| launch_options(args.iter().copied().map(OsString::from));
+        let test = "--self-test";
+        let port = "--benchmark-port=45678";
+        let memory = "--benchmark-memory";
+        let cold = "--benchmark-typing";
+        let warm = "--benchmark-typing-warm";
+        assert_eq!(launch(&[]), Ok((false, None)));
+        assert_eq!(launch(&[test, port, memory]), Ok((true, None)));
+        for (mode, expected) in [(cold, false), (warm, true)] {
+            assert_eq!(
+                launch(&[test, port, memory, mode]),
+                Ok((true, Some(expected)))
+            );
+            assert_eq!(
+                launch(&[mode, memory, test, port]),
+                Ok((true, Some(expected)))
+            );
+            for args in [
+                vec![mode],
+                vec![port, memory, mode],
+                vec![test, port, mode],
+                vec![test, memory, mode],
+                vec![test, memory, mode, "--benchmark-port=1023"],
+                vec![test, memory, mode, "--benchmark-port=65536"],
+                vec![test, memory, mode, "--benchmark-port=invalid"],
+                vec![test, port, mode, mode],
+            ] {
+                assert!(launch(&args).is_err(), "Accepted {args:?}");
+            }
+            for extra in [
+                test,
+                port,
+                memory,
+                cold,
+                warm,
+                "--benchmark-memory-low",
+                "--benchmark-traversal",
+                "--benchmark-visits",
+                "--benchmark-slot=0123456789abcdef",
+                "--online-test",
+                "extra",
+            ] {
+                assert!(
+                    launch(&[mode, test, port, memory, extra]).is_err(),
+                    "Accepted {extra}"
+                );
+            }
+            for value in ["", "on"] {
+                let invalid = format!("{mode}={value}");
+                assert!(launch(&[&invalid]).is_err());
+                assert!(launch(&[test, port, memory, &invalid]).is_err());
+            }
+        }
     }
 
     #[test]

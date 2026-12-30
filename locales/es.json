@@ -209,6 +209,8 @@
   "New tab shortcuts": "Accesos en pestañas nuevas",
   "Offer to save passwords": "Ofrecer guardar contraseñas",
   "Reduce background memory": "Ahorrar memoria en segundo plano",
+  "Prepare new tabs while typing": "Preparar las pestañas nuevas mientras escribes",
+  "Uses extra memory. Luma waits for Enter or a click before requesting a page.": "Usa memoria adicional. Luma espera a que pulses Intro o hagas clic antes de solicitar una página.",
   "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.": "WebView2 puede usar menos memoria para las pestañas inactivas sin cerrarlas. Volver a ellas puede tardar más.",
   "WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords.": "WebView2 guarda las contraseñas en tu perfil de Luma con tu permiso. Desactivar esta opción conserva las contraseñas guardadas.",
   "Browsing history": "Historial de navegación",
