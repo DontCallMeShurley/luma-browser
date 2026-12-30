@@ -60,6 +60,8 @@ Right-click the active tab and choose **Unload background tabs**, or choose **Un
 
 Open **Bookmarks** to search names, addresses and folder paths. **Show more bookmarks** reveals another 80 matches. Searches cover the entire library.
 
+Choose **Import HTML** for a UTF-8 Chrome or Netscape bookmarks export. Check the counts before confirming. Luma keeps your current bookmarks and skips exact duplicates, unsupported links and oversized entries. **Export HTML** writes all bookmarks to a new, unencrypted file. Keep it private. Both actions support up to 10,000 entries and 16 MiB.
+
 Use **Add bookmark** or the pencil next to an entry to set its name, address and folder. Choose an existing folder or create one on the bookmarks bar. An empty folder disappears when its last bookmark moves or gets removed.
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.

@@ -350,6 +350,7 @@ def check_launch_pair(report):
             "0.23.0": "345032404e58c8b1cf34dd1cbe48a5099d5a2a4dea8dd9bd48bd2141547a754a",
             "0.24.0": "23e829ca7d1bcb465e0d81b6a8df953017566725a9fbd43a9e3089aca1792984",
             "0.25.0": "f8f53a9887e32e2e430efd025a5a353d53a3a22e39255faa6bcd690c133cf085",
+            "0.26.0": "d5b9aa5c3942a3882017ab58f77ce2a05ccc6cbd0e34eb334103027a40a6b0ae",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -612,6 +613,36 @@ def check_tab_update_claims(message, scenarios):
                     "tab update gain")
 
 
+def check_bookmark_scope(report):
+    data = report["bookmark_scope"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "e8f63bbcc8582ada3aafe048c088586bbb5ed7e9"
+            and (data["pairs"], data["warmup_pairs"], data["size"], data["prefix"], data["query"])
+            == (6, 1, 5000, "@bookmarks ", "finances"), "address bar search comparison")
+    for key, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][key]
+        require(engine["host"] == host, "bookmark search platform")
+        validate_pairs(engine, ("search_ms",))
+        for row in engine["warmup"] + engine["samples"]:
+            inputs = row["input_ms"]
+            require(row["result_counts"] == [5000, 11, 9, 6, 4, 4, 2, 1]
+                    and len(inputs) == len(data["query"]) and all(0 <= t < math.inf for t in inputs)
+                    and math.isclose(sum(inputs), row["search_ms"], rel_tol=1e-12), "filtered result counts")
+    return data["engines"]["chromium"]["summary"]
+
+
+def check_scope_claims(message, section):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.25.0", "Chromium", "5,000", "@bookmarks finances")),
+            "address bar search scope")
+    before, after = (section[v]["search_ms"] for v in ("baseline", "candidate"))
+    a, b = before["median"], after["median"]
+    require(f"{a:.2f} → {b:.2f} ms" in intro, "address bar search timing")
+    if "× faster" in intro:
+        require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                "address bar search gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -628,7 +659,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -654,7 +685,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         tab_updates = check_tab_updates(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0"):
+    if version == "0.26.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        bookmark_scope = check_bookmark_scope(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -742,6 +777,8 @@ def main():
             check_search_claims(message, search)
         if version == "0.25.0":
             check_tab_update_claims(message, tab_updates)
+        if version == "0.26.0":
+            check_scope_claims(message, bookmark_scope)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

@@ -51,36 +51,13 @@ bash scripts/package-linux.sh
 
 Check the [workflow checklist](docs/feature-coverage.md) and [command index](docs/chromium-commands.md) when adding features. Update platform cells and link relevant code or tests. Run `python scripts/check-commands.py` from the repository root to verify the baseline offline. With full Git history, add `--evidence` to check the pinned files and line ranges.
 
-The optional offline tests use Python 3.11 or newer. The tab test checks pinned tabs, keyboard hints and whether the first and last tabs remain clickable in narrow windows. The downloads test checks progress, cancellation, reveal, localization and the list limit using synthetic events. The WebKit app self-test downloads a real loopback attachment to a temporary directory and verifies its contents without showing a dialog.
+Run a single UI check or timing comparison from the root of a full clone. The [Performance workflow](.github/workflows/performance.yml) lists all commands and their arguments. UI checks use synthetic data. The WebKit app test also saves a local attachment to a temporary directory.
 
 ~~~sh
 python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
-python bench/tab_scrolling.py
-python bench/tab_search.py
-python bench/scoped_search.py
-python bench/omnibox.py --pairs 6 --output omnibox.json
-python bench/large_tabs.py --pairs 6 --output large-tabs.json
-python bench/first_layout.py --pairs 6 --output first-layout.json
-python bench/restore_layout.py --pairs 6 --output restore-layout.json
-python bench/folder_rename.py
-python bench/tab_switch.py --pairs 6 --output tab-switch.json
-python bench/selection.py --pairs 6 --output selection.json
-python bench/downloads.py
-python bench/history_filters.py
-python bench/history_groups.py
-python bench/marked_tabs.py
-python bench/recent_tabs.py
-python bench/history_push.py --pairs 6 --output history-push.json
-python bench/folder_jump.py --pairs 6 --output folder-jump.json
-python bench/folder_search.py --pairs 6 --output folder-search.json
 python bench/tab_updates.py --pairs 6 --output tab-updates.json
-python bench/history_list.py --pairs 6 --output history-list.json
-python bench/history_delta.py --pairs 6 --output history-updates.json
-python bench/bookmark_edit.py
-python bench/bookmark_folder.py --pairs 6 --output folder-list.json
-python bench/bookmark_list.py --pairs 6 --output bookmark-list.json
 ~~~
 
 ## Releases

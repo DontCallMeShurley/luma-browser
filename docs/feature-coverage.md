@@ -60,7 +60,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | --- | --- | --- | --- | --- |
 | Add, show and remove bookmarks | Route | Route | Route | [Tests](../bench/bookmark_edit.py) cover duplicate URLs, editing, nested folders and stale tab lists. The [list benchmark](../bench/bookmark_list.py) checks filtering across batches. |
 | Manage bookmark folders | Partial | Partial | Partial | [Open](../bench/bookmark_folder.py) or [rename](../bench/folder_rename.py) nested folders, move entries or bookmark all tabs. Manual reordering is missing. |
-| Import and export bookmarks | Gap | Gap | Gap | Provide an explicit file picker and an import preview. |
+| Import and export bookmarks | Route | Route | Route | [HTML file transfer](../bench/bookmark_transfer.py) with preview and confirmation. [Parser tests](../src/bookmark_html.rs) cover limits, duplicate names and nested folders. |
 | History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
 | Filter history by date, site or visit group | Partial | Partial | Partial | [Group visits by hostname](../bench/history_groups.py) or [filter by date and site](../bench/history_filters.py). Topic grouping remains open. |
 | Clear history and recovery | Route | Route | Route | [Tests](../bench/history_filters.py) cover filtered deletion, cancellation and new visits during confirmation. |
