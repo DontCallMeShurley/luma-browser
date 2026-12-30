@@ -52,8 +52,14 @@ FIXTURE = """async ({host, count, updates, candidate}) => {
     expected.push(tabs[0]);
     return packet();
   });
+  // Both shells start with the same complete native New Tab snapshot. The
+  // current shell waits for the host instead of pre-rendering a placeholder.
+  receive({kind: "locale", locale: "en", labels: {}});
   receive({kind: "library", revision: 1, data: {stars: [], pins: [], history: [], engine: "Google",
     theme: "system", show_bar: false, show_pins: true, startup: "new", locale: "en", site_zoom: {}}});
+  receive({kind: "state", tabs: [{id: 1, title: "New tab", url: "", icon: "", pinned: false,
+    mute: false, busy: false, sleeping: false}], active: 1, home: true, back: false, forward: false,
+    max: false, full: false, recovery: 0, zoom: 100, reopen: false});
   await document.fonts.ready;
   await idle();
   const strip = document.querySelector("#tabs"), address = document.querySelector("#address");
