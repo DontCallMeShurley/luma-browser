@@ -859,15 +859,20 @@ function renderStrip(reveal = -1) {
 }
 function refreshTabs(selection, change) {
   if (dragging) return;
-  const active = state.active;
+  const active = state.active, append = change?.kind === "tabsAppended";
   let tabs = state.tabs, positions;
   if (collapsedGroups.size) {
     const group = groupedTabs.get(active);
     const expanded = group && (strip.active !== active || hiddenMember(active)) && collapsedGroups.delete(group.id);
-    if (selection && !expanded && strip.positions && strip.source === tabs) {
-      // Selection preserves the native order and the visible index.
+    if ((selection || append) && !expanded && strip.positions && strip.source === tabs) {
+      // Existing visible positions survive a selection or an append. Fresh
+      // IDs cannot belong to a collapsed group, so each new tab is visible.
       tabs = strip.tabs;
       positions = strip.positions;
+      if (append) for (const tab of change.added) {
+        positions.set(tab.id, tabs.length);
+        tabs.push(tab);
+      }
     } else if (collapsedGroups.size) {
       positions = new Map();
       tabs = tabs.filter(tab => {
@@ -914,13 +919,15 @@ function refreshTabs(selection, change) {
     }
     return switched;
   }
-  const edit = (change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
+  const edit = (append || change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
     !windowed && !strip?.windowed && strip?.tabs === tabs;
   strip = { tabs, active, count, selected, pinned, windowed, positions, source:state.tabs };
   if (edit) {
-    // The complete short strip is already in DOM order. Only one node
-    // enters or leaves, but every accessible row needs the new set size.
-    if (change.kind === "tabInserted") {
+    // The short strip is already in DOM order. Update its membership and
+    // the accessible set size without replacing unchanged nodes.
+    if (append) {
+      for (let i = count - change.added.length; i < count; i++) tablist.append(updateTab(tabs[i], i));
+    } else if (change.kind === "tabInserted") {
       const at = change.index;
       const row = updateTab(tabs[at], at);
       tablist.insertBefore(row, tablist.children[at] ?? null);
@@ -947,7 +954,9 @@ function refreshTabs(selection, change) {
   if (!edit) renderStrip(moved ? selected : -1);
   if (change && !switched && focus?.isConnected && tablist.contains(focus)) focus.focus({preventScroll:true});
   else if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
-  return resize && !windowed;
+  // An already compact strip stays compact as it grows. Preserve the user's
+  // scroll position instead of revealing an offscreen tab on a background append.
+  return resize && !windowed && !(append && !switched && tablist.classList.contains("tiny"));
 }
 function toolbarIcon(button, name) {
   if (button.currentIcon === name) return;
@@ -989,11 +998,15 @@ function resetSearchField(field, value = "") {
   field.value = value;
   field.shortcut = null;
 }
-function refreshToolbar() {
-  const t = current();
-  const max = $("#max"), reload = $("#reload"), back = $("#back"), forward = $("#forward"), home = $("#home");
+function updateMaximizeButton() {
+  const max = $("#max");
   toolbarIcon(max, state.max ? "restore" : "max");
   toolbarLabel(max, state.max ? tr("Restore") : tr("Maximize"));
+}
+function refreshToolbar() {
+  const t = current();
+  const reload = $("#reload"), back = $("#back"), forward = $("#forward"), home = $("#home");
+  updateMaximizeButton();
   if (state.home && hasState && hasLibrary && homeDirty) renderHome();
   if (home.hidden !== !state.home) home.hidden = !state.home;
   document.body.classList.toggle("browsing", !state.home);
@@ -2427,23 +2440,35 @@ function renameFolder(folder, count, revision) {
 }
 function confirmFolder(folder, count, revision) {
   if (!count) return;
-  const title = tr("Open folder?");
+  const title = tr("Open folder?"), id = state.active, tabsRevision = state.revision;
   const loading = count === 1 ? tr("The page loads in a new tab.") :
     tr("The first tab loads now. Other tabs load when selected.");
   show("confirmFolder", `<div role="dialog" aria-label="${esc(title)}" aria-describedby="folderPath folderSummary">` +
     heading(title) + `<p id="folderPath" dir="auto">${esc(pathOf(folder))}</p>` +
-    `<p id="folderSummary">${esc(tr("Tabs to open"))} <strong id="folderCount">${count}</strong><br>${esc(loading)}</p>` +
+    `<p id="folderSummary">${esc(tr("Tabs to open"))} <strong id="folderCount">${count}</strong><br><span id="folderLoading" aria-live="polite">${esc(loading)}</span></p>` +
+    `<label class="switch">${esc(tr("Open in background"))}<input id="folderBackground" type="checkbox"></label>` +
     `<div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
     `<button class="primary" id="confirmFolder">${esc(tr("Open all"))}</button></div></div>`,
     { width: 402 });
   $("#panel .actions [data-action=hide]").focus();
-  $("#confirmFolder").onclick = () => {
+  const background = $("#folderBackground"), button = $("#confirmFolder");
+  background.onchange = () => {
+    if (background.isConnected) $("#folderLoading").textContent = background.checked ?
+      tr("Stay on this tab. Pages load when selected.") : loading;
+  };
+  button.onclick = () => {
+    if (!button.isConnected) return;
+    const stay = background.checked;
     hide();
     if (!Number.isSafeInteger(revision) || revision <= 0) return notify(tr("This folder no longer exists"));
-    const payload = {revision, folder, count};
-    if (new TextEncoder().encode(JSON.stringify({cmd: "openFolder", ...payload})).length >= 32768)
+    if (stay && revision !== libraryRevision) return notify(tr("Bookmarks changed. Choose the folder again."));
+    if (stay && (id !== state.active || tabsRevision !== state.revision))
+      return notify(tr("Tabs changed. Choose the folder again."));
+    const cmd = stay ? "openFolderBackground" : "openFolder";
+    const payload = stay ? {id, revision, folder, count} : {revision, folder, count};
+    if (new TextEncoder().encode(JSON.stringify({cmd, ...payload})).length >= 32768)
       return notify(tr("This folder path is too long to open"));
-    send("openFolder", payload);
+    send(cmd, payload);
   };
 }
 function markedPage(tab) {
@@ -3127,7 +3152,7 @@ function pinEditor(index) {
   $("#pname").focus();
 }
 function go(url, other = false) {
-  if (!url.trim() || localScope(url)) return;
+  if (!url.trim() || panelAddress(url) || localScope(url)) return;
   const keyword = siteKeyword(url);
   if (keyword && (siteEntries().some(site => site?.keyword === keyword) ||
       [addr, query].some(field => field.shortcut?.keyword === keyword && field.value === url))) return;
@@ -3713,7 +3738,26 @@ function downloads() {
   $("#downloadsPanel h3 button").focus({preventScroll:true});
   bounds();
 }
+function focusBrowserControl(cmd) {
+  // Don't discard a form or bypass a confirmation to change focus.
+  if (panel && !["suggest", "scope", "sitePreview", "menu"].includes(panel)) {
+    if (!pop.contains(document.activeElement))
+      pop.querySelector("input:enabled, button:enabled")?.focus();
+    return;
+  }
+  if (panel) hide();
+  if (cmd === "focusToolbar") {
+    $$("nav button:enabled").find(node => node.getClientRects().length)?.focus();
+  } else if (cmd === "focusMenu") {
+    $("#menu").focus();
+  } else if (state.home) {
+    query.focus();
+  } else if (hasState && !current().sleeping) {
+    send("focusPage", {id:state.active});
+  }
+}
 function action(cmd, id) {
+  if (cmd === "focusToolbar" || cmd === "focusMenu" || cmd === "focusContent") return focusBrowserControl(cmd);
   if (cmd === "sharePage") return sharePage(panel === "site" ? $("#site") : $("#menu"));
   if (panel === "downloads") {
     if (cmd === "clearDownloads") {
@@ -3939,7 +3983,7 @@ function clearScope() {
     scopeView.input.removeAttribute(name);
   scopeView = null;
 }
-function scopedLinks({kind, term}, scan = null) {
+function scopedLinks({kind, term}, scan = null, refresh = false) {
   if (kind === "reading") {
     // Reuse validated entries only while typing against the same snapshot.
     // A submission has no scan and always rechecks the live list.
@@ -3955,8 +3999,8 @@ function scopedLinks({kind, term}, scan = null) {
   // Recheck submissions independently, including the URL safety checks.
   // Compact tab edits mutate this array in place. Its revision changes for
   // every insertion, move, update and close, but not for a simple selection.
-  const revision = tabs ? state.revision : null;
-  const previous = scan && scopeView?.kind === kind && scopeView.scan;
+  const revision = tabs ? state.revision : stars ? libraryRevision : historyRevision;
+  const previous = scan && (tabs || !refresh) && scopeView?.kind === kind && scopeView.scan;
   let last, prefixes;
   if (previous && previous.source === source && previous.revision === revision && previous.labels === translations) {
     // Keep a short trail for Backspace. Copy indices only, never a chain
@@ -3964,19 +4008,29 @@ function scopedLinks({kind, term}, scan = null) {
     prefixes = previous.prefixes;
     last = previous;
     while (last && !q.startsWith(last.q)) last = prefixes?.pop();
-    if (last && tabs && source.length >= 128 && last.q.length < q.length && last.q.length <= 128) {
+    if (last && source.length >= 128 && last.q.length < q.length && last.q.length <= 128) {
       prefixes ??= [];
       if (prefixes.length === 12) prefixes.shift();
       prefixes.push({q:last.q, hits:last.hits, next:last.next});
     }
   }
   if (scan) Object.assign(scan, {source, revision, labels: translations, q, hits: [], next: source.length, prefixes});
-  const links = [];
+  // Translate each bookmark root once per scan, without indexing the whole library.
+  const roots = stars && new Map(), links = [];
   let cursor = last?.next ?? 0, hit = 0;
   while ((last && hit < last.hits.length) || cursor < source.length) {
     const index = last && hit < last.hits.length ? last.hits[hit++] : cursor++;
     const link = source[index];
-    const path = stars ? pathOf(link) : "";
+    let path = "";
+    if (stars) {
+      const group = link.group || "bookmark_bar";
+      path = roots.get(group);
+      if (path === undefined) {
+        path = pathOf({group});
+        if (roots.size < 3) roots.set(group, path);
+      }
+      if (link.folders?.length) path += " / " + link.folders.join(" / ");
+    }
     if (q && ![link.title, link.url, path].join(" ").toLowerCase().includes(q)) continue;
     if (tabs) {
       if (!Number.isSafeInteger(link.id) || link.id <= 0) continue;
@@ -4049,12 +4103,36 @@ function chooseScope(view, index, follow) {
 function showScope(input, {kind, term}, previous = null) {
   const tabs = kind === "tabs", stars = kind === "bookmarks", reading = kind === "reading";
   const picker = kind === "picker", choice = scopeChoices.find(item => item.id === kind);
-  const scan = tabs || stars || reading ? {} : null;
-  const items = picker ? scopeChoices : scopedLinks({kind, term}, scan);
+  const scan = picker ? null : {};
+  const items = picker ? scopeChoices : scopedLinks({kind, term}, scan, !!previous);
   const more = !picker && items.length > 6;
   if (more) items.pop();
   const view = { input, kind, term, items, more, scan, raw: input.value, active: state.active,
     index: -1, lost: previous?.lost || false };
+  const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
+  if (stars || kind === "history") {
+    const prior = scopeView, anchor = prior?.anchor;
+    Object.assign(view, {anchor:r, width:innerWidth, height:innerHeight});
+    // Reuse only during edits. Snapshot refreshes rebuild and reconcile the
+    // highlighted destination below, including its full bookmark path.
+    if (!previous && prior?.kind === kind && prior.input === input && prior.active === view.active &&
+        prior.scan.source === scan.source && prior.scan.revision === scan.revision && prior.scan.labels === translations &&
+        prior.width === innerWidth && prior.height === innerHeight && anchor.left === r.left &&
+        anchor.width === r.width && anchor.bottom === r.bottom && prior.more === more &&
+        prior.items.length === items.length && items.every((item, i) =>
+          sameDestination(item, prior.items[i]) && item.title === prior.items[i].title)) {
+      pop.firstElementChild.scrollTop = 0;
+      if (prior.index >= 0) {
+        const chosen = $("#scopeResults").children[prior.index];
+        chosen.classList.remove("chosen");
+        chosen.setAttribute("aria-selected", "false");
+        input.removeAttribute("aria-activedescendant");
+      }
+      // Click handlers capture this object. Keep their query and More action current.
+      Object.assign(prior, view);
+      return;
+    }
+  }
   const label = picker ? tr("Search in Luma") : tr(choice.title);
   const empty = tabs ? tr("No matching tabs") : stars ? tr("No matching bookmarks") :
     reading ? tr("No matching reading list entries") : tr("No matching history entries");
@@ -4068,7 +4146,6 @@ function showScope(input, {kind, term}, previous = null) {
     return `<button ${attrs} ${target}>` + icon(choice.glyph) +
       `<span class="ellipsis">${esc(item.title)}<small>${esc(detail)}</small></span></button>`;
   }).join("");
-  const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   const space = Math.max(72, innerHeight - r.bottom - 30);
   const compact = picker && input === query && space < 172 && r.width >= 380;
   show("scope", `<div id="scopeBox"${compact ? ' class="compactPicker"' : ""} style="max-height:${space}px"><div id="scopeLabel">${esc(label)}</div>` +
@@ -4149,8 +4226,71 @@ function showSitePreview(input, site) {
     send("siteSearch", {keyword, template, query:term, other});
   };
 }
+// Only typed input may open a local panel. Never interpret the text as an
+// arbitrary command, and never send a misspelled internal address to search.
+const localPanels = [
+  ["settings", "Settings", "settings", "settings"],
+  ["bookmarks", "Bookmarks", "star", "stars"],
+  ["history", "History", "history", "history"],
+  ["tabs", "Search tabs", "tabs", "tabs"],
+  ["downloads", "Downloads", "download", "downloads"],
+  ["reading-list", "Reading list", "book", "readingList"],
+  ["about", "About Luma", "info", "about"],
+];
+function panelAddress(value) {
+  return /^\s*luma:/i.test(value);
+}
+function showLocalPanels(input) {
+  const raw = input.value, active = state.active;
+  const prefix = raw.trim().toLowerCase().replace(/^luma:\/{0,2}$/, "luma://");
+  const items = localPanels.filter(([name]) => {
+    const address = "luma://" + name;
+    return address.startsWith(prefix) || address + "/" === prefix;
+  });
+  const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
+  const rows = items.map(([name, label, glyph], i) =>
+    '<button class="row" id="localPanel' + i + '" role="option" aria-selected="false" tabindex="-1">' +
+    icon(glyph) + '<span class="ellipsis">' + esc(tr(label)) + '<small dir="ltr">luma://' + name +
+    '</small></span></button>').join("");
+  show("scope", '<div id="scopeBox" style="max-height:' + Math.max(72, innerHeight - r.bottom - 30) + 'px">' +
+    '<div id="scopeResults" role="listbox" aria-label="Luma" data-scope="internal">' + rows + '</div>' +
+    (items.length ? "" : '<p role="status">' + esc(tr("Address unavailable")) + '</p>') + '</div>',
+    {left:r.left, top:r.bottom + 3, width:r.width});
+  const results = $("#scopeResults");
+  const view = scopeView = {kind:"internal", input, raw, active, items, index:-1};
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "true");
+  input.setAttribute("aria-controls", results.id);
+  results.onmousedown = e => e.preventDefault();
+  results.onclick = e => {
+    e.stopPropagation();
+    const row = e.target.closest("[role=option]");
+    if (row) view.open([...results.children].indexOf(row));
+  };
+  view.open = index => {
+    if (!items[index] || scopeView !== view || !results.isConnected || state.active !== active ||
+        composingField === input || input.value !== raw) return;
+    resetSearchField(input, input === addr ? current().url || "" : "");
+    if (input === query) $("#qclear").hidden = true;
+    input.blur();
+    const cmd = items[index][3];
+    action(cmd);
+    if (cmd === "settings") $("#settingsSearch").focus();
+    if (cmd === "about") $("#panel [data-action=hide]").focus();
+  };
+}
 // Parse on every submission too. Escape can hide the popup without clearing the input.
 function scopeKey(input, key, other = false) {
+  if (panelAddress(input.value)) {
+    if (scopeView?.kind !== "internal" || scopeView.input !== input || scopeView.raw !== input.value ||
+        scopeView.active !== state.active) showLocalPanels(input);
+    if (key === "Enter") {
+      if (scopeView.index >= 0 || scopeView.items.length === 1) scopeView.open(Math.max(0, scopeView.index));
+    } else if (key === "ArrowDown") markScope(scopeView.index + 1);
+    else markScope(scopeView.index < 0 ? -1 : scopeView.index - 1);
+    return true;
+  }
   const scope = localScope(input.value);
   if (!scope) {
     const site = siteIntent(input);
@@ -4176,6 +4316,10 @@ function refreshSuggestions(change) {
   if (scopeView) {
     const view = scopeView;
     if (view.input.value !== view.raw || view.active !== state.active) return hide();
+    if (view.kind === "internal") {
+      if (change === "locale") showLocalPanels(view.input);
+      return;
+    }
     if (view.kind === "site") {
       if (change === "library" || change === "locale") showSitePreview(view.input, siteIntent(view.input));
       return;
@@ -4252,6 +4396,10 @@ function drawSuggestions(input, rows, prior) {
   for (let i = pop.childElementCount; i < count; ++i) pop.append(pool[i]);
 }
 function suggestions(input) {
+  if (panelAddress(input.value)) {
+    input.shortcut = null;
+    return showLocalPanels(input);
+  }
   const scope = localScope(input.value);
   const site = siteIntent(input);
   if (scope) return showScope(input, scope);
@@ -4337,7 +4485,7 @@ function blankTab() {
 function prepareInput(field, composing) {
   if (!isWindows || db.prepare_new_tabs !== true || document.activeElement !== field) return;
   const text = field.value.trimStart();
-  if (!text || text.startsWith("@") || !blankTab()) return cancelPreparation(field);
+  if (!text || text.startsWith("@") || panelAddress(text) || !blankTab()) return cancelPreparation(field);
   if (preparation || composing || composingField === field) return;
   preparation = { id: state.active, field };
   send("preparePage", { id: state.active });
@@ -4714,6 +4862,24 @@ function validTabRow(tab) {
     typeof tab.url === "string" && typeof tab.title === "string" && typeof tab.icon === "string" &&
     typeof tab.busy === "boolean" && typeof tab.sleeping === "boolean" && typeof tab.mute === "boolean";
 }
+function validTabAppend(m) {
+  const {index, count, added} = m;
+  // All eleven shared fields have been checked. Only these three batch
+  // fields are allowed, and no live index changes until every row passes.
+  if (Object.keys(m).length !== 14 || index !== state.tabs.length || !index || !Array.isArray(added) ||
+      !added.length || count !== index + added.length || count > 0xffffffff) return false;
+  // The native hosts allocate IDs in ascending order within a folder.
+  // Only pre-existing IDs need a lookup, even for thousands of new rows.
+  const existing = tabPositions || new Set(state.tabs.map(tab => tab.id));
+  let previous = 0;
+  for (let i = 0; i < added.length; i++) {
+    const tab = added[i], loading = i === 0 && m.active !== state.active;
+    if (!validTabRow(tab) || tab.pinned || tab.busy !== loading || tab.sleeping === loading ||
+        tab.id <= previous || existing.has(tab.id) || !/^https?:\/\/[^/?#@\\\s]+(?:[/?#]|$)/.test(tab.url)) return false;
+    previous = tab.id;
+  }
+  return true;
+}
 function validCompactState(m) {
   if (!hasState || !Number.isSafeInteger(m.revision) || m.revision <= 0 ||
       "tabs" in m || !Number.isSafeInteger(state.revision) || state.revision <= 0 ||
@@ -4726,7 +4892,11 @@ function validCompactState(m) {
   if (m.revision !== state.revision + (m.kind === "selection" ? 0 : 1)) return false;
   const tabs = state.tabs;
   let active = tabs[tabIndex(m.active)];
-  if (m.kind === "tabInserted" || m.kind === "tabRemoved") {
+  if (m.kind === "tabsAppended") {
+    if (!validTabAppend(m)) return false;
+    if (m.active !== state.active) active = m.added[0];
+  } else if ("added" in m) return false;
+  else if (m.kind === "tabInserted" || m.kind === "tabRemoved") {
     const {index, count, id, tab} = m, insert = m.kind === "tabInserted";
     if (count !== tabs.length + (insert ? 1 : -1) || count < 1 ||
         !Number.isSafeInteger(index) || index < 0 || index >= (insert ? count : tabs.length) ||
@@ -4763,9 +4933,19 @@ function validCompactState(m) {
   return active?.id === m.active && !active.sleeping && m.home === (active.url === "");
 }
 function receive(m) {
+  if (m.kind === "windowMode") {
+    // Window geometry never changes the tab list, its revision or the address draft.
+    if (!isWindows || !hasState || typeof m.max !== "boolean" || typeof m.full !== "boolean") return;
+    state.full = m.full;
+    if (state.max !== m.max) {
+      state.max = m.max;
+      updateMaximizeButton();
+    }
+    return;
+  }
   const selection = m.kind === "selection", update = m.kind === "tabUpdated", move = m.kind === "tabMoved";
-  const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved";
-  const compact = selection || update || move || insert || remove;
+  const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved", append = m.kind === "tabsAppended";
+  const compact = selection || update || move || insert || remove || append;
   if (compact && !validCompactState(m)) {
     if (panel === "sharePage" || panel === "site") hide();
     return send("syncTabs");
@@ -4830,14 +5010,17 @@ function receive(m) {
     }
     if (panel === "suggest" && m.active !== state.active) hide();
     if (compact) {
-      const {index, tab, from, to, id, target, count, ...next} = m;
+      const {index, tab, from, to, id, target, count, added, ...next} = m;
       next.kind = "state";
       next.tabs = state.tabs;
       // Keep a dragged strip frozen even if scrolling renders more rows.
       if (!selection && dragging && strip?.tabs === next.tabs) strip.tabs = next.tabs.slice();
       if (update) next.tabs[index] = tab;
-      if (insert || remove) {
-        if (insert) next.tabs.splice(index, 0, tab);
+      if (append || insert || remove) {
+        if (append) {
+          // Large folders can exceed the engine's argument limit for push(...added).
+          for (const row of added) next.tabs.push(row);
+        } else if (insert) next.tabs.splice(index, 0, tab);
         else {
           next.tabs.splice(index, 1);
           tabPositions?.delete(id);

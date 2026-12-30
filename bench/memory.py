@@ -38,7 +38,11 @@ METHOD = (
     "one_to_eight_ms uses the server's monotonic clock from the first page's hold resuming "
     "after the one-tab samples, before its HTTP reply, through validation of the eighth "
     "page's loaded layout report. tab_layout_ms gives the seven cumulative offsets and "
-    "tab_step_ms the consecutive intervals, including loopback traffic. Luma's test shell "
+    "tab_step_ms the consecutive intervals, including loopback traffic. For each new tab, "
+    "tab_trace.get_ms is the cumulative offset at the validated page GET, before building "
+    "the response. before_get_ms and after_get_ms split each step at that point. visibility "
+    "records document visibility at each loaded report, separately from the later eight-tab check. "
+    "Luma's test shell "
     "opens each tab on a page-title signal. Chrome clicks a local noopener _blank link with "
     "popup blocking disabled in its isolated process. The interval excludes startup, later "
     "all-tab visibility checks and memory sampling. It does not measure native click or paint latency."
@@ -68,6 +72,8 @@ class Sequence:
         self.requested = 0
         self.loaded = []
         self.open_ticks = []
+        self.get_ticks = []
+        self.open_visibility = []
         self.verified = {stage: {} for stage in ("one", "eight", "finish")}
         self.eight_verified = Event()
         self.held = set()
@@ -82,11 +88,15 @@ class Sequence:
             self.open_ticks.append(start)
 
     def opening_times(self):
-        ticks = self.open_ticks
-        require(len(ticks) == 8, "Incomplete tab timings")
+        ticks, gets = self.open_ticks, self.get_ticks
+        require(len(ticks) == 8 and len(gets) == len(self.open_visibility) == 7, "Incomplete tab timings")
         elapsed = [(tick - ticks[0]) / 1_000_000 for tick in ticks[1:]]
         steps = [(end - start) / 1_000_000 for start, end in zip(ticks, ticks[1:])]
-        return dict(one_to_eight_ms=elapsed[-1], tab_layout_ms=elapsed, tab_step_ms=steps)
+        trace = dict(get_ms=[(tick - ticks[0]) / 1_000_000 for tick in gets],
+                     before_get_ms=[(get - start) / 1_000_000 for start, get in zip(ticks, gets)],
+                     after_get_ms=[(end - get) / 1_000_000 for get, end in zip(gets, ticks[1:])],
+                     visibility=self.open_visibility.copy())
+        return dict(one_to_eight_ms=elapsed[-1], tab_layout_ms=elapsed, tab_step_ms=steps, tab_trace=trace)
 
     def page(self, path):
         n = self.requested
@@ -96,6 +106,11 @@ class Sequence:
             require(self.open_ticks, "Navigation before one-tab release")
         require(n < 8 or (self.luma and restore), "Extra page")
         require(n == len(self.loaded) and path == PATHS[n % 8], "Unexpected page order")
+        if n and not restore:
+            tick = time.perf_counter_ns()
+            require(len(self.get_ticks) == n - 1 and len(self.open_ticks) == n and tick > self.open_ticks[-1],
+                    "Invalid tab GET timing")
+            self.get_ticks.append(tick)
         self.requested += 1
         config = dict(index=n % 8, token=self.token, chromeTest=not self.luma, restored=restore)
         config["switchTest"] = self.switch_test
@@ -111,8 +126,10 @@ class Sequence:
             require(self.requested == len(self.loaded) + 1 and i == len(self.loaded) % 8, "Load order")
             if i:  # Exclude the initial layout and Luma's separate restoration of index zero.
                 tick = time.perf_counter_ns()
-                require(len(self.open_ticks) == i and tick > self.open_ticks[-1], "Invalid tab timing")
+                require(len(self.open_ticks) == len(self.get_ticks) == i and tick > self.get_ticks[-1],
+                        "Invalid tab timing")
                 self.open_ticks.append(tick)
+                self.open_visibility.append(visible)
             self.loaded.append(i)
             return
         action, stage = path.split("/")

@@ -7,38 +7,18 @@ shell layout. Luma's internal timestamps start at Rust main and can overlap.
 import argparse
 from contextlib import ExitStack
 import json
-import math
 import os
 from pathlib import Path
 from statistics import median
-import time
-from unittest.mock import patch
 
 import compare
 
 
 def sample(name, exe, profile):
-    arrivals = []
-
-    class TraceHandler(compare.Handler):
-        def do_GET(self):
-            now = time.perf_counter()
-            if self.path == "/" and self.headers.get("Host") == self.server.host:
-                arrivals.append(((now - self.server.start) * 1000, self.server))
-            return super().do_GET()
-
-    # The stock runner constructs its own server. Scope the handler to one
-    # sequential run, preserving its command, profiles, checks and teardown.
-    with patch.object(compare, "Handler", TraceHandler):
-        row = compare.run(name, exe, profile)
-    if not arrivals:
-        raise ValueError("Missing root request")
-    first, server = min(arrivals, key=lambda item: item[0])
-    page = server.page_ms  # unrounded, on the same clock as the request
-    if not (0 < first <= page < math.inf and round(page, 1) == row["page_ms"] <= row["startup_ms"]):
-        raise ValueError("Invalid host timing order")
-    result = dict(host_since_launch_ms=dict(first_get=first, page_layout=page, startup=row["startup_ms"]),
-                  host_intervals_ms=dict(first_get_to_page=page-first))
+    row = compare.run(name, exe, profile)
+    first, tail = row["first_get_ms"], row["first_get_to_page_ms"]
+    result = dict(host_since_launch_ms=dict(first_get=first, page_layout=first + tail, startup=row["startup_ms"]),
+                  host_intervals_ms=dict(first_get_to_page=tail))
     if phases := row.get("phases_ms"):
         result["since_rust_main_ms"] = phases
         result["native_intervals_ms"] = {

@@ -24,7 +24,9 @@ try {
             $env:INCLUDE = "$msvc\include;$sdk\Include\$ver\ucrt;$sdk\Include\$ver\um;$sdk\Include\$ver\shared"
         }
     }
-    $env:CARGO_BUILD_JOBS = '2'
+    $env:CARGO_BUILD_JOBS = if ($env:GITHUB_ACTIONS -eq 'true') {
+        [Math]::Min(4, [Environment]::ProcessorCount)
+    } else { 2 }
     $env:CARGO_TARGET_DIR = Join-Path $toolsDir 'target'
     if($Package){
         $Test = $true

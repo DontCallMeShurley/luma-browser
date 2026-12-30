@@ -159,14 +159,14 @@ class MemoryTest(unittest.TestCase):
         self.seq = Sequence("luma")
         # Synthetic events can finish within one clock tick on a Windows VM.
         # Sequence tests use a deterministic clock. Timing tests override it.
-        clock = patch.object(memory.time, "perf_counter_ns", side_effect=range(0, 8000000, 1000000))
+        clock = patch.object(memory.time, "perf_counter_ns", side_effect=range(0, 15000000, 1000000))
         clock.start()
         self.addCleanup(clock.stop)
 
-    def load(self, i):
+    def load(self, i, visible=True):
         html = self.seq.page(PATHS[i])
         self.assertIn(self.seq.token.encode(), html)
-        self.seq.receive("loaded", layout(i))
+        self.seq.receive("loaded", layout(i, visible))
 
     def stage(self, stage, others):
         seq = self.seq
@@ -187,11 +187,11 @@ class MemoryTest(unittest.TestCase):
         if stage == "one":
             seq.start_opening()
 
-    def load_tabs(self):
+    def load_tabs(self, hidden=()):
         self.load(0)
         self.stage("one", 0)
         for i in range(1, 8):
-            self.load(i)
+            self.load(i, i not in hidden)
 
     def test_active_verification_waits_for_each_valid_background_report(self):
         self.seq = seq = Sequence("luma", switch_test=True)
@@ -244,9 +244,38 @@ class MemoryTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "one-tab release"):
             seq.start_opening()
 
+    def test_get_is_recorded_after_validation_and_before_generating_the_reply(self):
+        self.load(0)
+        self.stage("one", 0)
+        seq = self.seq
+        handler = object.__new__(memory.Handler)
+        handler.server = SimpleNamespace(host="fixture", seq=seq)
+        handler.headers, handler.path = {"Host": "other"}, PATHS[1]
+        handler.reply, handler.send_error = Mock(), Mock()
+        handler.do_GET()
+        handler.send_error.assert_called_once_with(403)
+        with self.assertRaisesRegex(RuntimeError, "page order"):
+            seq.page(PATHS[2])
+        self.assertEqual(seq.get_ticks, [])
+
+        def render(marker, config):
+            self.assertEqual(seq.get_ticks, [1_000_000])
+            self.assertEqual(json.loads(config)["index"], 1)
+            return "test"
+
+        handler.headers["Host"] = "fixture"
+        with patch.object(memory, "PAGE") as page:
+            page.replace.side_effect = render
+            handler.do_GET()
+        handler.reply.assert_called_once_with(b"test")
+        with self.assertRaisesRegex(RuntimeError, "page order"):
+            seq.page(PATHS[1])
+        self.assertEqual(seq.get_ticks, [1_000_000])
+
     def test_steps_use_same_clock_and_exclude_restoration_and_later_stages(self):
         offsets = [0, 12, 31, 48, 68, 95, 117, 140]
-        ticks = [(1 << 60) + us * 1000 for us in offsets]
+        gets = [4, 17, 37, 55, 78, 106, 129]
+        ticks = [(1 << 60) + us * 1000 for us in sorted(offsets + gets)]
         for browser, switches in [("chrome", False), ("luma", False), ("luma", True)]:
             self.seq = seq = Sequence(browser, switch_test=switches)
             with self.subTest(browser=browser, switches=switches), \
@@ -254,7 +283,7 @@ class MemoryTest(unittest.TestCase):
                     patch.object(memory, "snapshots", return_value={}) as snapshots, \
                     patch.object(seq, "checkpoint", return_value=True), \
                     patch.object(Path, "read_bytes", return_value=json.dumps([4] * 14).encode()):
-                self.load_tabs()
+                self.load_tabs(hidden=(2, 6))
                 self.stage("eight", 7)
                 self.stage("after", 0)
                 self.stage("finish", 0 if seq.luma else 7)
@@ -266,20 +295,36 @@ class MemoryTest(unittest.TestCase):
                 self.assertEqual(result["tab_step_ms"], [0.012, 0.019, 0.017, 0.020, 0.027, 0.022, 0.023])
                 self.assertEqual(result["one_to_eight_ms"], 0.14)
                 self.assertAlmostEqual(sum(result["tab_step_ms"]), result["one_to_eight_ms"])
+                trace = result["tab_trace"]
+                self.assertEqual(trace["get_ms"], [n / 1000 for n in gets])
+                self.assertEqual(trace["before_get_ms"], [0.004, 0.005, 0.006, 0.007, 0.010, 0.011, 0.012])
+                self.assertEqual(trace["after_get_ms"], [0.008, 0.014, 0.011, 0.013, 0.017, 0.011, 0.011])
+                self.assertEqual(trace["visibility"], ["visible", "hidden", "visible", "visible",
+                                                       "visible", "hidden", "visible"])
+                for i, step in enumerate(result["tab_step_ms"]):
+                    self.assertAlmostEqual(trace["before_get_ms"][i] + trace["after_get_ms"][i], step)
+                    self.assertAlmostEqual(trace["get_ms"][i] + trace["after_get_ms"][i], result["tab_layout_ms"][i])
                 self.assertEqual(result.get("switch_ms"), [4] * 14 if switches else None)
 
     def test_reject_missing_release_and_nonmonotone_or_incomplete_timings(self):
         self.load(0)
         with self.assertRaises(RuntimeError):
             self.seq.start_opening()
-        with patch.object(memory.time, "perf_counter_ns", return_value=100):
+        with patch.object(memory.time, "perf_counter_ns", side_effect=[100, 100, 103, 102, 103]):
             self.stage("one", 0)
+            with self.assertRaisesRegex(RuntimeError, "GET timing"):
+                self.seq.page(PATHS[1])
+            self.assertEqual(self.seq.get_ticks, [])
             self.seq.page(PATHS[1])
             with self.assertRaisesRegex(RuntimeError, "layout"):
                 self.seq.receive("loaded", dict(layout(1), rows=0))
-            with self.assertRaisesRegex(RuntimeError, "timing"):
-                self.seq.receive("loaded", layout(1))
+            with self.assertRaisesRegex(RuntimeError, "visibility"):
+                self.seq.receive("loaded", dict(layout(1), visibility="unknown"))
+            for _ in range(2):
+                with self.assertRaisesRegex(RuntimeError, "timing"):
+                    self.seq.receive("loaded", layout(1))
         self.assertEqual(self.seq.loaded, [0])
+        self.assertEqual(self.seq.open_visibility, [])
         with self.assertRaisesRegex(RuntimeError, "Incomplete tab timings"):
             self.seq.opening_times()
 

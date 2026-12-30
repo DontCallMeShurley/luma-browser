@@ -438,6 +438,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x52 if shift => "reloadBypass",
             0x52 => "reload",
             0x74 => "reloadBypass",
+            0x75 if !shift => "focusContent",
             0x46 if !shift => "find",
             0x50 if !shift => "print",
             0x48 => "history",
@@ -461,6 +462,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x27 => "forward",
             0x44 => "address",
             0x24 if !shift => "goHome",
+            0x54 if shift => "focusToolbar",
             _ => return None,
         }
     } else if !alt && !ctrl {
@@ -468,6 +470,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x74 if shift => "reloadBypass",
             0x74 => "reload",
             0x75 => "address",
+            0x79 if !shift => "focusMenu",
             0x7a => "fullscreen",
             _ => return None,
         }
@@ -529,7 +532,9 @@ impl View {
                         let mut key = 0;
                         a.VirtualKey(&mut key)?;
                         let down = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
-                        if key == u32::from(VK_HOME.0) && (down(VK_LWIN) || down(VK_RWIN)) {
+                        if matches!(key, 0x24 | 0x54 | 0x75 | 0x79)
+                            && (down(VK_LWIN) || down(VK_RWIN))
+                        {
                             return Ok(());
                         }
                         if let Some(cmd) =
@@ -1300,6 +1305,36 @@ mod test {
         first.update(new, || true);
         assert_eq!(first.0.get(), Some(new));
         assert_eq!(second.0.get(), Some(old));
+    }
+
+    #[test]
+    fn focus_shortcuts_preserve_context_menu_and_tab_commands() {
+        for ctrl in [false, true] {
+            for shift in [false, true] {
+                for alt in [false, true] {
+                    let key = |code| key_command(code, ctrl, shift, alt);
+                    assert_eq!(
+                        key(0x79),
+                        (!ctrl && !shift && !alt).then(|| json!({"cmd":"focusMenu"}))
+                    );
+                    assert_eq!(
+                        key(0x75),
+                        if !ctrl && !alt {
+                            Some(json!({"cmd":"address"}))
+                        } else {
+                            (ctrl && !shift && !alt).then(|| json!({"cmd":"focusContent"}))
+                        }
+                    );
+                    let shortcut = match (ctrl, shift, alt) {
+                        (true, true, false) => Some("reopen"),
+                        (true, false, false) => Some("new"),
+                        (false, true, true) => Some("focusToolbar"),
+                        _ => None,
+                    };
+                    assert_eq!(key(0x54), shortcut.map(|name| json!({"cmd":name})));
+                }
+            }
+        }
     }
 
     #[test]

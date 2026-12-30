@@ -318,7 +318,10 @@ impl App {
         let mode = if self.ready { mode } else { SyncMode::Full };
         let t = self.current();
         let update_title = match mode {
-            SyncMode::Move { .. } => false,
+            SyncMode::Move { .. }
+            | SyncMode::Append {
+                background: true, ..
+            } => false,
             SyncMode::Insert(index) => self.tabs.get(index).is_none_or(|tab| tab.id == self.active),
             _ => true,
         };
@@ -885,6 +888,7 @@ impl App {
             }
             "find" if !self.current().home => self.action("find"),
             "print" if !self.test && !self.current().home => native("print", self.active, ""),
+            "focusToolbar" | "focusMenu" | "focusContent" => return self.action(cmd),
             "focusPage" if !self.test && id == self.active && !self.current().home => {
                 native("focus", id, "");
                 return;
@@ -933,7 +937,11 @@ impl App {
             }
             "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu"
             | "downloads" | "bookmarkAll" => self.action(cmd),
-            "openFolder" => {
+            "openFolder" | "openFolderBackground" => {
+                let background = cmd == "openFolderBackground";
+                if background && (!self.ready || m["id"].as_u64() != Some(self.active)) {
+                    return;
+                }
                 let pages =
                     match crate::bookmarks::open_folder(&self.db.stars, self.revision.get(), &m) {
                         Ok(pages) => pages,
@@ -947,11 +955,20 @@ impl App {
                     tab.home = false;
                     tab.title = page.title;
                     tab.url = page.url;
-                    // The first page follows the ordinary successful-visit path.
-                    tab.resumable = tab.id != first && session::eligible(&tab.url, None);
+                    // Only the foreground page waits for a successful visit.
+                    tab.resumable =
+                        (background || tab.id != first) && session::eligible(&tab.url, None);
                     self.tabs.push(tab);
                 }
-                return self.select(first);
+                let mode = SyncMode::Append {
+                    index: n,
+                    background,
+                };
+                return if background {
+                    self.sync_with(mode)
+                } else {
+                    self.select_with(first, mode)
+                };
             }
             "chooseBookmarkFile"
             | "confirmBookmarkImport"
@@ -1393,6 +1410,33 @@ mod tests {
             .is_none());
         run();
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn focus_actions_route_through_the_shell_without_resending_tabs() {
+        let mut app = background_tabs();
+        app.ready = true;
+        app.test = false;
+        assert!(TEST_VIEWS
+            .with(|cell| cell.replace(Some(Vec::new())))
+            .is_none());
+        for cmd in ["focusToolbar", "focusMenu", "focusContent"] {
+            let sent = messages(|| app.command(json!({"cmd":cmd})));
+            assert_eq!(sent, [json!({"kind":"action","cmd":cmd})]);
+        }
+        app.command(json!({"cmd":"focusPage","id":2}));
+        app.command(json!({"cmd":"focusPage","id":3}));
+        app.tabs[2].home = true;
+        app.command(json!({"cmd":"focusPage","id":3}));
+        assert_eq!(
+            TEST_VIEWS.with(|cell| cell.take().unwrap()),
+            [
+                json!(["focus", 0, ""]),
+                json!(["focus", 0, ""]),
+                json!(["focus", 0, ""]),
+                json!(["focus", 3, ""]),
+            ]
+        );
     }
 
     #[test]
@@ -3016,7 +3060,11 @@ mod tests {
         app.start();
         let m = json!({"cmd":"openFolder","revision":app.revision.get(),"count":2,
             "folder":{"group":"bookmark_bar","folders":["Work"]}});
+        let mut background = m.clone();
+        background["cmd"] = json!("openFolderBackground");
+        background["id"] = json!(1);
         app.command(m.clone());
+        app.command(background.clone());
         assert_eq!(order(&app), [(1, false)]);
         assert_eq!(app.seq, 1);
 
@@ -3027,9 +3075,97 @@ mod tests {
         assert_eq!(app.revision.get(), 2);
         assert_eq!(app.db.stars.len(), 2);
         app.command(m);
+        app.command(background);
         assert_eq!(app.active, 1);
         assert_eq!(order(&app), [(1, false)]);
         assert_eq!(app.seq, 1);
+    }
+
+    #[test]
+    fn background_folder_requires_a_ready_shell_exact_active_id_and_count() {
+        let mut app = background_tabs();
+        let mut link = Link::new("Original", "https://example.org/a");
+        link.folders.push("Work".into());
+        app.db.stars = vec![link];
+        app.library();
+        let mut m = json!({"cmd":"openFolderBackground","revision":app.revision.get(),
+            "folder":{"group":"bookmark_bar","folders":["Work"]},"count":1,"id":3});
+        assert!(messages(|| app.command(m.clone())).is_empty());
+        app.ready = true;
+        for id in [json!(0), json!(2), json!(99), json!("3"), Value::Null] {
+            m["id"] = id;
+            assert!(messages(|| app.command(m.clone())).is_empty());
+        }
+        m.as_object_mut().unwrap().remove("id");
+        assert!(messages(|| app.command(m.clone())).is_empty());
+        m["id"] = json!(3);
+        m["count"] = json!(2);
+        let stale = messages(|| app.command(m));
+        assert_eq!(stale[0]["kind"], "notice");
+        assert_eq!((app.active, app.seq, app.tabs.len()), (3, 5, 5));
+    }
+
+    #[test]
+    fn background_folder_preserves_the_active_view_and_defers_every_load() {
+        for home in [false, true] {
+            let mut app = background_tabs();
+            app.ready = true;
+            app.panel = Some([10, 20, 300, 400]);
+            app.tabs[2].home = home;
+            let first = "https://example.org/a";
+            let second = "https://example.org/b?private";
+            let mut link = Link::new("One", first);
+            link.folders.push("Work".into());
+            let mut nested = Link::new("Two", second);
+            nested.folders = vec!["Work".into(), "Nested".into()];
+            app.db.stars = vec![link.clone(), nested, link];
+            app.library();
+            app.sync();
+            assert!(TEST_VIEWS
+                .with(|cell| cell.replace(Some(Vec::new())))
+                .is_none());
+            let sent = messages(|| {
+                app.command(json!({"cmd":"openFolderBackground","id":3,
+                "revision":app.revision.get(),"folder":{"group":"","folders":["Work"]},"count":3}))
+            });
+            assert_eq!(sent.len(), 1);
+            let delta = &sent[0];
+            assert_eq!(delta["kind"], "tabsAppended");
+            assert_eq!(delta["revision"], 2);
+            assert_eq!(delta["index"], 5);
+            assert_eq!(delta["count"], 8);
+            assert_eq!(delta["active"], 3);
+            assert_eq!(delta["home"], home);
+            assert!(delta.get("tabs").is_none());
+            assert_eq!(delta["added"].as_array().unwrap().len(), 3);
+            assert_eq!(app.panel, Some([10, 20, 300, 400]));
+            assert_eq!(app.active, 3);
+            assert!(app.current().loaded && app.current().forward);
+            for (i, url) in [first, second, first].into_iter().enumerate() {
+                let tab = &app.tabs[5 + i];
+                assert_eq!(tab.url, url);
+                assert!(!tab.home && !tab.pinned && !tab.loaded && !tab.busy);
+                assert_eq!(tab.resumable, i != 1);
+                assert_eq!(delta["added"][i]["id"], i + 6);
+                assert_eq!(delta["added"][i]["url"], url);
+                assert_eq!(delta["added"][i]["sleeping"], true);
+            }
+            assert!(TEST_VIEWS.with(|cell| cell.borrow().as_ref().unwrap().is_empty()));
+            let wake = messages(|| app.command(json!({"cmd":"select","id":7})));
+            assert_eq!(
+                TEST_VIEWS.with(|cell| cell.take().unwrap()),
+                [
+                    json!(["load", 7, second]),
+                    json!(["select", 7, ""]),
+                    json!(["focus", 7, ""])
+                ]
+            );
+            assert_eq!(wake[1]["kind"], "state");
+            assert_eq!(wake[1]["revision"], 3);
+            assert_eq!(wake[1]["active"], 7);
+            assert!(!app.tabs[5].loaded && app.tabs[6].loaded && !app.tabs[7].loaded);
+            assert!(app.db.history.is_empty());
+        }
     }
 
     #[test]
@@ -3052,7 +3188,24 @@ mod tests {
         let m = json!({"cmd":"openFolder","revision":app.revision.get(),"count":1500,
             "folder":{"group":"","folders":["Work"]}});
         assert!(m.to_string().len() < 32768);
-        app.command(m);
+        let before = messages(|| app.sync());
+        let sent = messages(|| app.command(m));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["kind"], "dismiss");
+        let delta = &sent[1];
+        assert_eq!(delta["kind"], "tabsAppended");
+        assert_eq!(
+            delta["revision"],
+            before[0]["revision"].as_u64().unwrap() + 1
+        );
+        assert_eq!(delta["active"], 3);
+        assert_eq!(delta["index"], 2);
+        assert_eq!(delta["count"], 1502);
+        assert_eq!(delta["added"].as_array().unwrap().len(), 1500);
+        assert_eq!(delta["added"][0]["busy"], true);
+        assert_eq!(delta["added"][0]["sleeping"], false);
+        assert_eq!(delta["added"][1499]["sleeping"], true);
+        assert!(delta.get("tabs").is_none());
 
         assert_eq!(app.tabs.len(), 1502);
         assert_eq!(order(&app)[..2], [(1, true), (2, false)]);

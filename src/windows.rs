@@ -57,6 +57,14 @@ fn post(e: Event) {
 fn post_from(e: Event, source: Option<ViewSource>) {
     let queued = QUEUE.with(|q| {
         let mut q = q.borrow_mut();
+        // WM_SIZE and WM_DPICHANGED can request the same layout together.
+        // Resize reads live geometry, so only adjacent frame requests can merge.
+        if matches!(
+            (&e, &source, q.back()),
+            (Event::Resize, None, Some((Event::Resize, None)))
+        ) {
+            return false;
+        }
         // Update reads the live title, URL, navigation state and zoom together.
         // Only an adjacent request from the same controller can reuse that read.
         if let (Event::Update(id), Some(view), Some((Event::Update(last), Some(previous)))) =
@@ -94,6 +102,32 @@ fn next_event() -> Option<Event> {
     }
     None
 }
+
+#[test]
+fn only_adjacent_frame_resizes_coalesce() {
+    for event in [
+        Event::Resize,
+        Event::Resize,
+        Event::Moved,
+        Event::Resize,
+        Event::Command(json!({"cmd":"syncTabs"})),
+        Event::Resize,
+        Event::Resize,
+        Event::Update(2),
+        Event::Resize,
+    ] {
+        post(event);
+    }
+    assert!(matches!(next_event(), Some(Event::Resize)));
+    assert!(matches!(next_event(), Some(Event::Moved)));
+    assert!(matches!(next_event(), Some(Event::Resize)));
+    assert!(matches!(next_event(), Some(Event::Command(m)) if m["cmd"] == "syncTabs"));
+    assert!(matches!(next_event(), Some(Event::Resize)));
+    assert!(matches!(next_event(), Some(Event::Update(2))));
+    assert!(matches!(next_event(), Some(Event::Resize)));
+    assert!(next_event().is_none());
+}
+
 fn trace(line: &str) {
     if std::env::args_os().any(|s| s == "--self-test")
         && !std::env::args_os().any(|s| s.to_string_lossy().starts_with("--benchmark-port="))

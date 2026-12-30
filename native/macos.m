@@ -891,6 +891,10 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(view, @"Stop Loading", @".", @"stop");
     item(view, @"Show Bookmarks Bar", @"B", @"toggleBar");
     [view addItem:NSMenuItem.separatorItem];
+    item(view, @"Focus Toolbar", @"", @"focusToolbar");
+    item(view, @"Focus Menu Button", @"", @"focusMenu");
+    item(view, @"Focus Page", @"", @"focusContent");
+    [view addItem:NSMenuItem.separatorItem];
     item(view, @"Actual Size", @"0", @"reset");
     item(view, @"Zoom In", @"+", @"in");
     item(view, @"Zoom Out", @"-", @"out");

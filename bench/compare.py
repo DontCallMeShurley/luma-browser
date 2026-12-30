@@ -137,9 +137,11 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        received = time.perf_counter()  # Dispatch after parsing the request headers.
         if self.headers.get("Host") != self.server.host:
             return self.send_error(403)
         if self.path == "/":
+            self.server.root_gets.append((received - self.server.start) * 1000)
             return self.reply(PAGE)
         if self.path == "/finish" and self.server.result:
             # Luma exits on navigation completion. Headless Chrome has one tab.
@@ -191,7 +193,7 @@ def measure(server, root, name, folder, slot=None):
     deadline = server.start + 35
     if not server.page_ready.wait(max(0, deadline - time.perf_counter())):
         raise TimeoutError(f"{name} did not report page layout")
-    startup = server.page_ms
+    page = startup = server.page_ms
     if name == "luma":
         # No polling during page startup. The marker is new for each launch.
         marker = Path(folder) / f"LumaCheck-{slot or root.pid}" / SHELL
@@ -206,7 +208,7 @@ def measure(server, root, name, folder, slot=None):
     result = server.result
     if result["state"] != 2331320849 or result["geometry"] != 31440:
         raise ValueError(f"{name} returned incorrect computation or layout")
-    values = [startup, server.page_ms, result["scriptMs"], result["domMs"]]
+    values = [startup, page, result["scriptMs"], result["domMs"]]
     if not all(math.isfinite(v) and v > 0 for v in values):
         raise ValueError(f"{name} returned invalid timings")
     time.sleep(0.5)
@@ -219,6 +221,13 @@ def measure(server, root, name, folder, slot=None):
     if not server.finished.wait(5):
         raise TimeoutError(f"{name} did not finish")
     sample = dict(zip(METRICS, (round(v, 1) for v in (*values, private)), strict=True))
+    # Request threads can finish out of order. Split the unrounded layout
+    # interval on the host clock, independent of Luma's shell readiness.
+    first = min(server.root_gets, default=0)
+    if not 0 < first <= page <= startup:
+        raise ValueError(f"{name} returned invalid first GET timing")
+    sample["first_get_ms"] = first
+    sample["first_get_to_page_ms"] = page - first
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
     sample["page_fcp_from_navigation_ms"] = result.get("fcpMs")
     return sample, tree[1:]
@@ -233,6 +242,7 @@ def run(name, exe, profile=None):
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"
+        server.root_gets = []
         server.page_ready, server.release = Event(), Event()
         server.loaded, server.measured, server.finished = Event(), Event(), Event()
         server.result = None
@@ -317,7 +327,7 @@ def main():
         parser.error("Provide both browser executables and a positive number of pairs")
     samples = compare(browsers, args.pairs, args.reuse_profiles)
     for name in browsers:
-        for metric in METRICS:
+        for metric in (*METRICS, "first_get_ms", "first_get_to_page_ms"):
             values = [s[metric] for s in samples if s["browser"] == name]
             print(f"{name} {metric}: {median(values):.2f} ({min(values)} to {max(values)})")
     if args.output:

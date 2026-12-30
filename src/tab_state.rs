@@ -29,8 +29,13 @@ pub enum SyncMode {
     Selection,
     /// One existing row changed. The active ID and tab order must be unchanged.
     Update(usize),
-    /// One new, active, unpinned tab in the final order.
+    /// One new unpinned tab in the final order.
     Insert(usize),
+    /// Folder pages appended after all existing tabs, in library order.
+    Append {
+        index: usize,
+        background: bool,
+    },
     /// A single close identified in the previous order.
     Remove {
         index: usize,
@@ -50,6 +55,10 @@ impl SyncMode {
             // Insertion and navigation in the active tab send the resulting
             // row, including any change to Home, loading or sleeping state.
             Self::Insert(_) | Self::Update(_) => self,
+            // Only a foreground folder selects a new, still-unloaded page.
+            Self::Append {
+                background: false, ..
+            } if !home && !loaded && !busy => self,
             Self::Selection | Self::Remove { .. } if home || (loaded && !busy) => self,
             _ => Self::Full,
         }
@@ -76,6 +85,13 @@ pub enum Payload<'a, T> {
         count: usize,
         index: usize,
         tab: Summary<'a>,
+    },
+    TabsAppended {
+        revision: u64,
+        index: usize,
+        count: usize,
+        #[serde(serialize_with = "rows")]
+        added: &'a [T],
     },
     TabRemoved {
         revision: u64,
@@ -131,6 +147,36 @@ impl TabRevision {
                         count: tabs.len(),
                         index,
                         tab,
+                    }
+                } else {
+                    Payload::State {
+                        revision: next,
+                        tabs,
+                    }
+                }
+            }
+            SyncMode::Append { index, background }
+                if next != 1 && index > 0 && index < tabs.len() =>
+            {
+                let added = &tabs[index..];
+                let mut previous = 0;
+                let valid = added.iter().enumerate().all(|(offset, row)| {
+                    let tab = row.describe();
+                    let loading = !background && offset == 0;
+                    let fresh = tab.id > previous;
+                    previous = tab.id;
+                    fresh
+                        && !tab.pinned
+                        && !tab.url.is_empty()
+                        && tab.busy == loading
+                        && tab.sleeping != loading
+                });
+                if valid {
+                    Payload::TabsAppended {
+                        revision: next,
+                        index,
+                        count: tabs.len(),
+                        added,
                     }
                 } else {
                     Payload::State {
@@ -450,6 +496,66 @@ mod tests {
         }
         revision.0.set((1 << 53) - 1);
         assert_eq!(update(remove, &tabs[1..])["kind"], "state");
+    }
+
+    #[test]
+    fn folder_append_sends_only_the_new_suffix_and_advances_once() {
+        let tabs = fixture(5002);
+        let revision = TabRevision::default();
+        let mode = SyncMode::Append {
+            index: 5000,
+            background: true,
+        };
+        let _ = revision.payload(SyncMode::Full, &tabs[..5000]);
+        let wire = encode(revision.payload(mode, &tabs));
+        assert!(wire.len() < 1024);
+        let appended: Value = serde_json::from_str(&wire).unwrap();
+        assert_eq!(
+            appended,
+            json!({
+                "kind":"tabsAppended","revision":2,"index":5000,"count":5002,
+                "added":[tabs[5000].describe(),tabs[5001].describe()],
+                "active":1,"home":false,"back":true,"forward":false,"max":true,
+                "full":false,"recovery":3,"zoom":125,"reopen":true
+            })
+        );
+        let selection = serde_json::to_value(revision.payload(SyncMode::Selection, &tabs)).unwrap();
+        assert_eq!(selection, json!({"kind":"selection","revision":2}));
+    }
+
+    #[test]
+    fn folder_append_needs_a_base_and_the_expected_page_states() {
+        let mut tabs = fixture(4);
+        let revision = TabRevision::default();
+        let send = |index, background, rows: &[Example]| {
+            let mode = SyncMode::Append { index, background };
+            serde_json::to_value(revision.payload(mode, rows)).unwrap()
+        };
+        assert_eq!(send(1, false, &tabs)["kind"], "state");
+        let _ = revision.payload(SyncMode::Full, &tabs[..1]);
+        assert_eq!(send(1, false, &tabs[..2])["kind"], "tabsAppended");
+        assert_eq!(send(2, true, &tabs[..3])["kind"], "tabsAppended");
+        for (index, background) in [
+            (0, true),
+            (4, true),
+            (usize::MAX, false),
+            (1, true),
+            (2, false),
+        ] {
+            assert_eq!(send(index, background, &tabs)["kind"], "state");
+        }
+        assert_eq!(send(0, true, &[])["kind"], "state");
+        revision.0.set((1 << 53) - 1);
+        let reset = send(2, true, &tabs);
+        assert_eq!(reset["kind"], "state");
+        assert_eq!(reset["revision"], 1);
+        for id in [0, 1, 2, 3] {
+            tabs[3].id = id;
+            assert_eq!(send(2, true, &tabs)["kind"], "state");
+        }
+        tabs[3].id = 4;
+        tabs[3].url.clear();
+        assert_eq!(send(2, true, &tabs)["kind"], "state");
     }
 
     #[test]

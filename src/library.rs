@@ -360,7 +360,8 @@ impl Library {
                 return Some(url);
             }
         }
-        if lower.starts_with("javascript:")
+        if lower.starts_with("luma:")
+            || lower.starts_with("javascript:")
             || lower.starts_with("data:")
             || lower.starts_with("file:")
             || lower.contains("://") && !s.contains(' ')
@@ -415,6 +416,8 @@ mod tests {
             "data:text/html,foo",
             "https://user:pwd@foo.com",
             "chrome://settings",
+            "luma:unknown",
+            " LUMA://settings?search=private text ",
             "",
         ] {
             assert_eq!(db.resolve_input(s), None)

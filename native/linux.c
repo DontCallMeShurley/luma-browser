@@ -813,6 +813,8 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
     guint key = gdk_keyval_to_lower(event->keyval);
     guint mods = event->state & gtk_accelerator_get_default_mod_mask();
     gboolean shift = (mods & GDK_SHIFT_MASK) != 0;
+    // GTK's default accelerator mask can omit the physical Super and AltGr bits.
+    gboolean super_or_altgr = (event->state & (GDK_MOD4_MASK | GDK_MOD5_MASK | GDK_SUPER_MASK)) != 0;
     mods &= ~GDK_SHIFT_MASK;
     if ((event->state & GDK_MOD5_MASK) && (key == GDK_KEY_r || key == GDK_KEY_F5))
         return FALSE; // Leave AltGr combinations to the input method.
@@ -825,6 +827,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_l: case GDK_KEY_k: case GDK_KEY_e: cmd = "address"; break;
         case GDK_KEY_r: cmd = shift ? "reloadBypass" : "reload"; break;
         case GDK_KEY_F5: cmd = "reloadBypass"; break;
+        case GDK_KEY_F6: if (!shift && !super_or_altgr) cmd = "focusContent"; break;
         case GDK_KEY_f: if (!shift) cmd = "find"; break;
         case GDK_KEY_p: if (!shift) cmd = "print"; break;
         case GDK_KEY_h: cmd = "history"; break;
@@ -863,6 +866,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_Left: cmd = "back"; break;
         case GDK_KEY_Right: cmd = "forward"; break;
         case GDK_KEY_d: cmd = "address"; break;
+        case GDK_KEY_t: if (shift && !super_or_altgr) cmd = "focusToolbar"; break;
         case GDK_KEY_Home:
             if (!shift && !(event->state & (GDK_MOD4_MASK | GDK_MOD5_MASK)))
                 cmd = "goHome";
@@ -872,6 +876,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         switch (key) {
         case GDK_KEY_F5: cmd = shift ? "reloadBypass" : "reload"; break;
         case GDK_KEY_F6: cmd = "address"; break;
+        case GDK_KEY_F10: if (!shift && !super_or_altgr) cmd = "focusMenu"; break;
         case GDK_KEY_F11: cmd = "fullscreen"; break;
         case GDK_KEY_Escape: if (app.fullscreen) cmd = "fullscreen"; break;
         }

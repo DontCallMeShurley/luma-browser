@@ -372,6 +372,51 @@ impl Tab {
         Link::new(self.name(), &self.url)
     }
 }
+
+// Every tab snapshot or delta carries these flags. A size-only notification
+// needs no tab revision and cannot establish the shell's initial state.
+#[derive(Default)]
+struct SentMode(Cell<Option<(bool, bool)>>);
+
+impl SentMode {
+    fn synced(&self, max: bool, full: bool) {
+        self.0.set(Some((max, full)));
+    }
+
+    fn change(&self, max: bool, full: bool) -> Option<Value> {
+        if self.0.get()? == (max, full) {
+            return None;
+        }
+        self.synced(max, full);
+        Some(json!({"kind":"windowMode","max":max,"full":full}))
+    }
+}
+
+#[test]
+fn window_mode_deltas_require_a_snapshot_and_follow_every_regular_sync() {
+    let sent = SentMode::default();
+    assert!(sent.change(false, false).is_none());
+    assert!(sent.change(true, false).is_none());
+    sent.synced(false, false);
+    assert!(sent.change(false, false).is_none());
+    for (max, full) in [(true, false), (true, true), (false, true), (false, false)] {
+        assert_eq!(
+            sent.change(max, full),
+            Some(json!({"kind":"windowMode","max":max,"full":full}))
+        );
+        assert!(sent.change(max, full).is_none());
+    }
+    // A tab sync can publish the new flags ahead of a queued resize.
+    sent.synced(true, false);
+    assert!(sent.change(true, false).is_none());
+    sent.synced(false, true);
+    assert!(sent.change(false, true).is_none());
+    assert_eq!(
+        sent.change(false, false),
+        Some(json!({"kind":"windowMode","max":false,"full":false}))
+    );
+}
+
 pub struct Browser {
     frame: Frame,
     find: find::PageFind,
@@ -387,6 +432,7 @@ pub struct Browser {
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
+    sent_mode: SentMode,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
     ready: bool,
@@ -471,6 +517,7 @@ impl Browser {
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
             tab_revision: TabRevision::default(),
+            sent_mode: SentMode::default(),
             dir: dir.to_path_buf(),
             rect: None,
             ready: false,
@@ -679,23 +726,43 @@ impl Browser {
             return;
         }
         let t = self.active();
-        if !matches!(mode, SyncMode::Move { .. })
-            && !matches!(mode, SyncMode::Update(i) | SyncMode::Insert(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
+        if !matches!(
+            mode,
+            SyncMode::Move { .. }
+                | SyncMode::Append {
+                    background: true,
+                    ..
+                }
+        ) && !matches!(mode, SyncMode::Update(i) | SyncMode::Insert(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
         {
             self.frame.set_caption(t.name());
         }
+        let max = IsZoomed(self.frame.hwnd).as_bool();
+        let full = self.frame.full();
         self.tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
             active: self.active,
             home: t.home,
             back: !t.home,
             forward: if t.home { !t.url.is_empty() } else { t.forward },
-            max: IsZoomed(self.frame.hwnd).as_bool(),
-            full: self.frame.full(),
+            max,
+            full,
             recovery: self.pending.as_ref().map_or(0, |s| s.urls.len()),
             zoom: (100.0 * t.zoom).round() as i32,
             reopen: !self.closed.is_empty(),
         });
+        self.sent_mode.synced(max, full);
+    }
+    unsafe fn sync_window_mode(&self) {
+        if !self.ready {
+            return;
+        }
+        if let Some(message) = self
+            .sent_mode
+            .change(IsZoomed(self.frame.hwnd).as_bool(), self.frame.full())
+        {
+            self.tell(message);
+        }
     }
     unsafe fn set_idle_timer(&mut self, enabled: bool) -> bool {
         if self.idle_timer == enabled {
@@ -736,22 +803,32 @@ impl Browser {
         }
         started
     }
-    unsafe fn resize(&self) {
+    // The native frame still owns DPI, regions and panel hit testing. Hidden
+    // pages receive their current bounds when they become visible again.
+    unsafe fn resize_bounds(&self) {
+        let active = self.active();
         let (bar, web) = self.frame.layout(
-            self.active().home,
+            active.home,
             self.rect,
             if self.db.show_bar { 120 } else { 88 },
         );
         if let Some(v) = &self.ui {
             v.set_bounds(bar);
+        }
+        if !active.home {
+            if let Some(v) = &active.view {
+                v.set_bounds(web);
+            }
+        }
+    }
+    unsafe fn resize(&self) {
+        self.resize_bounds();
+        if let Some(v) = &self.ui {
             v.set_visible(!self.frame.full());
         }
         for tab in &self.tabs {
             if let Some(v) = &tab.view {
                 let visible = tab.id == self.active && !tab.home;
-                if visible {
-                    v.set_bounds(web);
-                }
                 // Keep the live page, form state, scripts and network connections.
                 v.set_memory_target(self.db.reduce_background_memory && !visible);
                 v.set_visible(visible);
@@ -803,7 +880,7 @@ impl Browser {
         if self.frame.full() {
             self.frame.fullscreen(false);
             self.resize();
-            self.sync();
+            self.sync_window_mode();
         }
         if !self.testing {
             if let Some(v) = &self.ui {
@@ -1281,6 +1358,27 @@ impl Browser {
             "testFrame" if self.testing => {
                 self.tell(json!({"kind":"testFrame","ok":self.frame.single_titlebar()}))
             }
+            "testResize"
+                if self.testing
+                    && self.ready
+                    && self.benchmark_url.is_none()
+                    && !IsWindowVisible(self.frame.hwnd).as_bool()
+                    && !self.frame.full() =>
+            {
+                if let Some(wider) = m["wider"].as_bool() {
+                    let mut rect = RECT::default();
+                    GetWindowRect(self.frame.hwnd, &mut rect)?;
+                    SetWindowPos(
+                        self.frame.hwnd,
+                        None,
+                        0,
+                        0,
+                        rect.right - rect.left + if wider { 96 } else { -96 },
+                        rect.bottom - rect.top,
+                        SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+                    )?;
+                }
+            }
             "testRegion" if self.testing => {
                 use windows::Win32::Graphics::Gdi::*;
                 let region = CreateRectRgn(0, 0, 0, 0);
@@ -1364,7 +1462,7 @@ impl Browser {
             "fullscreen" if !self.active().home && !self.testing => {
                 self.frame.fullscreen(!self.frame.full());
                 self.resize();
-                self.sync()
+                self.sync_window_mode()
             }
             "panel" => {
                 let rect = serde_json::from_value::<[i32; 4]>(m["rect"].clone())
@@ -1372,7 +1470,7 @@ impl Browser {
                     .filter(|r| r.iter().all(|v| (-100..=32000).contains(v)));
                 if rect != self.rect {
                     self.rect = rect;
-                    self.resize();
+                    self.resize_bounds();
                 }
             }
             "language" => {
@@ -1684,9 +1782,8 @@ impl Browser {
                     }
                 }
             }
-            "address" | "history" | "stars" | "tabs" | "settings" | "bookmarkAll" => {
-                self.ui_cmd(name)
-            }
+            "address" | "history" | "stars" | "tabs" | "settings" | "bookmarkAll"
+            | "focusToolbar" | "focusMenu" | "focusContent" => self.ui_cmd(name),
             "downloads" => {
                 let view = if self.active().home {
                     self.ui.as_ref()
@@ -1716,7 +1813,11 @@ impl Browser {
                     self.sync_with(SyncMode::Insert(index));
                 }
             }
-            "openFolder" => {
+            "openFolder" | "openFolderBackground" => {
+                let background = name == "openFolderBackground";
+                if background && (!self.ready || m["id"].as_u64() != Some(self.active)) {
+                    return Ok(true);
+                }
                 let pages =
                     match crate::bookmarks::open_folder(&self.db.stars, self.revision.get(), &m) {
                         Ok(pages) => pages,
@@ -1725,6 +1826,7 @@ impl Browser {
                             return Ok(true);
                         }
                     };
+                let index = self.tabs.len();
                 let first = self.seq + 1;
                 self.tabs.reserve(pages.len());
                 for page in pages {
@@ -1733,12 +1835,17 @@ impl Browser {
                     tab.home = false;
                     tab.title = page.title;
                     tab.url = page.url;
-                    // The first page follows the ordinary successful-visit path.
-                    tab.resumable =
-                        tab.id != first && session::eligible(&tab.url, self.test_origin.as_deref());
+                    // Only the foreground page waits for a successful visit.
+                    tab.resumable = (background || tab.id != first)
+                        && session::eligible(&tab.url, self.test_origin.as_deref());
                     self.tabs.push(tab);
                 }
-                self.choose(first, true);
+                let mode = SyncMode::Append { index, background };
+                if background {
+                    self.sync_with(mode);
+                } else {
+                    self.choose_with(first, true, mode);
+                }
             }
             "chooseBookmarkFile"
             | "confirmBookmarkImport"
@@ -2046,8 +2153,8 @@ impl Browser {
             }
             Event::Timeout => (), // A timer message can already be queued when ready arrives.
             Event::Resize => {
-                self.resize();
-                self.sync();
+                self.resize_bounds();
+                self.sync_window_mode();
             }
             Event::Moved => {
                 for v in self
@@ -2231,7 +2338,7 @@ impl Browser {
             Event::FocusPage(id) if id == self.active && !self.find.on_tab(id) => {
                 self.tell(json!({"kind":"dismiss"}));
                 if self.rect.take().is_some() {
-                    self.resize();
+                    self.resize_bounds();
                 }
             }
             Event::Video(id, on) if id == self.active && !self.testing => {
@@ -2243,7 +2350,7 @@ impl Browser {
                     self.frame.fullscreen(false)
                 }
                 self.resize();
-                self.sync();
+                self.sync_window_mode();
             }
             Event::Icon(id) => {
                 if let Some(v) = self.index(id).and_then(|i| self.tabs[i].view.as_ref()) {

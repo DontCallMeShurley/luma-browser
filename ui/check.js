@@ -291,6 +291,22 @@ async function checkBookmarkEdits(wait, url) {
   $("#openFolder").click();
   if ($("#folderCount").textContent !== "2" || document.activeElement !== $("#panel .actions [data-action=hide]"))
     throw Error("Confirm opening the saved folder");
+  if ($("#folderBackground").checked) throw Error("Unexpected background default");
+  $("#folderBackground").click();
+  $("#confirmFolder").click();
+  await wait("open a folder without loading pages or switching tabs", () =>
+    !panel && state.tabs.length === before + 2 && state.active === original && current().url === url &&
+    state.tabs[before].url === url + "second" && state.tabs[before + 1].url === url &&
+    state.tabs.slice(before).every(tab => tab.sleeping && !tab.busy && !tab.pinned));
+  action("closeRight", priorIds.at(-1));
+  $("#confirmTabs").click();
+  await wait("close just the background folder", () => state.active === original &&
+    state.tabs.length === before && state.tabs.every((tab, i) => tab.id === priorIds[i]));
+  action("stars");
+  $("#chooseFolder").click();
+  $("#folderChoice").value = renamed.value;
+  $("#openFolder").click();
+  if ($("#folderBackground").checked) throw Error("Background option did not reset");
   $("#confirmFolder").click();
   await wait("open folder in order with the second page asleep", () => state.tabs.length === before + 2 &&
     state.tabs[before].id === state.active && current().url === url + "second" &&
@@ -525,6 +541,23 @@ async function checkPreparation(wait) {
   await status("release the view when disabled", false);
   type("");
   hide();
+}
+async function checkWindowSize(wait, home) {
+  const width = innerWidth, active = state.active, revision = state.revision;
+  const page = current().url, label = home ? "home" : "page";
+  const button = $("#max"), title = button.title;
+  addr.focus();
+  addr.value = "Unsubmitted address";
+  const sameTab = () => state.active === active && current().url === page &&
+    state.home === home && button.title === title && addr.value === "Unsubmitted address";
+  send("testResize", {wider:true});
+  await wait("widen hidden " + label, () => innerWidth > width && sameTab());
+  send("testResize", {wider:false});
+  await wait("restore hidden " + label, () => innerWidth === width && sameTab());
+  // Home has no asynchronous favicon or page-title traffic.
+  if (home && state.revision !== revision) throw Error("Resize republished the tabs");
+  resetSearchField(addr, page || "");
+  addr.blur();
 }
 async function checkIdlePause(wait, previous, draft, targets) {
   const field = () => $('#panel input[data-switch="pauseIdleTabs"]');
@@ -1048,6 +1081,7 @@ async function check(url, online) {
       "single Win32 title bar",
       () => frameValid && document.querySelectorAll("#win").length === 1,
     );
+    await checkWindowSize(wait, true);
     $("#keyBtn").click();
     await wait("passwords menu", () => panel === "vault");
     $("#panel [data-action=importGuide]").click();
@@ -1061,6 +1095,7 @@ async function check(url, online) {
     addr.value = url;
     addr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
     await wait("page", () => current().title === "Luma First" && !current().busy);
+    await checkWindowSize(wait, false);
     send("testRegion");
     await wait("native view region", () => regionOK);
     send("capture", { page: true });

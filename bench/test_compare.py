@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import compare
 
@@ -14,6 +14,49 @@ BROWSERS = {"luma": "fake-luma", "chrome": "fake-chrome"}
 PHASES = dict(profile_ready=0.5, engine_start=1, frame_ready=2, engine_ready=3,
               page_controller=4, page_nav=5, shell_controller=6, shell_nav=7,
               page_complete=8, shell_ready=9, shell_layout=10)
+
+
+class FirstGetTest(unittest.TestCase):
+    def setUp(self):
+        self.server = Mock(host="127.0.0.1:12345", start=10, root_gets=[], page_ms=321.046,
+                           result=dict(state=2331320849, geometry=31440, scriptMs=3, domMs=9, fcpMs=4))
+        self.clock = self.enterContext(patch.object(compare, "time"))
+        self.enterContext(patch.object(Path, "is_file", return_value=True))
+
+    def measure(self, browser):
+        root, child = Mock(pid=42), Mock()
+        root.children.return_value = [child]
+        child.name.return_value = "msedgewebview2.exe" if browser == "luma" else "chrome.exe"
+        root.memory_info.return_value.private = child.memory_info.return_value.private = 2**20
+        self.clock.perf_counter.return_value = 10.5
+        return compare.measure(self.server, root, browser, "synthetic")[0]
+
+    def test_only_valid_root_dispatches_count(self):
+        handler = Mock(server=self.server, path="/", headers={"Host": "wrong.invalid"})
+        self.clock.perf_counter.return_value = 10.01
+        compare.Handler.do_GET(handler)
+        handler.headers["Host"] = self.server.host
+        handler.path = "/finish"
+        compare.Handler.do_GET(handler)
+        self.assertEqual(self.server.root_gets, [])
+        handler.path = "/"
+        for at in (10.25, 10.123456):  # Two request threads recorded in reverse order.
+            self.clock.perf_counter.return_value = at
+            compare.Handler.do_GET(handler)
+        self.assertEqual(handler.reply.call_args_list[-2:], [call(compare.PAGE)] * 2)
+        for name, startup in (("chrome", 321.0), ("luma", 500.0)):
+            with self.subTest(browser=name):
+                row = self.measure(name)
+                self.assertAlmostEqual(row["first_get_ms"], 123.456)
+                self.assertAlmostEqual(row["first_get_to_page_ms"], 197.590)
+                self.assertEqual([row[key] for key in compare.METRICS], [startup, 321.0, 3, 9, 2])
+                self.assertEqual(row["page_fcp_from_navigation_ms"], 4)
+
+    def test_missing_nonfinite_or_late_get_rejected(self):
+        for arrivals in ([], [-1], [0], [float("nan")], [float("inf")], [321.047]):
+            with self.subTest(arrivals=arrivals), self.assertRaisesRegex(ValueError, "first GET"):
+                self.server.root_gets = arrivals
+                self.measure("chrome")
 
 
 class LaunchTest(unittest.TestCase):

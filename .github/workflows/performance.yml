@@ -163,6 +163,11 @@ jobs:
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
+          python -B bench/scope_refresh.py
+          python -B bench/local_addresses.py
+          python -B bench/window_controls.py
+          python -B bench/folder_append.py
+          python -B bench/toolbar_focus.py
           python -B bench/background_links.py
           python -B bench/site_search.py
           python -B bench/default_search.py
@@ -207,6 +212,12 @@ jobs:
         run: python -B bench/star_lookup.py --pairs 6 --output star-lookup.json
       - name: Compare address bar search across 64 and 5,000 open tabs
         run: python -B bench/tab_scope.py --pairs 6 --output tab-scope.json
+      - name: Compare typing and erasing bookmark and history searches
+        run: python -B bench/scope_edits.py --pairs 6 --output scope-edits.json
+      - name: Compare maximize and restore button updates in the Windows shell
+        run: python -B bench/window_mode.py --pairs 6 --output window-mode.json
+      - name: Compare opening bookmark folders in the background
+        run: python -B bench/folder_batch.py --pairs 6 --output folder-batch.json
       - name: Compare switching tabs with nine groups open or collapsed
         run: python -B bench/group_switch.py --pairs 6 --output group-switch.json
       - name: Compare keyboard filtering of 30 recently closed tabs
@@ -249,6 +260,9 @@ jobs:
             selection.json
             star-lookup.json
             tab-scope.json
+            scope-edits.json
+            window-mode.json
+            folder-batch.json
             group-switch.json
             recent-filter.json
             large-tabs.json
