@@ -46,7 +46,8 @@ function setLocale(message) {
   document.documentElement.lang = locale;
   labels.forEach((update) => update());
   for (const el of $$("[data-icon][title]")) el.setAttribute("aria-label", el.title);
-  lastLib = barToken = lastTabs = "";
+  lastLib = barToken = "";
+  for (const node of tabNodes.values()) node.summary = null;
   library();
   refresh();
   if (panel === "settings") {
@@ -142,8 +143,6 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
   marked = -1,
   dragging = 0,
   toastTimer,
-  lastTabs = "",
-  stripActive = 0,
   lastLib = "",
   priorAddress = "",
   stamp = "";
@@ -358,45 +357,133 @@ function updateStar() {
   star.setAttribute("aria-label", star.title);
   star.hidden = state.home;
 }
-function refreshTabs() {
-  if (dragging) return;
-  const key = JSON.stringify(state.tabs);
-  const switched = stripActive !== state.active;
-  if (!switched && key === lastTabs) return;
-  const focused = document.activeElement?.dataset.tab;
-  // A selection change only affects two tabs. Leave other DOM nodes and
-  // their images intact, including the keyboard focus on the tab strip.
-  if (key === lastTabs) {
-    const previous = tablist.querySelector('[aria-selected="true"]');
-    const selected = tablist.children[state.tabs.findIndex(t => t.id === state.active)];
-    if (previous && selected) {
-      previous.setAttribute("aria-selected", "false");
-      previous.tabIndex = -1;
-      selected.setAttribute("aria-selected", "true");
-      selected.tabIndex = 0;
-      stripActive = state.active;
-      if (focused) selected.focus({ preventScroll: true });
-      tabSize();
-      return;
-    }
+// Keep a stable element for each rendered tab. A background title or icon
+// update should leave the other tabs, their images and keyboard focus alone.
+const tabNodes = new Map();
+let strip = null;
+
+function updateTab(tab, index) {
+  let node = tabNodes.get(tab.id);
+  if (!node) {
+    node = document.createElement("div");
+    node.dataset.tab = tab.id;
+    node.draggable = true;
+    node.setAttribute("role", "tab");
+    node.setAttribute("aria-haspopup", "menu");
+    tabNodes.set(tab.id, node);
   }
-  lastTabs = key;
-  stripActive = state.active;
-  tablist.innerHTML = state.tabs.map((tab) => {
-    const label = esc(tab.title + (tab.pinned ? tr(" · Pinned") : "") +
-      (tab.sleeping ? tr(" · Loads when selected") : ""));
+  const old = node.summary;
+  if (!old || old.title !== tab.title || old.pinned !== tab.pinned ||
+      old.sleeping !== tab.sleeping || old.busy !== tab.busy || old.mute !== tab.mute ||
+      old.icon !== tab.icon || old.url !== tab.url) {
+    node.summary = { ...tab };
+    node.title = tab.title + (tab.pinned ? tr(" · Pinned") : "") +
+      (tab.sleeping ? tr(" · Loads when selected") : "");
+    node.setAttribute("aria-label", node.title);
+    node.className = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
     const close = tab.pinned ? "" :
       `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
-    const classes = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
-    return `<div role="tab" aria-selected="${tab.id === state.active}" tabindex="${tab.id === state.active ? 0 : -1}" aria-haspopup="menu" class="${classes}" title="${label}" aria-label="${label}" data-tab="${tab.id}" draggable="true">` +
-      favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
-      (tab.mute ? icon("mute") : "") + close + "</div>";
-  }).join("");
-  if (focused) {
-    const target = !switched && [...tablist.children].find(el => el.dataset.tab === focused);
-    (target || tablist.querySelector('[aria-selected="true"]'))?.focus({ preventScroll: true });
+    node.innerHTML = favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
+      (tab.mute ? icon("mute") : "") + close;
   }
-  tabSize();
+  const active = index === strip.selected;
+  if (node.selectedTab !== active) {
+    node.selectedTab = active;
+    node.setAttribute("aria-selected", active);
+    node.tabIndex = active ? 0 : -1;
+  }
+  if (node.ordinal !== index) {
+    node.ordinal = index;
+    node.setAttribute("aria-posinset", index + 1);
+  }
+  if (node.total !== strip.count) {
+    node.total = strip.count;
+    node.setAttribute("aria-setsize", strip.count);
+  }
+  const left = strip.windowed ? tabLeft(index) : null;
+  if (node.position !== left) {
+    node.position = left;
+    node.style.left = left == null ? "" : left + "px";
+  }
+  return node;
+}
+
+// Pinned tabs form a prefix. In compact mode only the active regular tab
+// is wider, so we can position any tab without measuring its predecessors.
+function tabLeft(index) {
+  const { pinned, selected } = strip;
+  return Math.min(index, pinned) * 42 + Math.max(0, index - pinned) * 76 +
+    (selected >= pinned && selected < index ? 32 : 0);
+}
+function tabAt(x) {
+  let lo = 0, hi = strip.count;
+  while (lo + 1 < hi) {
+    const mid = Math.floor((lo + hi) / 2);
+    if (tabLeft(mid) <= x) lo = mid;
+    else hi = mid;
+  }
+  return lo;
+}
+function revealTab(left, right, width) {
+  if (left < tablist.scrollLeft) tablist.scrollLeft = left;
+  else if (right > tablist.scrollLeft + width) tablist.scrollLeft = right - width;
+}
+function renderStrip(reveal = -1) {
+  const { count, selected, windowed, tabs } = strip;
+  let start = 0, end = count;
+  const focused = +document.activeElement?.closest("[data-tab]")?.dataset.tab;
+  const indices = [];
+  if (windowed) {
+    const width = tablist.clientWidth;
+    if (reveal >= 0) revealTab(tabLeft(reveal), tabLeft(reveal + 1), width);
+    const scroll = tablist.scrollLeft;
+    start = Math.max(0, tabAt(scroll) - 5);
+    end = Math.min(count, tabAt(scroll + width) + 6);
+    // Keyboard focus, selection and a drag can each be outside the viewport.
+    for (const i of [selected, focused && tabs.findIndex(t => t.id === focused),
+      dragging ? tabs.findIndex(t => t.id === dragging) : -1]) {
+      if (Number.isInteger(i) && i >= 0 && (i < start || i >= end) && !indices.includes(i)) indices.push(i);
+    }
+  }
+  for (let i = start; i < end; i++) indices.push(i);
+  if (indices.length !== end - start) indices.sort((a, b) => a - b);
+
+  const keep = new Set(indices.map(i => tabs[i].id));
+  for (const [id, node] of tabNodes) {
+    if (!keep.has(id)) {
+      node.remove();
+      tabNodes.delete(id);
+    }
+  }
+  let next = tablist.firstElementChild;
+  for (const i of indices) {
+    const node = updateTab(tabs[i], i);
+    if (node !== next) tablist.insertBefore(node, next);
+    next = node.nextElementSibling;
+  }
+}
+function refreshTabs() {
+  if (dragging) return;
+  const { tabs, active } = state;
+  const count = tabs.length, windowed = count > 128;
+  const selected = tabs.findIndex(t => t.id === active);
+  let pinned = 0;
+  while (pinned < count && tabs[pinned].pinned) pinned++;
+  const switched = strip?.active !== active;
+  const moved = switched || selected !== strip.selected || pinned !== strip.pinned;
+  const resize = moved || strip.count !== count;
+  const focused = +document.activeElement?.dataset.tab;
+  strip = { tabs, active, count, selected, pinned, windowed };
+  if (resize) {
+    tablist.classList.toggle("windowed", windowed);
+    if (windowed) {
+      tablist.classList.add("tiny");
+      tablist.style.setProperty("--extent", tabLeft(count) + "px");
+    } else tablist.style.removeProperty("--extent");
+  }
+  renderStrip(moved ? selected : -1);
+  if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
+  if (resize && !windowed) tabSize();
 }
 function refresh() {
   const t = current();
@@ -427,22 +514,24 @@ function refresh() {
     $("#qclear").hidden = true;
   }
   updateStar();
-  if (panel === "tabs") list("tabs");
+  if (panel === "tabs") refreshTabSearch();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function tabSize() {
-  const width = tablist.clientWidth;
-  const tiny = width / state.tabs.length < 86;
-  tablist.classList.toggle("tiny", tiny);
-  if (tiny) {
-    const active = tablist.querySelector('[aria-selected="true"]');
-    if (!active) return;
-    const left = active.offsetLeft;
-    const right = left + active.offsetWidth;
-    if (left < tablist.scrollLeft) tablist.scrollLeft = left;
-    else if (right > tablist.scrollLeft + width) tablist.scrollLeft = right - width;
+  if (!strip) return;
+  if (strip.windowed) {
+    renderStrip(strip.selected);
+    return;
   }
+  const width = tablist.clientWidth;
+  const tiny = width / strip.count < 86;
+  tablist.classList.toggle("tiny", tiny);
+  const active = tabNodes.get(strip.active);
+  if (tiny && active) revealTab(active.offsetLeft, active.offsetLeft + active.offsetWidth, width);
 }
+tablist.addEventListener("scroll", () => {
+  if (strip?.windowed) renderStrip();
+});
 tablist.addEventListener("wheel", (event) => {
   if (!event.deltaY || event.ctrlKey || tablist.scrollWidth <= tablist.clientWidth) return;
   event.preventDefault();
@@ -599,6 +688,46 @@ function refreshHistory() {
   }
   pop.scrollTop = scroll;
 }
+function refreshTabSearch() {
+  // Reuse the input so native state events cannot interrupt typing or composition.
+  const focus = document.activeElement, row = focus?.closest("#rows .tabChoice");
+  const scroll = pop.scrollTop, id = row?.querySelector("[data-select]").dataset.select;
+  const index = row && [...row.parentNode.children].indexOf(row);
+  list("tabs", true);
+  if (row || (focus === $("#moreTabs") && focus.hidden)) {
+    const items = $$("#rows .tabChoice");
+    const target = items.find(item => item.querySelector("[data-select]").dataset.select === id) ||
+      items[Math.min(index ?? items.length, items.length - 1)];
+    const control = target?.querySelector(focus.hasAttribute("data-close") ? "[data-close]" : "[data-select]");
+    (control || $("#filter")).focus({ preventScroll: true });
+  }
+  pop.scrollTop = scroll;
+}
+function tabSearchKeys(field, rows, more) {
+  field.onkeydown = rows.onkeydown = more.onkeydown = (e) => {
+    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.key === "Enter" && e.target === field) {
+      e.preventDefault();
+      rows.querySelector("[data-select]")?.click();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const down = e.key === "ArrowDown", row = e.target.closest(".tabChoice");
+    if (down && !more.hidden && (e.target === more || row === rows.lastElementChild)) {
+      more.click();
+      return;
+    }
+    const next = row ? (down ? row.nextElementSibling : row.previousElementSibling) :
+      (down ? rows.firstElementChild : rows.lastElementChild);
+    const result = next?.querySelector("[data-select]");
+    if (result) result.focus();
+    else {
+      field.focus({ preventScroll: true });
+      pop.scrollTop = 0;
+    }
+  };
+}
 function list(which, reuse = false) {
   const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
   const title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
@@ -612,13 +741,14 @@ function list(which, reuse = false) {
   if (!reuse) show(
     which,
     heading(title) + tools +
-      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}">` +
+      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
       (hist ? historyFilters() : "") + '<div id="rows"></div>' +
+      (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
       (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : "") +
       (hist ? '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>" : ""),
     tabs ? { top: 40, left: 7, width: 370 } : { width: stars ? 434 : 416 },
   );
-  const field = $("#filter"), rows = $("#rows"), more = $("#moreBookmarks");
+  const field = $("#filter"), rows = $("#rows"), more = $(tabs ? "#moreTabs" : "#moreBookmarks");
   const site = hist && $("#historyHost"), range = hist && $("#historyRange");
   const hosts = hist && a.map(l => exactHost(l.url));
   if (hist) {
@@ -633,7 +763,7 @@ function list(which, reuse = false) {
   const date = hist && new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
-  function fill(append = false) {
+  function fill(append = false, limit = bookmarkBatch) {
     const q = field.value.toLowerCase();
     const host = site && site.value, days = range && Number(range.value);
     const filtered = q || host || days;
@@ -646,6 +776,7 @@ function list(which, reuse = false) {
       rows.replaceChildren();
       cursor = 0;
     }
+    if (tabs) rows.dataset.limit = append ? Number(rows.dataset.limit) + limit : limit;
     const previous = rows.lastElementChild;
     const html = [];
     for (; cursor < a.length; cursor++) {
@@ -653,26 +784,39 @@ function list(which, reuse = false) {
       if (host && hosts[cursor] !== host) continue;
       if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
       if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
-      if (stars && html.length === bookmarkBatch) break;
-      const id = tabs ? `data-select="${l.id}"` : `data-go="${esc(l.url)}"`;
-      const remove = tabs
-        ? `data-close="${l.id}"`
-        : `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : cursor}"`;
+      if (more && html.length === limit) break;
+      if (tabs) {
+        const close = esc(tr("Close tab") + " · " + l.title);
+        html.push(`<div class="tabChoice">` +
+          `<button class="row" data-select="${esc(l.id)}" title="${esc(l.url)}">` +
+          `${favicon(l)}<span class="ellipsis">${esc(l.title)}<small>${esc(urlHost(l.url))}</small></span></button>` +
+          `<button class="icon" data-close="${esc(l.id)}" title="${close}" aria-label="${close}">${icon("cross")}</button></div>`);
+        continue;
+      }
+      const id = `data-go="${esc(l.url)}"`;
+      const remove = `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : cursor}"`;
       const when = hist && Number.isFinite(l.time) && Math.abs(l.time) < 8.64e12 ? date.format(l.time * 1000) + " · " : "";
       const edit = stars ? `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>` : "";
       const hostname = hist ? hosts[cursor] : urlHost(l.url);
-      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(hostname)}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
+      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(hostname)}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
     }
     if (more) more.hidden = cursor >= a.length;
     if (!append && !html.length)
       html.push(`<p>${esc(filtered ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
     rows.insertAdjacentHTML("beforeend", html.join(""));
-    if (append) previous?.nextElementSibling?.focus();
+    if (append) {
+      const next = previous?.nextElementSibling;
+      (tabs ? next?.querySelector("[data-select]") : next)?.focus();
+    }
     bounds();
   }
-  field.oninput = () => fill();
+  field.oninput = () => {
+    if (tabs) pop.scrollTop = 0;
+    fill();
+  };
   if (more) more.onclick = () => fill(true);
-  fill();
+  if (tabs) tabSearchKeys(field, rows, more);
+  fill(false, tabs && reuse ? Number(rows.dataset.limit) : bookmarkBatch);
   if (!reuse) field.focus();
 }
 // Keep original paths separate from the localized option text. Imported names can
@@ -1500,7 +1644,7 @@ tablist.ondrop = (e) => {
 };
 tablist.ondragend = () => {
   dragging = 0;
-  lastTabs = "";
+  for (const node of tabNodes.values()) node.classList.remove("dragover");
   refresh();
 };
 function tabContext(el, left, top) {
@@ -1568,11 +1712,13 @@ tablist.onkeydown = (e) => {
       e.preventDefault();
       send("select", { id: +el.dataset.tab });
     } else {
-      const next = { ArrowLeft: el.previousElementSibling, ArrowRight: el.nextElementSibling,
-        Home: tablist.firstElementChild, End: tablist.lastElementChild }[e.key];
-      if (!next) return;
+      const i = el.ordinal;
+      const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: strip.count - 1 }[e.key];
+      const tab = strip.tabs[next];
+      if (!tab) return;
       e.preventDefault();
-      next.focus();
+      if (strip.windowed) renderStrip(next);
+      tabNodes.get(tab.id)?.focus({ preventScroll: strip.windowed });
     }
   }
 };

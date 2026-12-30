@@ -334,6 +334,25 @@ button:disabled {
 #tabs.tiny::-webkit-scrollbar {
   display: none;
 }
+/* Leave the scroll range intact when distant tabs are out of the DOM.
+   Keep these minimum widths in sync with tabLeft in app.js. */
+#tabs.windowed {
+  width: 100%;
+  height: 35px;
+  overflow-anchor: none;
+}
+#tabs.windowed::after {
+  content: "";
+  flex: 0 0 var(--extent);
+}
+#tabs.windowed .tab {
+  position: absolute;
+  bottom: 0;
+  width: 0;
+}
+#tabs.windowed .tab.pinned {
+  width: 42px;
+}
 #tabs.tiny .tab:not(.pinned) {
   min-width: 76px;
 }
@@ -1191,4 +1210,17 @@ body.withbar nav {
   font-size: 13px;
   text-align: center;
   user-select: all;
+}
+.tabChoice {
+  display: flex;
+  align-items: center;
+  padding-right: 12px;
+}
+.tabChoice > .row {
+  flex: 1;
+  min-width: 0;
+}
+.tabChoice > .icon {
+  width: 28px;
+  height: 28px;
 }
