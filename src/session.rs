@@ -243,13 +243,21 @@ fn plan_checkpoint<'a, const BOUNDED: bool>(
     let mut len = 0;
     let mut pinned: usize = 0;
     let mut active = None;
-    for (current, pin, url) in pages {
-        if len == MAX_TABS {
-            // Once full, only the window's unique selected page can still
-            // affect the result. Keep this check off the small-window path.
-            if BOUNDED && active.is_some() {
+    let mut pages = pages;
+    loop {
+        // Once full, only the single selected page can displace the last slot.
+        let next = if BOUNDED && len == MAX_TABS {
+            if active.is_some() {
                 break;
             }
+            pages.find(|(selected, _, _)| *selected)
+        } else {
+            pages.next()
+        };
+        let Some((current, pin, url)) = next else {
+            break;
+        };
+        if len == MAX_TABS {
             if !current {
                 continue;
             }
@@ -483,10 +491,10 @@ mod tests {
     #[test]
     fn recovery_stops_only_when_the_single_active_page_cannot_change_the_list() {
         for (active, expected) in [
-            (0, 65),
-            (63, 65),
-            (64, 66),
-            (500, 502),
+            (0, 64),
+            (63, 64),
+            (64, 65),
+            (500, 501),
             (999, 1000),
             (1000, 1000),
         ] {
@@ -811,7 +819,7 @@ mod tests {
         println!(
             "\nCHECKPOINT_MEASUREMENT {}",
             json!({"unit":"ns_per_batch", "warmup_pairs":2, "pairs":20, "cases":cases,
-                "limit":MAX_TABS, "previous":"scan every eligible tab", "current":"stop at the next eligible tab once full and active included",
+                "limit":MAX_TABS, "previous":"scan every eligible tab", "current":"stop once full and active included",
                 "method":"Rust recovery planning with synthetic URLs. One eighth pinned. Alternating order. No browser launch, page work, recovery serialization or disk I/O."})
         );
     }

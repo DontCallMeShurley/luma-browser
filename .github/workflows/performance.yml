@@ -158,6 +158,7 @@ jobs:
           python -B bench/site_search.py
           python -B bench/default_search.py
           python -B bench/suggestion_cycles.py --check
+          python -B bench/settings_search.py
           python -B bench/page_history.py
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py
@@ -203,6 +204,8 @@ jobs:
         run: python -B bench/selection.py --pairs 6 --output selection.json
       - name: Compare active and background tab updates with 0.24.0
         run: python -B bench/tab_updates.py --pairs 6 --output tab-updates.json
+      - name: Compare address submissions with full and single-tab updates
+        run: python -B bench/address_updates.py --pairs 6 --output address-updates.json
       - name: Compare opening and closing single tabs with 0.27.0
         run: python -B bench/tab_cycles.py --pairs 6 --output tab-cycles.json
       - name: Compare opening the folder picker with 0.27.0
@@ -227,6 +230,7 @@ jobs:
             history-push.json
             tab-switch.json
             tab-updates.json
+            address-updates.json
             tab-moves.json
             tab-cycles.json
             folder-order.json
