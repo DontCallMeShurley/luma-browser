@@ -166,6 +166,8 @@ jobs:
         run: python -B bench/tab_switch.py --pairs 6 --output tab-switch.json
       - name: Compare 24 switches with a small and large bookmark library
         run: python -B bench/star_lookup.py --pairs 6 --output star-lookup.json
+      - name: Compare address bar search across 64 and 5,000 open tabs
+        run: python -B bench/tab_scope.py --pairs 6 --output tab-scope.json
       - name: Compare 24 warm switches with 64 and 5,000 tabs
         run: python -B bench/selection.py --pairs 6 --output selection.json
       - name: Compare active and background tab updates with 0.24.0
@@ -200,6 +202,7 @@ jobs:
             tab-filter.json
             selection.json
             star-lookup.json
+            tab-scope.json
             large-tabs.json
             first-layout.json
             restore-layout.json

@@ -5,7 +5,7 @@ import psutil
 from playwright.sync_api import expect, sync_playwright
 
 from bookmarks import shell
-from downloads import commands
+from downloads import commands, deliver
 from tabs import BRIDGE
 
 
@@ -29,11 +29,109 @@ FIXTURE = """() => {
 }"""
 
 
+def scope_picker(page):
+    address, home = page.locator("#address"), page.locator("#query")
+    picker = page.locator('#scopeResults[data-scope="picker"]')
+    options = picker.locator('button[role="option"][data-scope-key]')
+    selected = picker.locator('[aria-selected="true"]')
+    press = page.keyboard.press
+
+    def opened(field):
+        field.fill("")
+        page.keyboard.type("@")
+        expect(field).to_be_focused()
+        expect(field).to_have_attribute("aria-controls", "scopeResults")
+        expect(picker).to_have_accessible_name("Search in Luma")
+        assert options.evaluate_all("els => els.map(el => el.dataset.scopeKey)") == [
+            "tabs", "bookmarks", "history", "reading"]
+        assert not picker.locator("[data-go], [data-select]").count()
+        assert not commands(page)
+
+    def picked(field, key):
+        value = "@" + key + " "
+        expect(field).to_have_value(value)
+        expect(field).to_be_focused()
+        assert field.evaluate("el => [el.selectionStart,el.selectionEnd]") == [len(value)] * 2
+        expect(page.locator("#scopeResults")).to_have_attribute("data-scope", key)
+        assert field.get_attribute("aria-activedescendant") is None
+        assert not commands(page), "Choosing a scope opened a result"
+        press("Escape")
+
+    for field, other in ((address, home), (home, address)):
+        opened(field)
+        press("ArrowUp")
+        expect(selected).to_have_attribute("data-scope-key", "reading")
+        expect(field).to_have_attribute("aria-activedescendant", selected.get_attribute("id"))
+        field.evaluate("""el => el.dispatchEvent(new KeyboardEvent("keydown",
+            {key:"Enter",isComposing:true,bubbles:true}))""")
+        field.dispatch_event("compositionstart")
+        press("Enter")
+        field.dispatch_event("compositionend")
+        expect(field).to_have_value("@")
+        expect(selected).to_have_attribute("data-scope-key", "reading")
+        press("Alt+Enter")
+        picked(field, "reading")
+
+        opened(field)
+        press("ArrowUp")
+        press("ArrowDown")
+        expect(selected).to_have_attribute("data-scope-key", "tabs")
+        press("ArrowDown")
+        press("Enter")
+        picked(field, "bookmarks")
+        opened(field)
+        options.nth(2).click()
+        picked(field, "history")
+
+        opened(field)
+        press("ArrowUp")
+        press("Escape")
+        expect(picker).to_have_count(0)
+        expect(field).to_be_focused()
+        expect(field).to_have_value("@")
+        for attr in ("aria-activedescendant", "aria-controls", "aria-expanded"):
+            assert field.get_attribute(attr) is None
+        # Holding Enter while choosing a scope must not open its first result.
+        page.keyboard.down("Enter")
+        page.keyboard.down("Enter")
+        page.keyboard.up("Enter")
+        picked(field, "tabs")
+
+        # A detached picker must never rewrite the other input or send a command.
+        opened(field)
+        detached = options.last.element_handle()
+        other.focus()
+        expect(picker).to_have_count(0)
+        other.fill("draft")
+        detached.evaluate("el => el.click()")
+        expect(other).to_have_value("draft")
+        expect(field).to_have_value("@")
+        assert not commands(page)
+
+        # Keep typing through the picker, including partial and unknown handles.
+        opened(field)
+        page.keyboard.type("TaBs project")
+        expect(page.locator('#scopeResults[data-scope="tabs"] [data-select]')).to_have_count(2)
+        assert not commands(page)
+        press("Escape")
+        for suffix in ("ta", "readingExtra"):
+            opened(field)
+            page.keyboard.type(suffix)
+            expect(page.locator("#scopeResults")).to_have_count(0)
+            press("Enter")
+            assert commands(page) == [dict(cmd="go", url="@" + suffix)]
+
+    opened(home)
+    page.locator("#qgo").click()
+    picked(home, "tabs")
+
+
 def exercise(page):
     page.evaluate(FIXTURE)
     # Let the initial viewport resize run before opening a popup. Windows
     # intentionally closes popups on resize.
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    scope_picker(page)
     address = page.locator("#address")
     search = page.locator("#query")
     local = page.locator("#scopeResults")
@@ -95,7 +193,7 @@ def exercise(page):
     assert not commands(page), "Cleared history still selectable"
 
     for field in (address, search):
-        for query in ("@tabs missing", "@history", "@bookmarks Bad target", "@bookmarks no-match"):
+        for query in ("@tabs missing", "@history", "@bookmarks Bad target", "@bookmarks no-match", "@reading"):
             field.fill(query)
             expect(empty).to_be_visible()
             press("Enter")
@@ -138,6 +236,105 @@ def exercise(page):
     address.fill("@tabsExtra")
     press("Enter")
     assert commands(page) == [{"cmd": "go", "url": "@tabsExtra"}]
+    reading(page)
+
+
+def reading(page):
+    address, search = page.locator("#address"), page.locator("#query")
+    local, more = page.locator('#scopeResults[data-scope="reading"]'), page.locator("#scopeMore")
+    links, chosen = local.locator("[data-go]"), local.locator(".chosen")
+    press = page.keyboard.press
+    base = "https://books.invalid/guide?part=1&lang=en#"
+    first = dict(title='Journal <i data-forged="1">Café & "notes"</i>', url=base + "one", time=42, read=False)
+    second = dict(first, title="Journal draft", url=base + "two")
+    journals = [dict(title=f"Journal {i}", url=f"https://notes.invalid/{i}", time=100-i, read=i % 3 == 0)
+                for i in range(9)]
+    journals[1:3] = [first, second]
+    unsafe = [dict(first, title="Unsafe", url=url) for url in
+              ("file:///example", "https://user@site.invalid/", "https://notes.invalid/two words")]
+
+    def publish(revision, entries):
+        unrelated = [dict(title="Journal bookmark", url="https://other.invalid/")]
+        data = dict(reading=entries, stars=unrelated, history=unrelated, pins=[], engine="Google",
+                    show_bar=False, theme="system", locale="en")
+        deliver(page, dict(kind="library", revision=revision, historyRevision=1, data=data))
+
+    def urls(rows):
+        return rows.evaluate_all("rows => rows.map(el => el.dataset.go)")
+
+    publish(2, [dict(first, title="Notes", url="https://extra.invalid/"), *unsafe, *journals])
+    expected = [e["url"] for e in sorted(journals, key=lambda e: e["read"])]
+    for field in (address, search):
+        field.fill("  @ReAdInG   JoUrNaL  ")
+        expect(local).to_have_accessible_name("Reading list")
+        assert urls(links) == expected[:6]
+        expect(links.first).to_contain_text(first["title"])
+        assert not local.locator("[data-forged]").count()
+        if field is address:
+            press("ArrowUp")
+            expect(more).to_have_attribute("aria-selected", "true")
+            press("Enter")
+        else:
+            more.click()
+        expect(page.locator("#readingFilter")).to_be_focused()
+        expect(page.locator("#readingFilter")).to_have_value("JoUrNaL")
+        assert urls(page.locator("#readingRows [data-go]")) == expected
+        press("Escape")
+        field.fill("@reading unsafe")
+        expect(page.locator("#scopeEmpty")).to_have_text("No matching reading list entries")
+        press("Alt+Enter")
+        press("Escape")
+        press("Enter")
+        if field is search:
+            page.locator("#qgo").click()
+        assert not commands(page), "A local-only query reached the host"
+        field.fill("@reading CAFÉ")
+        assert urls(links) == [first["url"]]
+        field.evaluate("""el => el.dispatchEvent(new KeyboardEvent("keydown",
+            {key:"Enter",isComposing:true,bubbles:true}))""")
+        assert not commands(page)
+        press("Alt+Enter")
+        assert commands(page) == [dict(cmd="open", url=first["url"])]
+        field.fill("@reading PART=1&LANG=EN#TWO")
+        press("Enter")
+        assert commands(page) == [dict(cmd="go", url=second["url"])]
+        assert page.evaluate("db.reading.filter(e => e.title.startsWith('Journal'))") == journals
+
+    # Follow a highlighted URL across reorder, never fall through to its neighbour on deletion.
+    address.fill("@reading guide?")
+    press("ArrowDown")
+    expect(chosen).to_have_attribute("data-go", first["url"])
+    publish(3, [second, first])
+    assert urls(links) == [second["url"], first["url"]]
+    expect(chosen).to_have_attribute("data-go", first["url"])
+    detached = chosen.element_handle()
+    publish(4, [second])
+    expect(chosen).to_have_count(0)
+    detached.evaluate("el => el.click()")
+    press("Alt+Enter")
+    assert not commands(page)
+    press("ArrowDown")
+    press("Enter")
+    assert commands(page) == [dict(cmd="go", url=second["url"])]
+
+    # A pending panel mutation can finish after the user starts a Home search.
+    publish(5, [first, second])
+    deliver(page, dict(kind="action", cmd="readingList"))
+    page.locator("#readingRows [data-reading-remove]").first.click()
+    assert commands(page) == [dict(cmd="readingRemove", revision=5, url=first["url"])]
+    press("Escape")
+    search.fill("@reading journal")
+    press("ArrowDown")
+    expect(chosen).to_have_attribute("data-go", first["url"])
+    deliver(page, dict(kind="readingResult", ok=True, revision=6, entries=[second], backup=True))
+    assert urls(links) == [second["url"]]
+    expect(chosen).to_have_count(0)
+    press("Enter")
+    assert not commands(page)
+    search.fill("@reading draft")
+    page.locator("#qgo").click()
+    assert commands(page) == [dict(cmd="go", url=second["url"])]
+    assert page.evaluate("db.reading") == [second], "Opening a reading result changed its read status"
 
 
 def main():

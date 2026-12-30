@@ -2,6 +2,7 @@
 import argparse
 from http.server import ThreadingHTTPServer
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -27,7 +28,14 @@ METHOD = (
     "and working_set_bytes (rss). Each array entry sums the same process set. Working sets "
     "include shared resident pages, so summing across processes can count a page more than "
     "once. The working set total does not measure private memory or unique RAM use. "
-    "The after stage follows unloading seven background tabs in Luma. Chrome retains all eight."
+    "The after stage follows unloading seven background tabs in Luma. Chrome retains all eight. "
+    "one_to_eight_ms uses the server's monotonic clock from the first page's hold resuming "
+    "after the one-tab samples, before its HTTP reply, through validation of the eighth "
+    "page's loaded layout report. tab_layout_ms gives the seven cumulative offsets and "
+    "tab_step_ms the consecutive intervals, including loopback traffic. Luma's test shell "
+    "opens each tab on a page-title signal. Chrome clicks a local noopener _blank link with "
+    "popup blocking disabled in its isolated process. The interval excludes startup, later "
+    "all-tab visibility checks and memory sampling. It does not measure native click or paint latency."
 )
 
 
@@ -53,16 +61,32 @@ class Sequence:
         self.error = None
         self.requested = 0
         self.loaded = []
+        self.open_ticks = []
         self.verified = {stage: {} for stage in ("one", "eight", "finish")}
         self.held = set()
         self.release = {stage: Event() for stage in STAGES}
         self.ids = []
+
+    def start_opening(self):
+        start = time.monotonic_ns()
+        with self.lock:
+            require(not self.open_ticks and self.release["one"].is_set() and self.complete("one"),
+                    "Unexpected one-tab release")
+            self.open_ticks.append(start)
+
+    def opening_times(self):
+        ticks = self.open_ticks
+        require(len(ticks) == 8, "Incomplete tab timings")
+        elapsed = [(tick - ticks[0]) / 1_000_000 for tick in ticks[1:]]
+        steps = [(end - start) / 1_000_000 for start, end in zip(ticks, ticks[1:])]
+        return dict(one_to_eight_ms=elapsed[-1], tab_layout_ms=elapsed, tab_step_ms=steps)
 
     def page(self, path):
         n = self.requested
         restore = n == 8
         if n:
             require(self.release["finish" if restore else "one"].is_set(), "Early navigation")
+            require(self.open_ticks, "Navigation before one-tab release")
         require(n < 8 or (self.luma and restore), "Extra page")
         require(n == len(self.loaded) and path == PATHS[n % 8], "Unexpected page order")
         self.requested += 1
@@ -78,6 +102,10 @@ class Sequence:
         require(visible in ("visible", "hidden"), "Unknown visibility")
         if path == "loaded":
             require(self.requested == len(self.loaded) + 1 and i == len(self.loaded) % 8, "Load order")
+            if i:  # Exclude the initial layout and Luma's separate restoration of index zero.
+                tick = time.monotonic_ns()
+                require(len(self.open_ticks) == i and tick > self.open_ticks[-1], "Invalid tab timing")
+                self.open_ticks.append(tick)
             self.loaded.append(i)
             return
         action, stage = path.split("/")
@@ -147,6 +175,8 @@ class Handler(LocalHandler):
                 gate = seq.receive(self.path[len(prefix):], info)
             if gate and not gate.wait(40):
                 raise RuntimeError("Checkpoint timed out")
+            if gate is seq.release["one"]:
+                seq.start_opening()
             self.reply()
         except (KeyError, RuntimeError, TypeError, ValueError) as exc:
             seq.error = str(exc)
@@ -222,6 +252,7 @@ def measure(seq, root, folder, children):
         wait("reload", lambda: seq.checkpoint(profile, "restored"), "native checkpoint")
     require(not seq.error, seq.error)
     require(seq.loaded == list(range(8)) + ([0] if seq.luma else []), "Incomplete sequence")
+    result.update(seq.opening_times())
     if seq.switch_test:
         timings = json.loads((profile / "benchmark-switches.json").read_bytes())
         require(len(timings) == 14 and all(0 < t < 39000 for t in timings), "Switch durations")
@@ -240,6 +271,22 @@ def luma_flags(browser, reduce_background):
     if reduce_background:
         flags.append("--benchmark-memory-low")
     return flags
+
+
+def native_tab_phases(rows, ids):
+    """Attribute controller setup separately. Navigation completion is not the page layout signal."""
+    phases = ("request", "controller", "navigate", "complete")
+    require(len(rows) == 28 and len(ids) == 8 and len(set(ids)) == 8, "Native tab timing count")
+    result, previous = [], 0
+    for i, tab in enumerate(ids[1:]):
+        times = {}
+        for j, phase in enumerate(phases):
+            key, label, stamp = rows[i * 4 + j]
+            require(key == tab and label == phase and math.isfinite(stamp) and previous <= stamp,
+                    "Unexpected native tab timing")
+            times[phase] = previous = stamp
+        result.append(times)
+    return result
 
 
 def run(browser, exe, *, reduce_background=False, switch_test=False):
@@ -283,7 +330,18 @@ def run(browser, exe, *, reduce_background=False, switch_test=False):
                 time.sleep(0.6)
             require(not seq.error, seq.error)
             require(not psutil.wait_procs(list(children), timeout=10)[1], "Children survived shutdown")
+            trace = Path(folder) / f"LumaCheck-{root.pid}" / "benchmark-open-tabs.json"
+            if seq.luma and trace.is_file():
+                result["native_tab_phases_ms"] = native_tab_phases(json.loads(trace.read_bytes()), seq.ids)
             return result
+
+
+def opening_summary(samples):
+    summary = {}
+    for name in ("luma", "chrome"):
+        times = [s["one_to_eight_ms"] for s in samples if s["browser"] == name]
+        summary[name] = dict(one_to_eight_ms=dict(median=median(times), min=min(times), max=max(times)))
+    return summary
 
 
 def main():
@@ -308,10 +366,12 @@ def main():
                     report["failures"].append(dict(pair=pair, browser=name, error=reason))
                     raise SystemExit(f"Pair {pair} {name} failed: {reason}") from None
                 report["samples" if pair else "warmup"].append(sample)
+                print(pair or "warm-up", name, "one to eight tabs (ms)", sample["one_to_eight_ms"], flush=True)
                 for metric, label in zip(METRICS, ("private MiB", "summed working set MiB")):
                     values = stage_medians(sample, metric)
                     print(pair or "warm-up", name, label,
                           {k: round(v / 2**20, 2) for k, v in values.items()}, flush=True)
+        report["summary"] = opening_summary(report["samples"])
     finally:
         if args.output:
             args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

@@ -1,4 +1,6 @@
 """Offline checks for the multi-tab workload. No browser launches."""
+from io import BytesIO
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -13,6 +15,22 @@ from memory import PATHS, Sequence
 def layout(i, visible=True):
     return dict(rows=1500, height=30000, cell=400, index=i,
                 visibility="visible" if visible else "hidden")
+
+
+class TabTimingTest(unittest.TestCase):
+    def test_controller_and_navigation_events_are_ordered_by_tab(self):
+        ids = list(range(8, 16))
+        phases = ("request", "controller", "navigate", "complete")
+        events = [[key, phase, key * 10 + i] for key in ids[1:] for i, phase in enumerate(phases)]
+        rows = memory.native_tab_phases(events, ids)
+        self.assertEqual((len(rows), rows[0]["controller"], rows[6]["complete"]), (7, 91, 153))
+        for index, value in ((0, 7), (1, "navigate"), (2, 20), (2, float("nan"))):
+            damaged = [row.copy() for row in events]
+            damaged[9][index] = value
+            with self.assertRaises(RuntimeError):
+                memory.native_tab_phases(damaged, ids)
+        with self.assertRaises(RuntimeError):
+            memory.native_tab_phases(events[:-1], ids)
 
 
 class SwitchTest(unittest.TestCase):
@@ -121,12 +139,96 @@ class MemoryTest(unittest.TestCase):
                 seq.receive("verify/" + stage, layout(i, False))
         self.assertTrue(seq.complete(stage))
         gate.set()
+        if stage == "one":
+            seq.start_opening()
 
     def load_tabs(self):
         self.load(0)
         self.stage("one", 0)
         for i in range(1, 8):
             self.load(i)
+
+    def test_timer_starts_between_wait_and_reply(self):
+        self.load(0)
+        seq = self.seq
+        seq.receive("verify/one", layout(0))
+        gate = seq.release["one"]
+        handler = object.__new__(memory.Handler)
+        handler.server = SimpleNamespace(host="fixture", seq=seq)
+        handler.path = f"/{seq.token}/hold/one"
+        body = json.dumps(layout(0)).encode()
+        handler.headers = {"Host": "fixture", "Origin": "http://fixture", "Content-Length": str(len(body))}
+        handler.rfile = BytesIO(body)
+        handler.reply = Mock(side_effect=lambda: self.assertEqual(seq.open_ticks, [123]))
+
+        def release(timeout):
+            self.assertEqual(timeout, 40)
+            self.assertTrue(seq.complete("one"))
+            self.assertFalse(seq.open_ticks)
+            gate.set()
+            return True
+
+        with patch.object(gate, "wait", release), patch.object(memory.time, "monotonic_ns", return_value=123):
+            handler.do_POST()
+        handler.reply.assert_called_once_with()
+        with self.assertRaisesRegex(RuntimeError, "one-tab release"):
+            seq.start_opening()
+
+    def test_steps_use_same_clock_and_exclude_restoration_and_later_stages(self):
+        offsets = [0, 12, 31, 48, 68, 95, 117, 140]
+        ticks = [(1 << 60) + us * 1000 for us in offsets]
+        for browser, switches in [("chrome", False), ("luma", False), ("luma", True)]:
+            self.seq = seq = Sequence(browser, switch_test=switches)
+            with self.subTest(browser=browser, switches=switches), \
+                    patch.object(memory.time, "monotonic_ns", side_effect=ticks), \
+                    patch.object(memory, "snapshots", return_value={}) as snapshots, \
+                    patch.object(seq, "checkpoint", return_value=True), \
+                    patch.object(Path, "read_bytes", return_value=json.dumps([4] * 14).encode()):
+                self.load_tabs()
+                self.stage("eight", 7)
+                self.stage("after", 0)
+                self.stage("finish", 0 if seq.luma else 7)
+                if seq.luma:
+                    self.load(0)
+                result = memory.measure(seq, SimpleNamespace(pid=1), "fixture", set())
+                self.assertEqual(snapshots.call_count, 3)
+                self.assertEqual(result["tab_layout_ms"], [n / 1000 for n in offsets[1:]])
+                self.assertEqual(result["tab_step_ms"], [0.012, 0.019, 0.017, 0.020, 0.027, 0.022, 0.023])
+                self.assertEqual(result["one_to_eight_ms"], 0.14)
+                self.assertAlmostEqual(sum(result["tab_step_ms"]), result["one_to_eight_ms"])
+                self.assertEqual(result.get("switch_ms"), [4] * 14 if switches else None)
+
+    def test_reject_missing_release_and_nonmonotone_or_incomplete_timings(self):
+        self.load(0)
+        with self.assertRaises(RuntimeError):
+            self.seq.start_opening()
+        with patch.object(memory.time, "monotonic_ns", return_value=100):
+            self.stage("one", 0)
+            self.seq.page(PATHS[1])
+            with self.assertRaisesRegex(RuntimeError, "layout"):
+                self.seq.receive("loaded", dict(layout(1), rows=0))
+            with self.assertRaisesRegex(RuntimeError, "timing"):
+                self.seq.receive("loaded", layout(1))
+        self.assertEqual(self.seq.loaded, [0])
+        with self.assertRaisesRegex(RuntimeError, "Incomplete tab timings"):
+            self.seq.opening_times()
+
+    def test_summary_excludes_warmup_and_keeps_browser_order(self):
+        def sample(browser, exe):
+            values = {stage: dict(private_bytes=[1], working_set_bytes=[2]) for stage in ("one", "eight", "after")}
+            return dict(one_to_eight_ms=next(times), **values)
+
+        times = iter([999, 888, 30, 22, 18, 10])
+        with TemporaryDirectory() as temp:
+            output = Path(temp) / "result.json"
+            argv = ["memory.py", "--pairs", "2", "--luma", __file__, "--chrome", __file__, "--output", str(output)]
+            with patch("sys.argv", argv), patch.object(memory, "os", SimpleNamespace(name="nt", environ={})), \
+                    patch.object(memory, "run", side_effect=sample), patch("builtins.print"):
+                memory.main()
+            result = json.loads(output.read_bytes())
+        self.assertEqual([s["browser"] for s in result["samples"]], ["luma", "chrome", "chrome", "luma"])
+        self.assertEqual(result["summary"]["luma"]["one_to_eight_ms"], dict(median=20, min=10, max=30))
+        self.assertEqual(result["summary"]["chrome"]["one_to_eight_ms"], dict(median=20, min=18, max=22))
 
     def test_slow_report_is_not_a_completed_stage(self):
         self.load_tabs()

@@ -1026,6 +1026,20 @@ function readingHost(url) {
     return u.href === url && !u.username && !u.password ? u.host : "";
   } catch { return ""; }
 }
+function readingEntries() {
+  const unread = [], read = [];
+  for (const entry of Array.isArray(db.reading) ? db.reading : []) {
+    const host = readingHost(entry?.url);
+    if (!host) continue;
+    const title = typeof entry.title === "string" && entry.title || host;
+    (entry.read === true ? read : unread).push({url:entry.url, title, host, read:entry.read === true});
+  }
+  return unread.concat(read);
+}
+function readingMatches(entries, term) {
+  const q = term.trim().toLowerCase();
+  return q ? entries.filter(e => (e.title + " " + e.url).toLowerCase().includes(q)) : entries;
+}
 let pendingReading = null;
 function readingStatus(text, error = false) {
   const status = $("#readingStatus");
@@ -1045,6 +1059,7 @@ function readingResult(m) {
   if (saved) {
     db.reading = m.entries;
     libraryRevision = m.revision;
+    if (scopeView?.kind === "reading") refreshSuggestions("reading");
   }
   const warning = m.ok && m.backup === false;
   const message = warning ? tr("Reading list saved. Could not update the backup.") :
@@ -1057,7 +1072,7 @@ function readingResult(m) {
     if (same || warning) readingStatus(message, !saved || warning);
   } else if (warning || (!panel && !m.ok)) notify(message);
 }
-function showReadingList() {
+function showReadingList(term = "") {
   const title = tr("Reading list"), search = esc(tr("Search reading list"));
   show("readingList", `<div id="readingList" role="dialog" aria-label="${esc(title)}">` +
     heading(title, false, '<span id="readingCount"></span>') +
@@ -1069,6 +1084,7 @@ function showReadingList() {
     esc(tr("Show more")) + '</button></div>', {width:432});
   const dialog = $("#readingList"), field = $("#readingFilter"), add = $("#readingAdd");
   const rows = $("#readingRows"), more = $("#moreReading");
+  field.value = term;
   let entries = [], matches = [], limit = bookmarkBatch;
   const column = button => button.hasAttribute("data-reading-mark") ? "[data-reading-mark]" :
     button.hasAttribute("data-reading-remove") ? "[data-reading-remove]" : "[data-go]";
@@ -1080,8 +1096,7 @@ function showReadingList() {
   function render(append = false) {
     const start = append ? rows.childElementCount : 0;
     if (!append) {
-      const term = field.value.trim().toLowerCase();
-      matches = term ? entries.filter(e => (e.title + " " + e.url).toLowerCase().includes(term)) : entries;
+      matches = readingMatches(entries, field.value);
       rows.replaceChildren();
     }
     const html = matches.slice(start, limit).map(({url, title, host, read}) => {
@@ -1110,12 +1125,7 @@ function showReadingList() {
   dialog.reload = fallback => {
     const focus = document.activeElement, scroll = rows.scrollTop;
     const target = position(focus) || (focus === document.body && fallback);
-    entries = [];
-    for (const entry of db.reading || []) {
-      const host = readingHost(entry?.url);
-      if (host) entries.push({url:entry.url, title:entry.title || host, host, read:entry.read === true});
-    }
-    entries.sort((a, b) => Number(a.read) - Number(b.read));
+    entries = readingEntries();
     $("#readingCount").textContent = tr("Unread: {count}", {count:entries.filter(e => !e.read).length});
     if (pendingReading) dialog.setAttribute("aria-busy", "true");
     else dialog.removeAttribute("aria-busy");
@@ -3064,8 +3074,15 @@ function action(cmd, id) {
   }
 }
 let scopeView = null, composingField = null;
+const scopeChoices = [
+  {id:"tabs", title:"Search tabs", glyph:"tabs"},
+  {id:"bookmarks", title:"Bookmarks", glyph:"star"},
+  {id:"history", title:"History", glyph:"history"},
+  {id:"reading", title:"Reading list", glyph:"book"},
+];
 function localScope(value) {
-  const match = /^\s*@(tabs|bookmarks|history)(?=\s|$)/i.exec(value);
+  if (value === "@") return {kind:"picker", term:""};
+  const match = /^\s*@(tabs|bookmarks|history|reading)(?=\s|$)/i.exec(value);
   return match && { kind: match[1].toLowerCase(), term: value.slice(match[0].length).trim() };
 }
 function clearScope() {
@@ -3075,18 +3092,41 @@ function clearScope() {
   scopeView = null;
 }
 function scopedLinks({kind, term}, scan = null) {
+  if (kind === "reading") {
+    // Reuse validated entries only while typing against the same snapshot.
+    // A submission has no scan and always rechecks the live list.
+    const last = scan && scopeView?.scan;
+    const entries = last?.reading && last.source === db.reading ? last.reading : readingEntries();
+    if (scan) Object.assign(scan, {source:db.reading, reading:entries});
+    return readingMatches(entries, term).slice(0, 7);
+  }
   const tabs = kind === "tabs", stars = kind === "bookmarks", q = term.toLowerCase();
   const source = tabs ? state.tabs : stars ? db.stars : db.history;
   // A longer query cannot match a previously rejected row. Keep at most
   // seven indices and the unexamined suffix, only while this popup is open.
   // Recheck submissions independently, including the URL safety checks.
-  const last = scan && scopeView?.scan;
-  const narrow = last && last.source === source && last.labels === translations && q.startsWith(last.q);
-  if (scan) Object.assign(scan, {source, labels: translations, q, hits: [], next: source.length});
+  // Compact tab edits mutate this array in place. Its revision changes for
+  // every insertion, move, update and close, but not for a simple selection.
+  const revision = tabs ? state.revision : null;
+  const previous = scan && scopeView?.kind === kind && scopeView.scan;
+  let last, prefixes;
+  if (previous && previous.source === source && previous.revision === revision && previous.labels === translations) {
+    // Keep a short trail for Backspace. Copy indices only, never a chain
+    // of popup objects, and discard it as soon as the source changes.
+    prefixes = previous.prefixes;
+    last = previous;
+    while (last && !q.startsWith(last.q)) last = prefixes?.pop();
+    if (last && tabs && source.length >= 128 && last.q.length < q.length && last.q.length <= 128) {
+      prefixes ??= [];
+      if (prefixes.length === 12) prefixes.shift();
+      prefixes.push({q:last.q, hits:last.hits, next:last.next});
+    }
+  }
+  if (scan) Object.assign(scan, {source, revision, labels: translations, q, hits: [], next: source.length, prefixes});
   const links = [];
-  let cursor = narrow ? last.next : 0, hit = 0;
-  while ((narrow && hit < last.hits.length) || cursor < source.length) {
-    const index = narrow && hit < last.hits.length ? last.hits[hit++] : cursor++;
+  let cursor = last?.next ?? 0, hit = 0;
+  while ((last && hit < last.hits.length) || cursor < source.length) {
+    const index = last && hit < last.hits.length ? last.hits[hit++] : cursor++;
     const link = source[index];
     const path = stars ? pathOf(link) : "";
     if (q && ![link.title, link.url, path].join(" ").toLowerCase().includes(q)) continue;
@@ -3132,6 +3172,7 @@ function chooseScope(view, index, other) {
   if (view.input.value !== view.raw || view.active !== state.active) return hide();
   if (view.more && index === view.items.length) {
     hide();
+    if (view.kind === "reading") return showReadingList(view.term);
     list(view.kind === "bookmarks" ? "stars" : view.kind);
     const filter = $("#filter");
     filter.value = view.term;
@@ -3140,6 +3181,13 @@ function chooseScope(view, index, other) {
   }
   const item = view.items[index];
   if (!item) return;
+  if (view.kind === "picker") {
+    const {input} = view;
+    input.value = "@" + item.id + " ";
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+    return suggestions(input);
+  }
   if (!scopedLinks(view).some(current => sameDestination(current, item))) {
     showScope(view.input, view, view);
     return;
@@ -3151,19 +3199,25 @@ function chooseScope(view, index, other) {
   send("select", {id: item.id});
 }
 function showScope(input, {kind, term}, previous = null) {
-  const tabs = kind === "tabs", stars = kind === "bookmarks";
-  const scan = stars ? {} : null;
-  const items = scopedLinks({kind, term}, scan), more = items.length > 6;
+  const tabs = kind === "tabs", stars = kind === "bookmarks", reading = kind === "reading";
+  const picker = kind === "picker", choice = scopeChoices.find(item => item.id === kind);
+  const scan = tabs || stars || reading ? {} : null;
+  const items = picker ? scopeChoices : scopedLinks({kind, term}, scan);
+  const more = !picker && items.length > 6;
   if (more) items.pop();
   const view = { input, kind, term, items, more, scan, raw: input.value, active: state.active,
     index: -1, lost: previous?.lost || false };
-  const label = tabs ? tr("Search tabs") : stars ? tr("Bookmarks") : tr("History");
-  const empty = tabs ? tr("No matching tabs") : stars ? tr("No matching bookmarks") : tr("No matching history entries");
+  const label = picker ? tr("Search in Luma") : tr(choice.title);
+  const empty = tabs ? tr("No matching tabs") : stars ? tr("No matching bookmarks") :
+    reading ? tr("No matching reading list entries") : tr("No matching history entries");
   const rows = items.map((item, i) => {
+    const attrs = `class="row" id="scopeItem${i}" role="option" aria-selected="false" tabindex="-1"`;
+    if (picker) return `<button ${attrs} data-scope-key="${item.id}">${icon(item.glyph)}` +
+      `<span class="ellipsis">${esc(tr(item.title))}</span><kbd>@${item.id}</kbd></button>`;
     const target = tabs ? `data-select="${item.id}"` : `data-go="${esc(item.url)}"`;
-    const detail = item.path ? item.path + " · " + item.url : item.url;
-    return `<button class="row" id="scopeItem${i}" role="option" aria-selected="false" tabindex="-1" ${target}>` +
-      icon(tabs ? "tabs" : stars ? "star" : "history") +
+    const prefix = reading ? (item.read ? tr("Read") : tr("Unread")) : item.path;
+    const detail = prefix ? prefix + " · " + item.url : item.url;
+    return `<button ${attrs} ${target}>` + icon(choice.glyph) +
       `<span class="ellipsis">${esc(item.title)}<small>${esc(detail)}</small></span></button>`;
   }).join("");
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
@@ -3309,6 +3363,8 @@ for (const field of [addr, query]) {
   };
   field.onkeydown = (e) => {
     if (e.isComposing || e.keyCode === 229 || composingField === field) return;
+    // Holding Enter after choosing a keyword must not also open its first match.
+    if (e.key === "Enter" && e.repeat && scopeView) return e.preventDefault();
     const arrow = (e.key === "ArrowDown" || e.key === "ArrowUp") &&
       !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
     if ((arrow || e.key === "Enter") && scopeKey(field, e.key, e.altKey)) {

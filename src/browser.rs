@@ -603,10 +603,7 @@ impl Browser {
         if !matches!(mode, SyncMode::Move { .. })
             && !matches!(mode, SyncMode::Update(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
         {
-            let _ = SetWindowTextW(
-                self.frame.hwnd,
-                &HSTRING::from(format!("{} — Luma", t.name())),
-            );
+            self.frame.set_caption(t.name());
         }
         self.tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
@@ -653,6 +650,9 @@ impl Browser {
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
+            if self.memory_test && i > 0 {
+                startup::mark_tab(id, "request");
+            }
             if let Err(e) = create(&self.env, self.frame.content, id) {
                 post(Event::Error(id, e.to_string()));
             }
@@ -1655,6 +1655,9 @@ impl Browser {
                     let _ = c.Close();
                     return Ok(true);
                 };
+                if self.memory_test && i > 0 {
+                    startup::mark_tab(id, "controller");
+                }
                 let v = View::attach(c, id, self.db.save_passwords)?;
                 let url = self.tabs[i].url.clone();
                 if let Some(zoom) = self.tabs[i].resume_zoom {
@@ -1673,6 +1676,9 @@ impl Browser {
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
                 startup::mark("page_nav");
+                if self.memory_test && i > 0 {
+                    startup::mark_tab(id, "navigate");
+                }
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
                     v.navigation_error(id)
                 }
@@ -1708,6 +1714,9 @@ impl Browser {
                         return Ok(true);
                     }
                     if action == PageAction::Visit {
+                        if self.memory_test && i > 0 {
+                            startup::mark_tab(id, "complete");
+                        }
                         let visit = if let Some(origin) = &self.benchmark_url {
                             if let Some(visits) = &mut self.visits {
                                 if self.active != id {

@@ -5,6 +5,7 @@ use std::{collections::BTreeMap, time::Instant};
 struct Timeline {
     origin: Instant,
     phases: BTreeMap<&'static str, f64>,
+    tabs: Vec<(u64, &'static str, f64)>,
 }
 
 thread_local! {
@@ -47,6 +48,7 @@ pub fn test_dir(origin: Instant) -> Outcome<PathBuf> {
             *cell.borrow_mut() = Some(Timeline {
                 origin,
                 phases: BTreeMap::new(),
+                tabs: Vec::new(),
             })
         });
     }
@@ -55,7 +57,7 @@ pub fn test_dir(origin: Instant) -> Outcome<PathBuf> {
 
 pub fn mark(key: &'static str) {
     TIMELINE.with(|cell| {
-        if let Some(Timeline { origin, phases }) = cell.borrow_mut().as_mut() {
+        if let Some(Timeline { origin, phases, .. }) = cell.borrow_mut().as_mut() {
             phases
                 .entry(key)
                 .or_insert_with(|| origin.elapsed().as_secs_f64() * 1000.0);
@@ -63,8 +65,27 @@ pub fn mark(key: &'static str) {
     });
 }
 
+// The memory fixture creates seven pages in order. Keep events in memory
+// until shutdown, so logging does not compete with loading the next page.
+pub fn mark_tab(id: u64, phase: &'static str) {
+    TIMELINE.with(|cell| {
+        if let Some(t) = cell.borrow_mut().as_mut() {
+            if t.tabs.len() < 32 {
+                t.tabs
+                    .push((id, phase, t.origin.elapsed().as_secs_f64() * 1000.0));
+            }
+        }
+    })
+}
+
 pub fn save(dir: &Path) -> Outcome<()> {
     if let Some(timeline) = TIMELINE.with(|cell| cell.take()) {
+        if !timeline.tabs.is_empty() {
+            fs::write(
+                dir.join("benchmark-open-tabs.json"),
+                serde_json::to_vec(&timeline.tabs)?,
+            )?;
+        }
         fs::write(
             dir.join("benchmark-phases.json"),
             serde_json::to_vec(&timeline.phases)?,
@@ -99,6 +120,7 @@ mod tests {
             *cell.borrow_mut() = Some(Timeline {
                 origin: Instant::now(),
                 phases: BTreeMap::from([("page_complete", 0.0)]),
+                tabs: Vec::new(),
             })
         });
         mark("page_complete");

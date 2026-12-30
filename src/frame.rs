@@ -19,12 +19,53 @@ struct Layout {
     overlay: Option<[i32; 4]>,
 }
 
+// Title, URL, history and zoom notifications can all describe the same
+// window caption. Remember only successful writes, without borrowing
+// across the synchronous window message.
+#[derive(Default)]
+struct Caption(RefCell<Option<String>>);
+
+impl Caption {
+    fn update(&self, name: &str, apply: impl FnOnce(&str) -> bool) {
+        if self.0.borrow().as_deref() == Some(name) {
+            return;
+        }
+        if apply(&format!("{name} — Luma")) {
+            self.0.replace(Some(name.to_owned()));
+        }
+    }
+}
+
+#[test]
+fn caption_changes_retry_on_failure_and_skip_unchanged_titles() {
+    let caption = Caption::default();
+    let mut attempts = Vec::new();
+    for (title, ok) in [
+        ("Docs", true),
+        ("Docs", true),
+        ("Mail", false),
+        ("Mail", true),
+        ("Mail", true),
+        ("Docs", true),
+    ] {
+        caption.update(title, |text| {
+            attempts.push(text.to_owned());
+            ok
+        });
+    }
+    assert_eq!(
+        attempts,
+        ["Docs — Luma", "Mail — Luma", "Mail — Luma", "Docs — Luma"]
+    );
+}
+
 pub struct Frame {
     pub hwnd: HWND,
     pub bar: HWND,
     pub content: HWND,
     restore: Option<WINDOWPLACEMENT>,
     applied: Cell<Option<Layout>>,
+    caption: Caption,
 }
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -173,7 +214,13 @@ impl Frame {
             bar,
             restore: None,
             applied: Cell::new(None),
+            caption: Caption::default(),
         })
+    }
+    pub unsafe fn set_caption(&self, name: &str) {
+        self.caption.update(name, |text| {
+            SetWindowTextW(self.hwnd, &HSTRING::from(text)).is_ok()
+        });
     }
     pub unsafe fn single_titlebar(&self) -> bool {
         let mut r = RECT::default();

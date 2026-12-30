@@ -121,6 +121,20 @@ async function checkReadingList(wait, url) {
   await wait("save a separate unread link", () => libraryRevision === first + 1 &&
     db.reading?.length === 1 && db.reading[0].url === url && !db.reading[0].read &&
     $("#readingRows [data-go]")?.dataset.go === url && $("#readingAdd").disabled);
+  hide();
+  addr.focus();
+  addr.value = "@";
+  addr.dispatchEvent(new Event("input"));
+  await wait("pick a local search", () => $$('#scopeResults[data-scope="picker"] [data-scope-key]').length === 4);
+  $('#scopeResults [data-scope-key="reading"]').click();
+  if (addr.value !== "@reading " || document.activeElement !== addr)
+    throw Error("Reading scope should be ready for typing");
+  await wait("find a reading link from the address bar", () =>
+    $('#scopeResults[data-scope="reading"] [data-go]')?.dataset.go === url && !db.reading[0].read);
+  hide();
+  addr.value = url;
+  addr.blur();
+  action("readingList");
   $("#readingRows [data-reading-mark]").click();
   await wait("mark saved link read", () => libraryRevision === first + 2 && db.reading[0]?.read &&
     !!$('#readingRows [data-read="true"]'));
