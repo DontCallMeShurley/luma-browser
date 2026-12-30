@@ -37,12 +37,18 @@ fn launch_options(
             memory = true;
         } else if arg == "--benchmark-memory-low" {
             low = true;
-        } else if arg == "--benchmark-typing" || arg == "--benchmark-typing-warm" {
-            typing = Some(arg == "--benchmark-typing-warm");
-        } else if arg.as_encoded_bytes().starts_with(b"--benchmark-typing=")
-            || arg
-                .as_encoded_bytes()
-                .starts_with(b"--benchmark-typing-warm=")
+        } else if arg == "--benchmark-typing" || arg == "--benchmark-paste" {
+            typing = Some(false);
+        } else if arg == "--benchmark-typing-warm" || arg == "--benchmark-paste-warm" {
+            typing = Some(true);
+        } else if [
+            "--benchmark-typing=",
+            "--benchmark-typing-warm=",
+            "--benchmark-paste=",
+            "--benchmark-paste-warm=",
+        ]
+        .iter()
+        .any(|flag| arg.as_encoded_bytes().starts_with(flag.as_bytes()))
         {
             return Err("Typing measurement takes no argument");
         } else if let Some(s) = arg.to_str() {
@@ -194,7 +200,12 @@ mod tests {
         let warm = "--benchmark-typing-warm";
         assert_eq!(launch(&[]), Ok((false, None)));
         assert_eq!(launch(&[test, port, memory]), Ok((true, None)));
-        for (mode, expected) in [(cold, false), (warm, true)] {
+        for (mode, expected) in [
+            (cold, false),
+            (warm, true),
+            ("--benchmark-paste", false),
+            ("--benchmark-paste-warm", true),
+        ] {
             assert_eq!(
                 launch(&[test, port, memory, mode]),
                 Ok((true, Some(expected)))
@@ -221,6 +232,8 @@ mod tests {
                 memory,
                 cold,
                 warm,
+                "--benchmark-paste",
+                "--benchmark-paste-warm",
                 "--benchmark-memory-low",
                 "--benchmark-traversal",
                 "--benchmark-visits",

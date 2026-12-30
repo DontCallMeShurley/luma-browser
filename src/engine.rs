@@ -285,13 +285,77 @@ pub unsafe fn create(
     )
 }
 
+enum BlankState<T> {
+    Waiting,
+    Ready(T),
+    Submitted,
+    Finished,
+}
+
+// Before Enter the draft owns the request. After an early Enter the tab owns
+// it. The callback holds only a weak reference and never sees the address.
+pub(super) struct BlankRequest<T = ICoreWebView2Controller>(Cell<BlankState<T>>);
+pub(super) enum BlankClaim<T = ICoreWebView2Controller> {
+    Ready(T),
+    Pending(Rc<BlankRequest<T>>),
+}
+
+impl<T> BlankRequest<T> {
+    fn new() -> Rc<Self> {
+        Rc::new(Self(Cell::new(BlankState::Waiting)))
+    }
+
+    fn claim(self: Rc<Self>) -> Option<BlankClaim<T>> {
+        match self.0.replace(BlankState::Finished) {
+            BlankState::Waiting => {
+                self.0.set(BlankState::Submitted);
+                Some(BlankClaim::Pending(self))
+            }
+            BlankState::Ready(c) => Some(BlankClaim::Ready(c)),
+            other => {
+                self.0.set(other);
+                None
+            }
+        }
+    }
+
+    fn cancel(&self) -> Option<T> {
+        match self.0.replace(BlankState::Finished) {
+            BlankState::Ready(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    fn complete(
+        request: &Weak<Self>,
+        result: Option<T>,
+        deliver: impl FnOnce(Option<T>),
+        close: impl FnOnce(T),
+    ) {
+        if let Some(slot) = request.upgrade() {
+            match slot.0.replace(BlankState::Finished) {
+                BlankState::Waiting => {
+                    if let Some(c) = result {
+                        slot.0.set(BlankState::Ready(c));
+                    }
+                    return;
+                }
+                BlankState::Submitted => return deliver(result),
+                other => slot.0.set(other),
+            }
+        }
+        if let Some(c) = result {
+            close(c);
+        }
+    }
+}
+
 // One hidden controller at most, with neither a URL nor access to the draft.
-// A late callback closes its own controller if the draft has been abandoned.
 pub struct BlankController {
     id: u64,
     host: HWND,
     since: std::time::Instant,
-    idle: Rc<Cell<Option<ICoreWebView2Controller>>>,
+    idle: Option<Rc<BlankRequest>>,
 }
 
 impl BlankController {
@@ -302,21 +366,30 @@ impl BlankController {
         self.since.elapsed() >= std::time::Duration::from_millis(Self::TTL_MS.into())
     }
     pub unsafe fn request(env: &ICoreWebView2Environment, host: HWND, id: u64) -> Option<Self> {
-        let idle = Rc::new(Cell::new(None));
+        let idle = BlankRequest::new();
         let weak = Rc::downgrade(&idle);
         env.CreateCoreWebView2Controller(
             host,
             &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
                 move |status, controller| {
-                    if let Some(c) = controller {
+                    let controller = controller.and_then(|c| {
                         if status.is_ok() && c.SetIsVisible(false).is_ok() {
-                            if let Some(slot) = weak.upgrade() {
-                                slot.set(Some(c));
-                                return Ok(());
-                            }
+                            return Some(c);
                         }
                         let _ = c.Close();
-                    }
+                        None
+                    });
+                    BlankRequest::complete(
+                        &weak,
+                        controller,
+                        |result| match result {
+                            Some(c) => post(Event::Created(id, c)),
+                            None => post(Event::Error(id, "Controller preparation failed".into())),
+                        },
+                        |c| {
+                            let _ = c.Close();
+                        },
+                    );
                     Ok(())
                 },
             )),
@@ -326,14 +399,14 @@ impl BlankController {
             id,
             host,
             since: std::time::Instant::now(),
-            idle,
+            idle: Some(idle),
         };
         (SetTimer(Some(host), Self::TIMER, Self::TTL_MS, None) != 0).then_some(blank)
     }
 
-    pub fn claim(self, id: u64) -> Option<ICoreWebView2Controller> {
+    pub(super) fn claim(mut self, id: u64) -> Option<BlankClaim> {
         if id == self.id && !self.expired() {
-            self.idle.take()
+            self.idle.take()?.claim()
         } else {
             None
         }
@@ -345,7 +418,7 @@ impl Drop for BlankController {
         unsafe {
             let _ = KillTimer(Some(self.host), Self::TIMER);
         }
-        if let Some(c) = self.idle.take() {
+        if let Some(c) = self.idle.take().and_then(|slot| slot.cancel()) {
             unsafe {
                 let _ = c.Close();
             }
@@ -814,6 +887,82 @@ impl View {
 #[cfg(test)]
 mod test {
     use super::*;
+
+    fn finish_blank(
+        request: &Weak<BlankRequest<u32>>,
+        controller: Option<u32>,
+    ) -> (Vec<Option<u32>>, Vec<u32>) {
+        let mut delivered = Vec::new();
+        let mut closed = Vec::new();
+        BlankRequest::complete(
+            request,
+            controller,
+            |c| delivered.push(c),
+            |c| closed.push(c),
+        );
+        (delivered, closed)
+    }
+
+    #[test]
+    fn a_ready_blank_is_claimed_once_or_closed_on_expiry() {
+        let draft = BlankRequest::new();
+        let callback = Rc::downgrade(&draft);
+        assert_eq!(finish_blank(&callback, Some(1)), (vec![], vec![]));
+        assert_eq!(finish_blank(&callback, Some(2)), (vec![], vec![2]));
+        assert!(matches!(draft.clone().claim(), Some(BlankClaim::Ready(1))));
+        assert!(draft.claim().is_none());
+
+        let draft = BlankRequest::new();
+        finish_blank(&Rc::downgrade(&draft), Some(3));
+        assert_eq!(draft.cancel(), Some(3));
+        assert!(draft.claim().is_none());
+    }
+
+    #[test]
+    fn early_enter_routes_the_callback_once_even_if_the_draft_is_gone() {
+        let draft = BlankRequest::new();
+        let callback = Rc::downgrade(&draft);
+        let Some(BlankClaim::Pending(tab)) = draft.claim() else {
+            panic!("Expected an outstanding request");
+        };
+        assert!(tab.clone().claim().is_none());
+        assert_eq!(finish_blank(&callback, Some(1)), (vec![Some(1)], vec![]));
+        assert_eq!(finish_blank(&callback, Some(2)), (vec![], vec![2]));
+        assert_eq!(finish_blank(&callback, None), (vec![], vec![]));
+        assert!(tab.cancel().is_none());
+    }
+
+    #[test]
+    fn late_controllers_close_after_draft_cancellation_or_tab_removal() {
+        for submitted in [false, true] {
+            let draft = BlankRequest::new();
+            let callback = Rc::downgrade(&draft);
+            if submitted {
+                drop(draft.claim());
+            } else {
+                assert!(draft.cancel().is_none());
+                drop(draft);
+            }
+            assert_eq!(finish_blank(&callback, Some(1)), (vec![], vec![1]));
+            assert_eq!(finish_blank(&callback, None), (vec![], vec![]));
+        }
+    }
+
+    #[test]
+    fn failed_preparation_falls_back_on_claim_or_reports_one_failure_after_claim() {
+        let draft = BlankRequest::new();
+        assert_eq!(finish_blank(&Rc::downgrade(&draft), None), (vec![], vec![]));
+        assert!(draft.claim().is_none());
+
+        let draft = BlankRequest::new();
+        let callback = Rc::downgrade(&draft);
+        let Some(BlankClaim::Pending(_tab)) = draft.claim() else {
+            panic!("Expected an outstanding request");
+        };
+        assert_eq!(finish_blank(&callback, None), (vec![None], vec![]));
+        assert_eq!(finish_blank(&callback, None), (vec![], vec![]));
+        assert_eq!(finish_blank(&callback, Some(1)), (vec![], vec![1]));
+    }
 
     #[test]
     fn shell_navigation_is_closed_except_for_a_single_local_fallback() {

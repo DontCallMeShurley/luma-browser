@@ -1,4 +1,5 @@
 """Synthetic typing reports and mocked memory runs. No browsers or network."""
+from contextlib import ExitStack
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,11 +11,14 @@ import typed_tabs
 
 
 IDS = [3, 8, 9, 13, 15, 16, 17, 19]
+MODES = (("cold", "--benchmark-typing"), ("warm", "--benchmark-typing-warm"),
+         ("paste-cold", "--benchmark-paste"), ("paste-warm", "--benchmark-paste-warm"))
 
 
-def trace():
-    return dict(ids=IDS[1:], times=[45.25] * 7, delays=[250, 300, 301, 302, 304, 305, 4999.5],
-                prepared=[False] * 7)
+def trace(paste=False):
+    delays = [0, .1, 1, 10, 100, 249.9, 4999.5] if paste else [250, 300, 301, 302, 304, 305, 4999.5]
+    return dict(ids=IDS[1:], times=[45.25] * 7, delays=delays,
+                prepared=[False] * 7, pending=[False] * 7, paste=paste)
 
 
 class DraftSampleTest(unittest.TestCase):
@@ -104,27 +108,31 @@ class DraftSampleTest(unittest.TestCase):
 
 class TypedTabsTest(unittest.TestCase):
     def test_exclusive_flags_and_normal_memory_mode(self):
-        for mode, suffix in (("cold", ""), ("warm", "-warm")):
-            self.assertEqual(memory.luma_flags("luma", False, typing=mode),
-                             ["--benchmark-memory", "--benchmark-typing" + suffix])
+        for mode, flag in MODES:
+            self.assertEqual(memory.luma_flags("luma", False, typing=mode), ["--benchmark-memory", flag])
         self.assertEqual(memory.luma_flags("luma", False), ["--benchmark-memory"])
         with patch.object(memory, "isolated_profile") as profile:
-            for browser, options in (("luma", dict(typing="other")), ("chrome", dict(typing="cold")),
-                                     ("luma", dict(typing="warm", reduce_background=True)),
-                                     ("luma", dict(typing="cold", switch_test=True))):
+            for unknown in ("other", "paste", ["cold", "paste-cold"]):
                 with self.assertRaises(ValueError):
-                    memory.run(browser, Path("stub"), **options)
+                    memory.run("luma", Path("stub"), typing=unknown)
+            for mode, _ in MODES:
+                for browser, options in (("chrome", {}), ("luma", dict(reduce_background=True)),
+                                         ("luma", dict(switch_test=True))):
+                    with self.assertRaises(ValueError):
+                        memory.run(browser, Path("stub"), typing=mode, **options)
             profile.assert_not_called()
 
-    def test_invalid_markers_and_cold_preparation_are_rejected(self):
+    def test_invalid_markers_are_rejected(self):
         bad = [None, {}, [], dict(trace(), extra=0), dict(trace(), ids=IDS[:-1])]
         for field in trace():
+            bad.append({key: value for key, value in trace().items() if key != field})
             bad += [dict(trace(), **{field: value}) for value in (None, [], [1] * 6, [1] * 8)]
         for field, values in (
             ("ids", (8.0, True, IDS[2])),
             ("times", (False, True, "99", 0, -1, 39000, float("nan"), float("inf"))),
             ("delays", (249.99, 5000, float("-inf"), float("nan"))),
             ("prepared", (0, 1, None, "false")),
+            ("pending", (0, 1, None, "true")),
         ):
             for value in values:
                 row = trace()
@@ -135,21 +143,45 @@ class TypedTabsTest(unittest.TestCase):
                 read.return_value = payload
                 with self.subTest(payload=payload), self.assertRaises(RuntimeError):
                     memory.typed_tab_times(Path("profile"), IDS, "warm")
-            read.return_value = json.dumps(dict(trace(), prepared=[True] + [False] * 6)).encode()
-            with self.assertRaisesRegex(RuntimeError, "preparation"):
-                memory.typed_tab_times(Path("profile"), IDS, "cold")
             read.side_effect = FileNotFoundError
             with self.assertRaisesRegex(RuntimeError, "Missing"):
                 memory.typed_tab_times(Path("profile"), IDS, "warm")
 
+    def test_mode_matches_delay_and_controller_flags(self):
+        def reject(data, reason):
+            with self.subTest(mode=mode, data=data), \
+                    patch.object(Path, "read_bytes", return_value=json.dumps(data).encode()), \
+                    self.assertRaisesRegex(RuntimeError, reason):
+                memory.typed_tab_times(Path("profile"), IDS, mode)
+
+        for mode, _ in MODES:
+            paste = mode.startswith("paste-")
+            row = trace(paste)
+            for marker in (not paste, int(paste), "false"):
+                reject(dict(row, paste=marker), "mode")
+            for delay in (False, 5000, -0.01 if paste else 249.99):
+                reject(dict(row, delays=[delay] * 7), "delays")
+            flag = [False] * 6 + [True]
+            reject(dict(row, prepared=flag, pending=flag), "preparation")
+            if mode.endswith("cold"):
+                reject(dict(row, prepared=flag), "preparation")
+                reject(dict(row, pending=flag), "preparation")
+
     def test_run_reads_only_typing_and_memory_checkpoints_in_the_disposable_profile(self):
+        for mode, flag in MODES:
+            with self.subTest(mode=mode), ExitStack() as stack:
+                self.mock_run(mode, flag, stack)
+
+    def mock_run(self, mode, flag, stack):
         seq = memory.Sequence("luma")
         seq.held.update(memory.STAGES)
         seq.verified = {"one": {0: "visible"}, "finish": {7: "visible"},
                         "eight": {i: "visible" if i == 7 else "hidden" for i in range(8)}}
         seq.requested, seq.loaded = 1, [0]
-        row = trace()
-        row["prepared"][2] = True
+        paste = mode.startswith("paste-")
+        row = trace(paste)
+        if mode.endswith("warm"):
+            row["prepared"][2] = row["pending"][3] = True
         files = {"benchmark-memory-" + name: IDS for name in ("eight", "released", "restored")}
         files.update({"benchmark-memory-one": IDS[:1], "benchmark-typing.json": row})
 
@@ -165,13 +197,14 @@ class TypedTabsTest(unittest.TestCase):
         def exists(path):
             if path != marker:
                 return path.name in files
+            self.assertFalse(paste, "Paste must not wait for a draft marker")
             self.assertTrue(seq.release["one"].is_set())
             self.assertFalse(seq.release["eight"].is_set())
             observed.append(samples.call_count)
             return len(observed) == 2
 
         def replace(name):
-            return self.enterContext(patch.object(memory, name))
+            return stack.enter_context(patch.object(memory, name))
 
         replace("isolated_profile").return_value.__enter__.return_value = "temp"
         replace("MemoryServer").return_value.__enter__.return_value.server_port = 1234
@@ -193,27 +226,39 @@ class TypedTabsTest(unittest.TestCase):
         samples = replace("snapshots")
         samples.return_value = dict(private_bytes=[1, 2, 3])
         with patch.object(memory.time, "sleep"), patch.object(Path, "is_file", autospec=True, side_effect=exists), \
-                patch.object(memory.time, "perf_counter", side_effect=[0, .14, .144]), \
+                patch.object(memory.time, "perf_counter", side_effect=[] if paste else [0, .14, .144]), \
                 patch.object(Path, "read_bytes", autospec=True, side_effect=read):
-            result = memory.run("luma", Path("stub"), typing="warm")
+            result = memory.run("luma", Path("stub"), typing=mode)
         self.assertFalse(files)
-        self.assertEqual(observed, [1, 1])
-        self.assertEqual(result["first_draft"], dict(after_marker_ms=144, private_bytes=12,
-                                                    working_set_bytes=16, processes=2))
-        self.assertEqual(process.Popen.call_args.args[0][-2:], ["--benchmark-memory", "--benchmark-typing-warm"])
+        if paste:
+            self.assertNotIn("first_draft", result)
+            root.children.assert_not_called()
+        else:
+            self.assertEqual(observed, [1, 1])
+            self.assertEqual(result["first_draft"], dict(after_marker_ms=144, private_bytes=12,
+                                                        working_set_bytes=16, processes=2))
+        self.assertEqual(process.Popen.call_args.args[0][-2:], ["--benchmark-memory", flag])
         self.assertEqual(samples.call_count, 3)
         self.assertEqual(result["shutdown"], "browser")
         self.assertEqual(result["visible"]["eight"], ["hidden"] * 7 + ["visible"])
         self.assertEqual(result["typed_ids"], IDS[1:])
         self.assertEqual(result["prepared"], row["prepared"])
+        self.assertEqual(result["pending"], row["pending"])
+        self.assertIs(result["paste"], paste)
         self.assertEqual(result["typing_ms"], row["times"])
         self.assertEqual(result["draft_ms"], row["delays"])
         self.assertNotIn("one_to_eight_ms", result)
         self.assertNotIn("native_tab_phases_ms", result)
 
     def test_alternating_same_build_and_run_medians_include_unprepared_warm_attempts(self):
+        for paste in (False, True):
+            with self.subTest(paste=paste):
+                self.check_comparison(paste)
+
+    def check_comparison(self, paste):
         calls = []
         exe = Path(__file__)
+        delay = 0 if paste else 300
 
         def sample(name, path, *, typing):
             self.assertEqual((name, path), ("luma", exe))
@@ -225,29 +270,48 @@ class TypedTabsTest(unittest.TestCase):
             # Median of the per-launch deltas differs from the difference of medians.
             draft = dict(after_marker_ms=144, private_bytes=[5000, 20, 80, 30, 30, 100, 65][pair],
                          working_set_bytes=700, processes=3)
-            return dict(typing_ms=timings, draft_ms=[300] * 7, typed_ids=IDS[1:], first_draft=draft,
-                        prepared=[typing == "warm"] * 3 + [False] * 4, **sizes)
+            if not paste:
+                sizes["first_draft"] = draft
+            warm = typing.endswith("warm")
+            return dict(typing_ms=timings, draft_ms=[delay] * 7, typed_ids=IDS[1:], paste=paste,
+                        prepared=[warm] * 3 + [False] * 4, pending=[False] * 5 + [warm] * 2, **sizes)
 
         with patch.object(typed_tabs, "run", side_effect=sample), patch("builtins.print"):
             for count in (0, 1, 3):
                 with self.assertRaises(ValueError):
-                    typed_tabs.compare(exe, count)
-            data = typed_tabs.compare(exe, 6)
-        self.assertEqual(calls, ["warm", "cold"] + ["cold", "warm", "warm", "cold"] * 3)
+                    typed_tabs.compare(exe, count, paste=paste)
+            data = typed_tabs.compare(exe, 6, paste=paste)
+        variants = ["warm", "cold"] + ["cold", "warm", "warm", "cold"] * 3
+        self.assertEqual(calls, ["paste-" + v for v in variants] if paste else variants)
         self.assertEqual([s["pair"] for s in data["warmup"]], [0, 0])
         self.assertEqual(len(data["samples"]), 12)
-        self.assertEqual(data["draft_target_ms"], 300)
+        self.assertEqual(data["draft_target_ms"], delay)
         self.assertEqual(data["offsets_ms"], memory.OFFSETS)
-        self.assertEqual(data["samples"][0]["first_draft"]["after_marker_ms"], 144)
-        self.assertEqual(data["samples"][0]["medians"]["draft_growth_bytes"], 9)
+        rows = data["warmup"] + data["samples"]
+        self.assertEqual([row["variant"] for row in rows], variants)
+        for row in rows:
+            self.assertIs(row["paste"], paste)
+            self.assertEqual(row["pending_count"], 2 if row["variant"] == "warm" else 0)
+            if paste:
+                self.assertNotIn("first_draft", row)
+                self.assertNotIn("draft_private_bytes", row["medians"])
+                self.assertNotIn("draft_growth_bytes", row["medians"])
+        if not paste:
+            self.assertEqual(data["samples"][0]["first_draft"]["after_marker_ms"], 144)
+            self.assertEqual(data["samples"][0]["medians"]["draft_growth_bytes"], 9)
         self.assertEqual(data["samples"][2]["typing_ms"], [70] * 3 + [100] * 4)
         for variant, count in (("cold", 0), ("warm", 18)):
             summary = data["summary"][variant]
             self.assertEqual(summary["enter_to_ready_ms"], dict(median=60, min=20, max=100))
             self.assertEqual((summary["prepared_count"], summary["submissions"]), (count, 42))
-            self.assertEqual(summary["draft_ms"], dict(median=300, min=300, max=300))
-            self.assertEqual(summary["draft_private_bytes"], dict(median=47.5, min=20, max=100))
-            self.assertEqual(summary["draft_growth_bytes"], dict(median=6.5, min=-11, max=59))
+            self.assertEqual(summary["pending_count"], 12 if variant == "warm" else 0)
+            self.assertEqual(summary["draft_ms"], dict(median=delay, min=delay, max=delay))
+            if paste:
+                self.assertNotIn("draft_private_bytes", summary)
+                self.assertNotIn("draft_growth_bytes", summary)
+            else:
+                self.assertEqual(summary["draft_private_bytes"], dict(median=47.5, min=20, max=100))
+                self.assertEqual(summary["draft_growth_bytes"], dict(median=6.5, min=-11, max=59))
             self.assertEqual([summary[k + "_private_bytes"]["median"] for k in ("one", "eight", "after")],
                              [36, 113, 7])
 
@@ -257,12 +321,15 @@ class TypedTabsTest(unittest.TestCase):
                 patch.object(typed_tabs, "compare", return_value={"summary": {}}) as compare, \
                 patch.object(Path, "write_text") as write, patch("builtins.print"):
             typed_tabs.main()
-            compare.assert_called_once_with(Path(__file__).resolve(), 6)
+            compare.assert_called_once_with(Path(__file__).resolve(), 6, paste=False)
             self.assertEqual(json.loads(write.call_args.args[0]), {"summary": {}})
+            cli.insert(1, "--paste")
+            typed_tabs.main()
+            compare.assert_called_with(Path(__file__).resolve(), 6, paste=True)
             cli[-1] = __file__
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 typed_tabs.main()
-            self.assertEqual(write.call_count, 1)
+            self.assertEqual(write.call_count, 2)
 
     def test_failed_draft_does_not_publish_a_report(self):
         cli = ["typed_tabs.py", "--luma", __file__, "--output", "synthetic.json"]

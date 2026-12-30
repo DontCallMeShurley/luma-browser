@@ -57,6 +57,7 @@ struct Tab {
     back: bool,
     forward: bool,
     view: Option<View>,
+    pending_controller: Option<std::rc::Rc<BlankRequest>>,
     muted: bool,
     pinned: bool,
     resumable: bool,
@@ -247,6 +248,7 @@ impl Tab {
             back: false,
             forward: false,
             view: None,
+            pending_controller: None,
             muted: false,
             pinned: false,
             resumable: false,
@@ -377,7 +379,9 @@ pub struct Browser {
     benchmark_url: Option<String>,
     memory_test: bool,
     typing: Option<bool>,
+    paste: bool,
     prepared: Vec<bool>,
+    pending_claims: Vec<bool>,
     blank: Option<BlankController>,
     visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
@@ -393,6 +397,7 @@ impl Browser {
         testing: bool,
         loaded: profile::Opened,
     ) -> Outcome<Self> {
+        let typing = testing.then(crate::visit_check::typing_mode).flatten();
         let mut app = Self {
             startup_notice: None,
             startup_event: None,
@@ -424,8 +429,12 @@ impl Browser {
                     .then(crate::visit_check::Visits::default)
             },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
-            typing: testing.then(crate::visit_check::typing_mode).flatten(),
+            typing,
+            paste: typing.is_some()
+                && std::env::args_os()
+                    .any(|a| a == "--benchmark-paste" || a == "--benchmark-paste-warm"),
             prepared: Vec::new(),
+            pending_claims: Vec::new(),
             blank: None,
             benchmark_url: if testing {
                 startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
@@ -764,14 +773,21 @@ impl Browser {
             return Ok(());
         }
         if init {
-            let prepared = self.blank.take().and_then(|blank| blank.claim(id));
+            let claim = self.blank.take().and_then(|blank| blank.claim(id));
             if self.typing.is_some() {
-                self.prepared.push(prepared.is_some());
+                self.prepared
+                    .push(matches!(claim, Some(BlankClaim::Ready(_))));
+                self.pending_claims
+                    .push(matches!(claim, Some(BlankClaim::Pending(_))));
             }
-            if let Some(controller) = prepared {
-                post(Event::Created(id, controller));
-            } else if let Err(e) = create(&self.env, self.frame.content, id) {
-                post(Event::Error(id, e.to_string()))
+            match claim {
+                Some(BlankClaim::Ready(c)) => post(Event::Created(id, c)),
+                Some(BlankClaim::Pending(request)) => tab.pending_controller = Some(request),
+                None => {
+                    if let Err(e) = create(&self.env, self.frame.content, id) {
+                        post(Event::Error(id, e.to_string()))
+                    }
+                }
             }
         }
         self.choose_with(id, true, SyncMode::Update(idx));
@@ -952,8 +968,12 @@ impl Browser {
                 self.startup();
                 if let Some(url) = &self.benchmark_url {
                     // The state message must reach the shell before it can acknowledge layout.
-                    self.tell(json!({"kind":"benchmarkShell","id":self.active,"url":url,
-                        "typing":self.typing.is_some()}));
+                    let mut message = json!({"kind":"benchmarkShell","id":self.active,"url":url,
+                        "typing":self.typing.is_some()});
+                    if self.paste {
+                        message["paste"] = json!(true);
+                    }
+                    self.tell(message);
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
@@ -999,9 +1019,11 @@ impl Browser {
                 let times: [f64; 7] = serde_json::from_value(m["times"].clone())?;
                 let delays: [f64; 7] = serde_json::from_value(m["delays"].clone())?;
                 let ids: [u64; 7] = serde_json::from_value(m["ids"].clone())?;
+                let min_delay = if self.paste { 0.0 } else { 250.0 };
                 if !times.iter().all(|t| *t > 0.0 && *t < 39000.0)
-                    || !delays.iter().all(|d| (250.0..5000.0).contains(d))
+                    || !delays.iter().all(|d| (min_delay..5000.0).contains(d))
                     || self.prepared.len() != 7
+                    || self.pending_claims.len() != 7
                     || self.tabs.len() != 8
                     || self.active != ids[6]
                     || self.tabs.iter().skip(1).map(|t| t.id).ne(ids)
@@ -1016,7 +1038,7 @@ impl Browser {
                 serde_json::to_writer(
                     &mut file,
                     &json!({"times":times, "delays":delays,
-                    "ids":ids,"prepared":self.prepared}),
+                    "ids":ids,"prepared":self.prepared,"pending":self.pending_claims,"paste":self.paste}),
                 )?;
             }
             "benchmarkSwitches" if self.memory_test && self.ready => {
@@ -1897,6 +1919,7 @@ impl Browser {
                     let _ = c.Close();
                     return Ok(true);
                 };
+                self.tabs[i].pending_controller = None;
                 if self.memory_test && self.typing.is_none() && i > 0 {
                     startup::mark_tab(id, "controller");
                 }
@@ -1931,6 +1954,14 @@ impl Browser {
             Event::Error(0, msg) => return Err(msg.into()),
             Event::Error(id, msg) => {
                 if let Some(i) = self.index(id) {
+                    // A failed speculative request gets the usual foreground
+                    // attempt once. A later failure follows the normal UI path.
+                    if self.tabs[i].pending_controller.take().is_some() {
+                        if let Err(e) = create(&self.env, self.frame.content, id) {
+                            post(Event::Error(id, e.to_string()));
+                        }
+                        return Ok(true);
+                    }
                     self.tabs[i].busy = false;
                     self.tabs[i].home = true;
                     self.resize();

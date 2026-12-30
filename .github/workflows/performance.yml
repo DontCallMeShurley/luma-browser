@@ -35,6 +35,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Memory harness tests failed" }
           python -B bench/test_typed_tabs.py
           if ($LASTEXITCODE) { throw "Typed navigation tests failed" }
+          python -B scripts/test_typed_report.py
+          if ($LASTEXITCODE) { throw "Typing report tests failed" }
           node --check bench/memory-shell.js
           if ($LASTEXITCODE) { throw "Memory driver is invalid" }
           ./build.ps1 -Package -MeasureBackups -MeasureTabState -MeasureProfile
@@ -97,7 +99,9 @@ jobs:
         run: |
           python -B bench/typed_tabs.py --luma dist/Luma.exe --pairs 6 --output typed-tabs.json
           if ($LASTEXITCODE) { throw "Typed navigation failed" }
-          python -B -c "import json, hashlib, pathlib, scripts.typed_report as check; check.validate(json.load(open('typed-tabs.json')), hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest())"
+          python -B bench/typed_tabs.py --luma dist/Luma.exe --paste --pairs 6 --output pasted-tabs.json
+          if ($LASTEXITCODE) { throw "Pasted navigation failed" }
+          python -B -c "import json, hashlib, pathlib, scripts.typed_report as check; digest = hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest(); check.validate(json.load(open('typed-tabs.json')), digest, paste=False); check.validate(json.load(open('pasted-tabs.json')), digest, paste=True)"
       - name: Keep the exact EXE used for the Windows results
         uses: actions/upload-artifact@v4
         with:
@@ -123,6 +127,7 @@ jobs:
             traversal.json
             cache-trial.json
             typed-tabs.json
+            pasted-tabs.json
             launch-pair.json
             populated-pair.json
             navigation-pair.json

@@ -19,21 +19,22 @@
     }
     function input(text) {
       addr.value += text;
-      addr.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: text }));
+      const inputType = typed.paste ? "insertFromPaste" : "insertText";
+      addr.dispatchEvent(new InputEvent("input", { bubbles: true, inputType, data: text }));
     }
     checkDraft("");
     if (!Number.isSafeInteger(id) || id <= 0 || state.tabs[0].id === id || typed.ids.includes(id))
       throw Error("Expected a new tab");
     typed.ids.push(id);
     stage = "draft";
-    if (next === 1) send("benchmarkDraft", { id });
-    input(url[0]);
+    if (next === 1 && !typed.paste) send("benchmarkDraft", { id });
+    input(typed.paste ? url : url[0]);
     const draft = performance.now();
-    setTimeout(() => {
+    function submit() {
       try {
-        checkDraft(url[0]);
+        checkDraft(typed.paste ? url : url[0]);
         typed.delays.push(performance.now() - draft);
-        input(url.slice(1));
+        if (!typed.paste) input(url.slice(1));
         checkDraft(url);
         const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true, cancelable: true });
         stage = "loading";
@@ -42,7 +43,9 @@
       } catch (error) {
         fail(error);
       }
-    }, 300);
+    }
+    if (typed.paste) submit();
+    else setTimeout(submit, 300);
   }
   function switchPage() {
     target = switches.length % 2 ? 7 : switches.length / 2;
@@ -64,7 +67,7 @@
     try {
       if (data.kind === "benchmarkShell") {
         origin = data.url;
-        if (data.typing === true) typed = { times: [], delays: [], ids: [] };
+        if (data.typing === true) typed = { times: [], delays: [], ids: [], paste: data.paste === true };
       } else if (stage === "new tab" && data.kind === "action" && data.cmd === "address") {
         return typePage();
       } else if (!["state", "tabUpdated", "tabInserted", "tabRemoved"].includes(data.kind)) return;

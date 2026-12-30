@@ -22,6 +22,12 @@ PATHS = ["/", *(f"/page/{i}" for i in range(1, 8))]
 STAGES = ("one", "eight", "after", "finish")
 OFFSETS = [500, 1000, 1500]
 METRICS = ("private_bytes", "working_set_bytes")
+TYPING_FLAGS = {
+    "cold": "--benchmark-typing",
+    "warm": "--benchmark-typing-warm",
+    "paste-cold": "--benchmark-paste",
+    "paste-warm": "--benchmark-paste-warm",
+}
 METHOD = (
     "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
     "One psutil memory_info() call per process provides both private_bytes (private commit) "
@@ -271,7 +277,8 @@ def measure(seq, root, folder, children, *, typing=None):
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
             result[stage] = snapshots(root, engine, children)
         seq.release[stage].set()
-        if stage == "one" and typing is not None:
+        # Synchronous paste and Enter leave no draft interval to sample.
+        if stage == "one" and typing in ("cold", "warm"):
             wait("one", (profile / "benchmark-first-draft").is_file, "first address draft")
             result["first_draft"] = sample_draft(seq, root, children)
     if seq.luma:
@@ -291,9 +298,10 @@ def measure(seq, root, folder, children, *, typing=None):
 
 def luma_flags(browser, reduce_background, *, typing=None, switch_test=False):
     if typing is not None:
-        if browser != "luma" or typing not in ("cold", "warm") or reduce_background or switch_test:
-            raise ValueError("Use cold or warm typing alone in the Luma memory workload")
-        return ["--benchmark-memory", "--benchmark-typing-warm" if typing == "warm" else "--benchmark-typing"]
+        if (browser != "luma" or not isinstance(typing, str) or typing not in TYPING_FLAGS or
+                reduce_background or switch_test):
+            raise ValueError("Choose one cold or warm typing or paste mode in the Luma memory workload")
+        return ["--benchmark-memory", TYPING_FLAGS[typing]]
     if browser != "luma":
         if reduce_background:
             raise ValueError("Reduced background memory is a Luma-only experiment")
@@ -322,20 +330,27 @@ def native_tab_phases(rows, ids):
 
 def typed_tab_times(profile, ids, mode):
     """Require seven timed submissions to the same tabs observed at the native checkpoints."""
+    require(isinstance(mode, str) and mode in TYPING_FLAGS, "Unknown typing mode")
+    paste = mode.startswith("paste-")
+    warm = mode.endswith("warm")
     try:
         trace = json.loads((profile / "benchmark-typing.json").read_bytes())
     except (OSError, ValueError):
         raise RuntimeError("Missing or invalid typing trace") from None
-    require(isinstance(trace, dict) and set(trace) == {"times", "delays", "ids", "prepared"} and
-            all(isinstance(v, list) and len(v) == 7 for v in trace.values()), "Typing trace shape")
+    vectors = {"times", "delays", "ids", "prepared", "pending"}
+    require(isinstance(trace, dict) and set(trace) == vectors | {"paste"} and
+            all(isinstance(trace[k], list) and len(trace[k]) == 7 for k in vectors), "Typing trace shape")
+    require(trace["paste"] is paste, "Unexpected typing mode")
     require(len(ids) == 8 and all(type(i) is int and 0 < i < 2**53 for i in ids + trace["ids"]) and
             len(set(ids)) == 8 and trace["ids"] == ids[1:], "Typed tab identity or order changed")
     require(all(type(t) in (int, float) and 0 < t < 39000 for t in trace["times"]), "Typing durations")
-    require(all(type(t) in (int, float) and 250 <= t < 5000 for t in trace["delays"]), "Draft delays")
-    require(all(type(p) is bool for p in trace["prepared"]) and
-            (mode == "warm" or not any(trace["prepared"])), "Unexpected controller preparation")
+    minimum = 0 if paste else 250
+    require(all(type(t) in (int, float) and minimum <= t < 5000 for t in trace["delays"]), "Draft delays")
+    require(all(type(ready) is bool and type(pending) is bool and not (ready and pending) and
+                (warm or not (ready or pending)) for ready, pending in zip(trace["prepared"], trace["pending"])),
+            "Unexpected controller preparation")
     return dict(typing_ms=trace["times"], draft_ms=trace["delays"],
-                typed_ids=trace["ids"], prepared=trace["prepared"])
+                typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
 
 
 def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None):

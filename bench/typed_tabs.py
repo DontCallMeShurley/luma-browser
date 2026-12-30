@@ -24,35 +24,48 @@ METHOD = (
 )
 
 
-def compare(exe, pairs):
+PASTE_METHOD = (
+    "Seven synthetic address pastes followed immediately by Enter per hidden launch on a "
+    "fresh profile. Same Windows EXE with preparation off (cold) and on (warm). Neither "
+    "uses the clipboard. Time runs from Enter until the expected loopback title arrives "
+    "and loading ends. This excludes the paste event, startup and paint. Prepared counts "
+    "controllers ready at Enter. Pending counts requests reused while still being created. "
+    "All seven attempts count. Alternate order and exclude warm-up pair zero."
+)
+
+
+def compare(exe, pairs, *, paste=False):
     if pairs < 2 or pairs % 2:
         raise ValueError("Use a positive even number of measured pairs")
     digest = hashlib.sha256(exe.read_bytes()).hexdigest()
     warmup, samples = [], []
     for pair in range(pairs + 1):
         for variant in (VARIANTS if pair % 2 else reversed(VARIANTS)):
-            row = run("luma", exe, typing=variant)
+            row = run("luma", exe, typing=("paste-" if paste else "") + variant)
             medians = dict(enter_to_ready_ms=median(row["typing_ms"]), draft_ms=median(row["draft_ms"]))
             medians.update({stage + "_private_bytes": value for stage, value in stage_medians(row).items()})
-            medians["draft_private_bytes"] = row["first_draft"]["private_bytes"]
-            medians["draft_growth_bytes"] = medians["draft_private_bytes"] - medians["one_private_bytes"]
-            prepared = sum(row["prepared"])
+            if not paste:
+                medians["draft_private_bytes"] = row["first_draft"]["private_bytes"]
+                medians["draft_growth_bytes"] = medians["draft_private_bytes"] - medians["one_private_bytes"]
+            prepared, pending = sum(row["prepared"]), sum(row["pending"])
             (samples if pair else warmup).append(
-                dict(pair=pair, variant=variant, medians=medians, prepared_count=prepared, **row))
-            print(pair or "warm-up", variant, medians, "prepared", prepared, flush=True)
+                dict(pair=pair, variant=variant, medians=medians, prepared_count=prepared, pending_count=pending, **row))
+            print(pair or "warm-up", variant, medians, "prepared", prepared, "pending", pending, flush=True)
     if hashlib.sha256(exe.read_bytes()).hexdigest() != digest:
         raise RuntimeError("Luma changed during the comparison")
 
     summary = {}
     for variant in VARIANTS:
         runs = [row for row in samples if row["variant"] == variant]
-        values = dict(prepared_count=sum(row["prepared_count"] for row in runs), submissions=7 * pairs)
+        values = dict(prepared_count=sum(row["prepared_count"] for row in runs),
+                      pending_count=sum(row["pending_count"] for row in runs), submissions=7 * pairs)
         for metric in runs[0]["medians"]:
             times = [row["medians"][metric] for row in runs]
             values[metric] = dict(median=median(times), min=min(times), max=max(times))
         summary[variant] = values
-    return dict(method=METHOD, sha256=digest, pairs=pairs, warmup_pairs=1, offsets_ms=OFFSETS,
-                rows_per_tab=1500, draft_target_ms=300, warmup=warmup, samples=samples, summary=summary)
+    return dict(method=PASTE_METHOD if paste else METHOD, sha256=digest, pairs=pairs, warmup_pairs=1,
+                offsets_ms=OFFSETS, rows_per_tab=1500, draft_target_ms=0 if paste else 300,
+                warmup=warmup, samples=samples, summary=summary)
 
 
 def main():
@@ -60,12 +73,13 @@ def main():
     cli.add_argument("--luma", type=Path, required=True)
     cli.add_argument("--pairs", type=int, default=6)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--paste", action="store_true", help=PASTE_METHOD)
     args = cli.parse_args()
     if os.name != "nt" or not args.luma.is_file() or args.pairs < 2 or args.pairs % 2:
         cli.error("Use Windows, a Luma executable and an even number of measured pairs")
     if args.output.exists() and args.output.samefile(args.luma):
         cli.error("The report must have its own output path")
-    report = compare(args.luma.resolve(), args.pairs)
+    report = compare(args.luma.resolve(), args.pairs, paste=args.paste)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     print(report["summary"])
 
