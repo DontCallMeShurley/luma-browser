@@ -90,7 +90,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Tracking protections and cookie controls | Review | Review | Review | Distinguish engine defaults from controls exposed in Luma. |
 | Unsafe site and download warnings | Review | Review | Review | Review engine handling and visible warnings with benign fixtures. |
 | Proxy, DNS and network preferences | Review | Review | Review | Document OS inheritance and missing controls. |
-| Energy and memory controls | Partial | Partial | Partial | Manual unloading only. No memory thresholds or energy controls. |
+| Energy and memory controls | Partial | Partial | Partial | Manual unloading on all platforms. Windows adds an [optional lower memory target](../bench/memory_settings.py) for hidden tabs. |
 | Install and manage extensions | Gap | Gap | Gap | Define permission prompts, isolation, updates and removal. |
 | Chrome Web Store integration | Service | Service | Service | Do not promise store compatibility based on engine choice. |
 | Install web apps and shortcuts | Gap | Gap | Gap | Check manifest processing, launch mode, app identity and removal. |

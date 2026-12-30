@@ -18,6 +18,8 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 
 **Customize Luma** also controls themes, search engines, the bookmarks bar and shortcuts.
 
+On supported Windows systems, **Settings → Reduce background memory** asks WebView2 to use less memory for hidden tabs. They stay open and scripts can keep running. Switching back may take longer. The setting starts off.
+
 ## Everyday controls
 
 | Action | Windows and Linux | macOS |

@@ -351,6 +351,7 @@ def check_launch_pair(report):
             "0.24.0": "23e829ca7d1bcb465e0d81b6a8df953017566725a9fbd43a9e3089aca1792984",
             "0.25.0": "f8f53a9887e32e2e430efd025a5a353d53a3a22e39255faa6bcd690c133cf085",
             "0.26.0": "d5b9aa5c3942a3882017ab58f77ce2a05ccc6cbd0e34eb334103027a40a6b0ae",
+            "0.27.0": "7bbe09e1255b84d629e522cb079df89c65cb87f7aa0ad6f362470e1899dc898e",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -643,6 +644,58 @@ def check_scope_claims(message, section):
                 "address bar search gain")
 
 
+def check_memory_pair(report):
+    require("memory" in report and "memory_pair" in report, "missing memory samples")
+    data = report["memory_pair"]
+    require(data["sha256"] == report["machine"]["binary_sha256"].lower()
+            and data["order"] == [n for i in range(7) for n in (i, 7)]
+            and (data["pairs"], data["warmup_pairs"], data["rows_per_tab"]) == (6, 1, 1500)
+            and data["offsets_ms"] == [500, 1000, 1500], "memory setting comparison")
+    variants = {"normal": "baseline", "reduced": "candidate"}
+    samples = {}
+    for group in ("warmup", "samples"):
+        samples[group] = []
+        for row in report["memory"][group] + data[group]:
+            for stage in ("one", "eight", "after"):
+                rss = row[stage]["working_set_bytes"]
+                require(len(rss) == 3 and all(type(v) is int and v > 0 for v in rss),
+                        "working set snapshots")
+        for row in data[group]:
+            require(row["loads"] == [*range(8), 0] and row["shutdown"] == "browser"
+                    and row["visible"] == dict(one=["visible"], eight=["hidden"]*7 + ["visible"],
+                                              finish=["visible"]), "live tabs after warm switches")
+            for stage in ("one", "eight", "after"):
+                obs = row[stage]
+                require(all(len(obs[key]) == 3 for key in ("private_bytes", "processes", "elapsed_ms"))
+                        and all(type(v) is int and v > 0 for v in obs["private_bytes"])
+                        and all(type(v) is int and v > 1 for v in obs["processes"])
+                        and all(o <= v <= o + 200 for o, v in zip(data["offsets_ms"], obs["elapsed_ms"])),
+                        "process totals and timing")
+            times = row["switch_ms"]
+            require(len(times) == 14 and all(0 < t < 39000 for t in times)
+                    and row["return_ms"] == median(times), "tab switch timings")
+            for metric in ("working_set_bytes", "private_bytes"):
+                require(row[metric] == median(row["eight"][metric]), "eight-tab totals")
+            require(row["variant"] in variants, "memory mode")
+            samples[group].append(dict(row, variant=variants[row["variant"]]))
+    samples["summary"] = {v: data["summary"][k] for k, v in variants.items()}
+    validate_pairs(samples, ("private_bytes", "working_set_bytes", "return_ms"))
+    return data["summary"]
+
+
+def check_memory_pair_claims(message, summary, memory):
+    intro = message.splitlines()[0]
+    luma, chrome = memory["eight"]
+    require(luma < chrome and f"**{100*(1-luma/chrome):.1f}% less private memory**" in intro
+            and "Chrome" in intro and "eight tabs" in intro, "eight tab comparison")
+    line = message.split("**Settings → Reduce background memory**")[-1]
+    require("working sets" in line and "private" in line, "background memory scope")
+    for metric, unit in [("working_set_bytes", "MiB"), ("private_bytes", "MiB"), ("return_ms", "ms")]:
+        a, b = (summary[key][metric]["median"] / (2**20 if unit == "MiB" else 1)
+                for key in ("normal", "reduced"))
+        require(f"{a:.2f} → {b:.2f} {unit}" in line, "background memory and latency claims")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -659,7 +712,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -689,7 +742,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         bookmark_scope = check_bookmark_scope(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0"):
+    if version == "0.27.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        memory_pair = check_memory_pair(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -779,6 +836,8 @@ def main():
             check_tab_update_claims(message, tab_updates)
         if version == "0.26.0":
             check_scope_claims(message, bookmark_scope)
+        if version == "0.27.0":
+            check_memory_pair_claims(message, memory_pair, memory)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
