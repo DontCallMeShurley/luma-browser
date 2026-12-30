@@ -43,7 +43,7 @@ fn temporary(dir: &Path, ext: &str) -> PathBuf {
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = path
         .parent()
-        .ok_or_else(|| io::Error::other("Путь к профилю недоступен"))?;
+        .ok_or_else(|| io::Error::other("Profile path unavailable"))?;
     let tmp = temporary(dir, "tmp");
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
     let result = file.write_all(bytes).and_then(|_| file.sync_all());
@@ -67,10 +67,12 @@ fn load(path: &Path) -> io::Result<Library> {
     {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "Некорректная структура профиля",
+            "Invalid profile structure",
         ));
     }
-    Ok(serde_json::from_value(value)?)
+    let mut library: Library = serde_json::from_value(value)?;
+    library.migrate_defaults();
+    Ok(library)
 }
 
 fn snapshot(dir: &Path, library: &Library) -> io::Result<()> {
@@ -108,7 +110,7 @@ pub fn open(dir: &Path) -> io::Result<Opened> {
             ) =>
         {
             let library=load(&backup).map_err(|_|io::Error::new(io::ErrorKind::InvalidData,
-                "Файл library.json повреждён. Нет доступной резервной копии. Исходный профиль сохранён без изменений."))?;
+                "The library.json file is damaged and no backup is available. The original profile is unchanged."))?;
             if e.kind() != io::ErrorKind::NotFound {
                 // Keep the original file until the user can recover any history.
                 let original = fs::read(&path)?;

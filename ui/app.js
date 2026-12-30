@@ -1,10 +1,64 @@
 "use strict";
 const $ = (s) => document.querySelector(s),
   $$ = (s) => [...document.querySelectorAll(s)];
-const bridge = window.chrome?.webview,
-  send = (cmd, extra = {}) => bridge?.postMessage({ cmd, ...extra });
+const bridge = window.chrome?.webview;
+const webkitBridge = window.webkit?.messageHandlers?.luma;
+const platform = "LUMA_TARGET_OS";
+const isWindows = platform === "windows";
+const isMac = platform === "macos";
+document.documentElement.dataset.platform = platform;
+function send(cmd, extra = {}) {
+  const message = { cmd, ...extra };
+  if (bridge) bridge.postMessage(message);
+  else webkitBridge?.postMessage(JSON.stringify(message));
+}
 window.addEventListener("error", (e) => send("interfaceError", { message: e.message, line: e.lineno }));
 const marks = LUMA_BUILTIN_MARKS;
+const supportAddress = "TGpPYmh5a9MpwE4PLz4aCiR2in75MG1AXK";
+const supportUrl = "https://tronscan.org/#/address/" + supportAddress;
+let locale = "en";
+let translations = Object.create(null);
+
+function tr(key, values = {}, form = "") {
+  const text = translations[key + "|" + form] ?? translations[key] ?? key;
+  return text.replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+}
+
+// Remember the shell's English labels. Never translate page titles, bookmarks or user input.
+const labels = [];
+for (const node of $$("[title], [aria-label]")) {
+  for (const attr of ["title", "aria-label"]) {
+    const key = node.getAttribute(attr);
+    if (key) labels.push(() => node.setAttribute(attr, tr(key)));
+  }
+}
+for (const el of $$("#links [data-go], #theme, #allstars")) {
+  const node = el.lastChild;
+  const key = node.textContent;
+  labels.push(() => { node.textContent = tr(key); });
+}
+function setLocale(message) {
+  locale = message.locale;
+  translations = Object.assign(Object.create(null), message.labels);
+  document.documentElement.lang = locale;
+  labels.forEach((update) => update());
+  for (const el of $$("[data-icon][title]")) el.setAttribute("aria-label", el.title);
+  lastLib = barToken = lastTabs = "";
+  library();
+  refresh();
+  if (panel === "settings") {
+    prefs();
+    $("#language").focus();
+  }
+}
+function pinTitle(link) {
+  const defaults = {
+    "https://vk.com/": "VK",
+    "https://www.google.com/maps": "Maps",
+    "https://en.wikipedia.org/": "Wikipedia",
+  };
+  return defaults[link.url] === link.title ? tr(link.title) : link.title;
+}
 const ico = {
   key: "M10.5 14a6 6 0 1 1 3 3H11l-2 2H6l-2 2H2v-4l3-3zM17 8.5h.01",
   external: "M10 5H4v15h15v-6M13 4h7v7M20 4 9 15",
@@ -74,7 +128,7 @@ const urlHost = (url) => {
   }
 };
 let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" },
-  state = { active: 1, tabs: [{ id: 1, title: "Новая вкладка", url: "" }], home: true, zoom: 100 },
+  state = { active: 1, tabs: [{ id: 1, title: tr("New tab"), url: "" }], home: true, zoom: 100 },
   panel = "",
   editing = false,
   marked = -1,
@@ -115,17 +169,17 @@ function symbol(link) {
     "github.com": ["github", "mono"],
     "google.com": ["maps", "map"],
     "chatgpt.com": ["chatgpt"],
-    "ru.wikipedia.org": ["wiki", "wiki"],
+    "en.wikipedia.org": ["wiki", "wiki"],
   };
   return map[h] ? img(...map[h]) : esc((link.title || h)[0]?.toUpperCase());
 }
 function pathOf(l) {
   const group =
     l.group === "other"
-      ? "Другие закладки"
+      ? tr("Other bookmarks")
       : l.group === "synced"
-        ? "Мобильные закладки"
-        : "Панель закладок";
+        ? tr("Mobile bookmarks")
+        : tr("Bookmarks bar");
   return [group, ...(l.folders || [])].join(" / ");
 }
 function prettyIcon(l) {
@@ -136,7 +190,7 @@ function prettyIcon(l) {
     "google.com": "g",
     "github.com": "github",
     "chatgpt.com": "chatgpt",
-    "ru.wikipedia.org": "wiki",
+    "en.wikipedia.org": "wiki",
   };
   if (Object.hasOwn(known, h)) return img(known[h]);
   return `<span class="initial">${esc([...(h || l.title || "•")][0].toUpperCase())}</span>`;
@@ -176,7 +230,7 @@ function renderBar() {
         `<button title="${esc(l.title)}" ${l.children ? `data-folder="${i}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : prettyIcon(l)}<span class="ellipsis">${esc(l.title)}</span></button>`,
     )
     .join("");
-  $("#allstars").innerHTML = folderMark + "Все закладки";
+  $("#allstars").innerHTML = folderMark + tr("All bookmarks");
   fitBar();
 }
 function fitBar() {
@@ -227,7 +281,7 @@ document.addEventListener("change", (e) => {
 function library() {
   theme();
   renderBar();
-  const q = `Введите поисковый запрос в ${db.engine} или укажите URL`;
+  const q = tr("Search {engine} or type a URL", { engine: tr(db.engine) });
   addr.placeholder = q;
   query.placeholder = q;
   const key = JSON.stringify([db.pins, db.engine]);
@@ -238,11 +292,11 @@ function library() {
       db.pins
         .map(
           (l, i) =>
-            `<div class="pin"><button data-go="${esc(l.url)}" title="${esc(l.url)}"><span class="orb">${symbol(l)}</span><span>${esc(l.title)}</span></button><button data-edit="${i}" class="pinopts" title="Изменить ярлык">${icon("dots")}</button></div>`,
+            `<div class="pin"><button data-go="${esc(l.url)}" title="${esc(l.url)}"><span class="orb">${symbol(l)}</span><span>${esc(pinTitle(l))}</span></button><button data-edit="${i}" class="pinopts" title="${esc(tr("Edit shortcut"))}">${icon("dots")}</button></div>`,
         )
         .join("") +
       (db.pins.length < 10
-        ? `<div class="pin"><button data-action="pin"><span class="orb add">${icon("plus")}</span><span>Добавить ярлык</span></button></div>`
+        ? `<div class="pin"><button data-action="pin"><span class="orb add">${icon("plus")}</span><span>${esc(tr("Add shortcut"))}</span></button></div>`
         : "");
   }
   updateStar();
@@ -252,7 +306,8 @@ function updateStar() {
   const saved = db.stars.some((l) => l.url === current().url),
     star = $("#star");
   star.classList.toggle("saved", saved);
-  star.title = (saved ? "Удалить закладку" : "Добавить в закладки") + " (Ctrl+D)";
+  star.title = (saved ? tr("Remove bookmark") : tr("Bookmark this tab")) + " (Ctrl+D)";
+  star.setAttribute("aria-label", star.title);
   star.hidden = state.home;
 }
 function refresh() {
@@ -263,19 +318,21 @@ function refresh() {
     tablist.innerHTML = state.tabs
       .map(
         (tab) =>
-          `<div role="tab" aria-selected="${tab.id === state.active}" class="tab${tab.sleeping ? " sleeping" : ""}" title="${esc(tab.title)}${tab.sleeping ? " · Загрузится при выборе" : ""}" data-tab="${tab.id}" draggable="true">${favicon(tab)}<span dir="auto">${esc(tab.title)}</span>${tab.mute ? icon("mute") : ""}<button class="close" title="Закрыть вкладку (Ctrl+W)" data-close="${tab.id}">${icon("cross")}</button></div>`,
+          `<div role="tab" aria-selected="${tab.id === state.active}" class="tab${tab.sleeping ? " sleeping" : ""}" title="${esc(tab.title)}${tab.sleeping ? tr(" · Loads when selected") : ""}" data-tab="${tab.id}" draggable="true">${favicon(tab)}<span dir="auto">${esc(tab.title)}</span>${tab.mute ? icon("mute") : ""}<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button></div>`,
       )
       .join("");
     tabSize();
   }
   $("#max").innerHTML = icon(state.max ? "restore" : "max");
-  $("#max").title = state.max ? "Восстановить" : "Развернуть";
+  $("#max").title = state.max ? tr("Restore") : tr("Maximize");
   $("#home").hidden = !state.home;
+  document.body.classList.toggle("browsing", !state.home);
   $("#back").disabled = !state.back;
   $("#forward").disabled = !state.forward;
   $("#reload").dataset.action = t.busy ? "stop" : "reload";
   $("#reload").innerHTML = icon(t.busy ? "cross" : "reload");
-  $("#reload").title = t.busy ? "Остановить" : "Обновить (Ctrl+R)";
+  $("#reload").title = t.busy ? tr("Stop") : tr("Reload (Ctrl+R)");
+  for (const el of [$("#reload"), $("#max"), $("#star")]) el.setAttribute("aria-label", el.title);
   $("#site").innerHTML = state.home
     ? db.engine === "Google"
       ? img("g")
@@ -300,7 +357,8 @@ function tabSize() {
 }
 window.addEventListener("resize", () => {
   tabSize();
-  if (panel) hide();
+  if (panel && isWindows) hide();
+  else if (panel) bounds();
 });
 function bounds() {
   const el = !pop.hidden ? pop : !toast.hidden ? toast : null;
@@ -338,13 +396,16 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   pop.style.right = left == null ? right + "px" : "auto";
   pop.style.top = top + "px";
   pop.innerHTML = html;
+  if (isMac) for (const hint of pop.querySelectorAll("kbd")) {
+    hint.textContent = hint.textContent.replace("Ctrl+", "⌘").replace("Shift+", "⇧");
+  }
   pop.scrollTop = 0;
   const space = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 8, top));
   pop.style.top = space + "px";
   bounds();
 }
 const heading = (title) =>
-  `<h3>${esc(title)}<button class="icon" title="Закрыть" data-action="hide">${icon("cross")}</button></h3>`;
+  `<h3>${esc(title)}<button class="icon" title="${esc(tr("Close"))}" data-action="hide">${icon("cross")}</button></h3>`;
 const item = (pic, text, cmd, hot = "", extra = "") =>
   `<button class="row" data-action="${cmd}" ${extra}>${icon(pic)}<span>${esc(text)}</span><kbd>${esc(hot)}</kbd></button>`;
 document.addEventListener("contextmenu", (e) => {
@@ -358,10 +419,10 @@ document.addEventListener("contextmenu", (e) => {
     heading(urlHost(url)) +
       '<button id="here" class="row">' +
       icon("tabs") +
-      "Открыть в Luma</button>" +
+      esc(tr("Open in Luma")) + "</button>" +
       '<button id="originalBrowser" class="row">' +
       icon("external") +
-      "Открыть в Chrome</button>",
+      esc(tr("Open in Chrome")) + "</button>",
     { left: e.clientX, top: e.clientY, width: 288 },
   );
   $("#here").onclick = () => go(url);
@@ -374,41 +435,41 @@ function menu() {
   const disabled = state.home ? "disabled" : "";
   show(
     "menu",
-    item("plus", "Новая вкладка", "new", "Ctrl+T") +
-      (state.recovery ? item("restore", "Восстановить вкладки", "recovery", String(state.recovery)) : "") +
+    item("plus", tr("New tab"), "new", "Ctrl+T") +
+      (state.recovery ? item("restore", tr("Restore tabs"), "recovery", String(state.recovery)) : "") +
       item(
         "history",
-        "Открыть закрытую вкладку",
+        tr("Reopen closed tab"),
         "reopen",
         "Ctrl+Shift+T",
         state.reopen ? "" : "disabled",
       ) +
       "<hr>" +
-      item("external", "Открыть в Chrome", "openChrome") +
-      item("key", "Пароли и импорт", "vault") +
-      item("history", "История", "history", "Ctrl+H") +
-      item("download", "Загрузки", "downloads", "Ctrl+J") +
-      item("star", "Закладки", "stars", "Ctrl+Shift+O") +
-      `<hr><div class="zoom"><span>Масштаб</span><button class="icon" data-action="out" title="Уменьшить" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="Увеличить" ${disabled}>${icon("plus")}</button><button class="icon" title="Полный экран (F11)" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
-      item("code", "Инструменты разработчика", "devtools", "F12", disabled) +
-      item("settings", "Настройки", "settings") +
-      item("info", "О браузере Luma", "about") +
+      item("external", tr("Open in Chrome"), "openChrome") +
+      item("key", tr("Passwords and import"), "vault") +
+      item("history", tr("History"), "history", "Ctrl+H") +
+      item("download", tr("Downloads"), "downloads", "Ctrl+J") +
+      item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
+      `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
+      item("code", tr("Developer tools"), "devtools", "F12", disabled) +
+      item("settings", tr("Settings"), "settings") +
+      item("info", tr("About Luma"), "about") +
       "<hr>" +
-      item("cross", "Выход", "closeWindow", "Alt+F4"),
+      item("cross", tr("Exit"), "closeWindow", "Alt+F4"),
     { width: 344 },
   );
 }
 function list(which) {
   const tabs = which === "tabs",
     hist = which === "history",
-    title = tabs ? "Поиск по вкладкам" : hist ? "История" : "Закладки";
+    title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
   const a = tabs ? state.tabs : hist ? db.history : db.stars;
   const old = panel === which ? $("#filter")?.value || "" : "";
   show(
     which,
     heading(title) +
-      `<input class="input" id="filter" placeholder="Поиск" value="${esc(old)}" aria-label="Поиск"><div id="rows"></div>` +
-      (hist && a.length ? "<hr>" + item("bin", "Очистить историю", "clear") : ""),
+      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}"><div id="rows"></div>` +
+      (hist && a.length ? "<hr>" + item("bin", tr("Clear history"), "clear") : ""),
     tabs ? { top: 40, left: 7, width: 370 } : { width: 384 },
   );
   const field = $("#filter");
@@ -425,13 +486,13 @@ function list(which) {
             ? `data-close="${l.id}"`
             : `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : db.stars.indexOf(l)}"`;
           const when = hist
-            ? new Date(l.time * 1000).toLocaleDateString("ru-RU", { day: "numeric", month: "short" }) +
+            ? new Date(l.time * 1000).toLocaleDateString(locale, { day: "numeric", month: "short" }) +
               " · "
             : "";
-          return `<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${which === "stars" ? esc(pathOf(l)) + " · " : ""}${when}${esc(urlHost(l.url))}</small></span><button class="icon" title="Убрать" ${remove}>${icon("cross")}</button></div>`;
+          return `<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${which === "stars" ? esc(pathOf(l)) + " · " : ""}${when}${esc(urlHost(l.url))}</small></span><button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`;
         })
         .join("") ||
-      `<p>${q ? "Совпадений нет" : hist ? "Нет посещённых страниц" : "Добавляйте страницы в закладки с помощью Ctrl+D."}</p>`;
+      `<p>${q ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page.")}</p>`;
     bounds();
   }
   field.oninput = fill;
@@ -441,55 +502,66 @@ function list(which) {
 function recovery() {
   const n = state.recovery;
   if (!n) return;
-  const word = { one: "вкладку", few: "вкладки", many: "вкладок" }[new Intl.PluralRules("ru").select(n)];
+  const form = new Intl.PluralRules(locale).select(n);
   show(
     "recovery",
-    heading(`Восстановить ${n} ${word}?`) +
-      "<p>Luma закрылась неожиданно. Фоновые страницы загрузятся при выборе вкладки.</p>" +
-      '<div class="actions"><button data-action="discardTabs">Не открывать</button>' +
-      '<button class="primary" data-action="restoreTabs">Восстановить</button></div>',
+    heading(tr(form === "one" ? "Restore {count} tab?" : "Restore {count} tabs?", { count: n }, form)) +
+      `<p>${esc(tr("Luma closed unexpectedly. Background tabs will load when you select them."))}</p>` +
+      `<div class="actions"><button data-action="discardTabs">${esc(tr("Discard"))}</button>` +
+      `<button class="primary" data-action="restoreTabs">${esc(tr("Restore"))}</button></div>`,
     { width: 354, top: db.show_bar ? 125 : 91 },
   );
   $("#panel [data-action=restoreTabs]").focus();
 }
 function prefs() {
   const themes = [
-    ["system", "Как в Windows", "linear-gradient(90deg,#eee 50%,#222 50%)"],
-    ["light", "Светлая", "#fff"],
-    ["dark", "Тёмная", "#28282c"],
-    ["blue", "Синяя", "#4879b6"],
-    ["green", "Зелёная", "#389682"],
-    ["violet", "Сиреневая", "#9978c7"],
+    ["system", tr("System default"), "linear-gradient(90deg,#eee 50%,#222 50%)"],
+    ["light", tr("Light"), "#fff"],
+    ["dark", tr("Dark"), "#28282c"],
+    ["blue", tr("Blue"), "#4879b6"],
+    ["green", tr("Green"), "#389682"],
+    ["violet", tr("Violet"), "#9978c7"],
   ];
   show(
     "settings",
-    heading("Настроить Luma") +
-      '<label>Тема</label><div class="themes">' +
+    heading(tr("Customize Luma")) +
+      `<label for="language">${esc(tr("Language"))}</label><select id="language" aria-describedby="languageNote">` +
+      `<option value="en">English</option><option value="es">Español</option><option value="ru">${esc(tr("Russian"))}</option></select>` +
+      `<p class="note" id="languageNote">${esc(tr("Restart Luma to change the language of web content and WebView2 menus."))}</p>` +
+      `<label>${esc(tr("Theme"))}</label><div class="themes">` +
       themes
         .map(
           ([k, n, c]) =>
             `<button title="${n}" aria-label="${n}" data-themeid="${k}" style="background:${c}" class="${k === db.theme ? "on" : ""}"></button>`,
         )
         .join("") +
-      '</div><label for="engine">Поисковая система</label><select id="engine">' +
-      ["Google", "Яндекс", "DuckDuckGo"]
-        .map((e) => `<option ${db.engine === e ? "selected" : ""}>${e}</option>`)
+      `</div><label for="engine">${esc(tr("Search engine"))}</label><select id="engine">` +
+      ["Google", "Yandex", "DuckDuckGo"]
+        .map((e) => `<option value="${e}" ${db.engine === e ? "selected" : ""}>${esc(tr(e))}</option>`)
         .join("") +
-      '</select><label for="startup">При запуске</label><select id="startup">' +
-      '<option value="new">Новая вкладка</option>' +
-      '<option value="recover">Предлагать вкладки после сбоя</option>' +
-      '<option value="continue">Открывать прошлые вкладки</option></select>' +
-      '<p id="startupNote" class="note">Для восстановления Luma хранит на компьютере до 64 адресов HTTPS без параметров. После сбоя всегда спрашивает, открыть ли их.</p><hr>' +
-      optionSwitch("toggleBar", "Панель закладок", db.show_bar) +
-      optionSwitch("togglePins", "Ярлыки на новой вкладке", db.show_pins !== false) +
-      optionSwitch("toggleSave", "Предлагать сохранять пароли", db.save_passwords) +
-      '<p class="note">Пароли сохраняет WebView2 в профиле Luma после вашего подтверждения. Отключение убирает новые предложения, уже сохранённые данные остаются.</p><hr>' +
-      item("key", "Пароли и импорт", "vault") +
-      item("history", "История просмотров", "history") +
-      item("star", "Закладки", "stars") +
-      item("info", "О браузере Luma", "about"),
+      `</select><label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
+      `<option value="new">${esc(tr("New tab"))}</option>` +
+      `<option value="recover">${esc(tr("Offer to restore tabs after a crash"))}</option>` +
+      `<option value="continue">${esc(tr("Continue where you left off"))}</option></select>` +
+      `<p id="startupNote" class="note">${esc(tr("Luma saves up to 64 eligible HTTPS addresses locally. After a crash, it asks before reopening them."))}</p><hr>` +
+      optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
+      optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
+      optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
+      `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p><hr>` +
+      item("key", tr("Passwords and import"), "vault") +
+      item("history", tr("Browsing history"), "history") +
+      item("star", tr("Bookmarks"), "stars") +
+      item("info", tr("About Luma"), "about"),
     { width: 341 },
   );
+  if (!isWindows) {
+    const form = $("#panel [data-switch=toggleSave]")?.closest("label");
+    form?.nextElementSibling?.remove();
+    form?.remove();
+    $("#languageNote").textContent = tr("Some changes take effect when you restart Luma.");
+  }
+  $("#language").value = locale;
+  $("#language").onchange = (e) => send("language", { value: e.target.value });
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
   const startup = $("#startup");
   startup.value = db.startup || "new";
@@ -500,8 +572,8 @@ function pinEditor(index) {
   const link = db.pins[index];
   show(
     "pin",
-    heading(link ? "Изменить ярлык" : "Добавить ярлык") +
-      `<label for="pname">Название</label><input id="pname" class="input" maxlength="50" value="${esc(link?.title)}"><label for="purl">Адрес сайта</label><input id="purl" class="input" placeholder="example.com" value="${esc(link?.url)}"><div class="actions">${link ? '<button id="del">Удалить</button>' : ""}<button data-action="hide">Отмена</button><button class="primary" id="save">Готово</button></div>`,
+    heading(link ? tr("Edit shortcut") : tr("Add shortcut")) +
+      `<label for="pname">${esc(tr("Name"))}</label><input id="pname" class="input" maxlength="50" value="${esc(link?.title)}"><label for="purl">${esc(tr("URL"))}</label><input id="purl" class="input" placeholder="example.com" value="${esc(link?.url)}"><div class="actions">${link ? `<button id="del">${esc(tr("Delete"))}</button>` : ""}<button data-action="hide">${esc(tr("Cancel"))}</button><button class="primary" id="save">${esc(tr("Done"))}</button></div>`,
     { top: innerHeight / 2 - 127, left: innerWidth / 2 - 185, width: 370 },
   );
   if (link)
@@ -527,39 +599,39 @@ function go(url, other = false) {
 let frameValid = false;
 function passwords(m) {
   const info = m.total
-    ? `<div class="vaultlead">${icon("key")}<span>Пароли Luma</span><strong>${m.total}</strong></div>`
+    ? `<div class="vaultlead">${icon("key")}<span>${esc(tr("Luma passwords"))}</span><strong>${m.total}</strong></div>`
     : "";
   const matching = m.accounts
     .map(
       (a) => `<div class="acc"><span class="ellipsis">${esc(a.label)}</span>
-  ${a.hasLogin ? `<button data-entry="${a.index}" data-what="copyLogin">Логин</button>` : ""}
-  <button data-entry="${a.index}" data-what="copySecret">Пароль</button></div>`,
+  ${a.hasLogin ? `<button data-entry="${a.index}" data-what="copyLogin">${esc(tr("Username"))}</button>` : ""}
+  <button data-entry="${a.index}" data-what="copySecret">${esc(tr("Password"))}</button></div>`,
     )
     .join("");
   const atSite = m.site
     ? `<p class="sitename">${esc(m.site)}</p>` +
       (matching
         ? matching +
-          '<p class="note">Выберите поле для копирования на 30 секунд. Вставьте его с помощью Ctrl+V.</p>'
-        : "<p>Нет импортированных записей для этого адреса.</p>")
-    : "<p>Откройте нужный HTTPS-сайт и нажмите на ключ, чтобы выбрать логин и пароль.</p>";
+          `<p class="note">${esc(tr("Select a field to copy it for 30 seconds. Paste with Ctrl+V."))}</p>`
+        : `<p>${esc(tr("No imported entries for this site."))}</p>`)
+    : `<p>${esc(tr("Open the HTTPS site, then select the key icon to choose a username and password."))}</p>`;
   const all = m.total
-    ? '<hr><input class="input" id="vaultFilter" placeholder="Найти сайт" aria-label="Поиск по сайтам"><div id="siteRows"></div>'
+    ? `<hr><input class="input" id="vaultFilter" placeholder="${esc(tr("Find a site"))}" aria-label="${esc(tr("Search sites"))}"><div id="siteRows"></div>`
     : "";
   show(
     "vault",
-    heading("Пароли и импорт") +
+    heading(tr("Passwords and import")) +
       info +
       '<div id="importResult" role="status" hidden></div>' +
       (m.total
         ? atSite
-        : "<p>Перенесите пароли из CSV, который вы экспортировали в Chrome. Логины и пароли защищаются для вашей учётной записи Windows.</p>") +
-      '<div class="actions"><button class="primary" data-action="importGuide">Импорт из Chrome</button></div>' +
+        : `<p>${esc(tr("Import a CSV exported from Chrome. Windows protects the imported entries for your user account."))}</p>`) +
+      `<div class="actions"><button class="primary" data-action="importGuide">${esc(tr("Import from Chrome"))}</button></div>` +
       "<hr>" +
-      item("external", "Открыть в Chrome", "openChrome") +
-      '<p class="note">Для действующих входов откройте страницу в Chrome. Импорт не переносит сеансы и не подключает пароли к автозаполнению WebView2.</p>' +
+      item("external", tr("Open in Chrome"), "openChrome") +
+      `<p class="note">${esc(tr("Existing sign-ins stay in Chrome. Imported passwords are separate from WebView2 autofill."))}</p>` +
       all +
-      (m.total ? "<hr>" + item("bin", "Удалить импортированные пароли", "deleteImported") : ""),
+      (m.total ? "<hr>" + item("bin", tr("Delete imported passwords"), "deleteImported") : ""),
     { width: 392 },
   );
   const field = $("#vaultFilter");
@@ -574,11 +646,11 @@ function passwords(m) {
             ([s, n]) =>
               `<button class="row" title="${esc(s)}" data-go="${esc(s)}">${icon("globe")}<span class="ellipsis">${esc(s.slice(8))}</span><kbd>${n}</kbd></button>`,
           )
-          .join("") || (q ? "<p>Совпадений нет</p>" : "");
+          .join("") || (q ? `<p>${esc(tr("No matches"))}</p>` : "");
       if (hits.length > 60)
         $("#siteRows").insertAdjacentHTML(
           "beforeend",
-          '<p class="note">Первые 60 сайтов. Введите часть адреса для поиска.</p>',
+          `<p class="note">${esc(tr("Showing the first 60 sites. Type part of an address to narrow the results."))}</p>`,
         );
       bounds();
     }
@@ -596,18 +668,27 @@ function passwords(m) {
 function importGuide(message = "") {
   show(
     "importGuide",
-    heading("Импорт из Chrome") +
+    heading(tr("Import from Chrome")) +
       (message ? `<p class="vaultError" role="alert">${esc(message)}</p>` : "") +
-      '<div class="guide"><b>1. Экспортируйте CSV</b><p>В Google Менеджере паролей выберите «Экспортировать пароли» и подтвердите действие в Windows.</p>' +
-      '<button data-action="chromePasswords" class="link">Открыть настройки Chrome</button>' +
-      "<b>2. Выберите файл в Luma</b><p>После выбора Luma покажет количество записей и попросит подтверждение. Совпадающие логины на том же сайте не заменяются.</p>" +
-      "<b>3. Удалите CSV после проверки</b><p>Пароли в файле видны открытым текстом. Не отправляйте файл в чат. Храните его только локально.</p></div>" +
-      '<div class="actions"><button data-action="vault">Назад</button><button data-action="importCSV" class="primary">Выбрать CSV…</button></div>',
+      `<div class="guide"><b>${esc(tr("1. Export a CSV"))}</b><p>${esc(tr("Choose Export passwords in Google Password Manager and confirm in Windows."))}</p>` +
+      `<button data-action="chromePasswords" class="link">${esc(tr("Open Chrome settings"))}</button>` +
+      `<b>${esc(tr("2. Choose the file in Luma"))}</b><p>${esc(tr("Review the entry count and confirm the import. Existing usernames for the same site are kept."))}</p>` +
+      `<b>${esc(tr("3. Check your entries and delete the CSV"))}</b><p>${esc(tr("The file contains plain-text passwords. Keep it local and never send it in chat."))}</p></div>` +
+      `<div class="actions"><button data-action="vault">${esc(tr("Back"))}</button><button data-action="importCSV" class="primary">${esc(tr("Choose CSV…"))}</button></div>`,
     { width: 374 },
   );
 }
 
 function action(cmd, id) {
+  if (cmd === "copySupport" && panel === "support") {
+    const input = $("#supportAddress");
+    input.focus();
+    input.select();
+    const copied = document.execCommand("copy");
+    if (copied) hide();
+    notify(copied ? tr("Address copied") : tr("Select and copy the address."));
+    return;
+  }
   if (["in", "out", "reset"].includes(cmd)) {
     const steps = [25, 33, 50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300, 400, 500];
     const z =
@@ -658,36 +739,52 @@ function action(cmd, id) {
     case "clear":
       show(
         "clear",
-        heading("Очистить историю?") +
-          '<p>Luma удалит историю и список вкладок для восстановления. Открытые страницы, закладки и данные сайтов сохранятся.</p><div class="actions"><button data-action="hide">Отмена</button><button class="primary" data-action="clearHistory">Очистить</button></div>',
+        heading(tr("Clear history?")) +
+          `<p>${esc(tr("Luma will clear browsing history and the tab recovery list. Open tabs, bookmarks and site data will stay."))}</p><div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button><button class="primary" data-action="clearHistory">${esc(tr("Clear"))}</button></div>`,
       );
       break;
     case "about":
       show(
         "about",
         heading("Luma") +
-          "<p>Версия LUMA_BUILD_VERSION · Windows x64</p><p>Управление вкладками на Rust. Отображение страниц в Microsoft Edge WebView2.</p><p>Тестовая версия с отдельным локальным профилем. Синхронизация Chrome и магазин расширений недоступны.</p>",
+          `<p>${esc(tr("Version"))} LUMA_BUILD_VERSION · ${isWindows ? "Windows x64" : isMac ? "macOS" : "Linux"}</p><p>${esc(tr(isWindows ? "Rust manages the tabs. Microsoft Edge WebView2 renders pages." : "Rust manages the tabs. WebKit renders pages."))}</p><p>${esc(tr("Preview build with a separate local profile. Chrome sync and the extension store are unavailable."))}</p>` +
+          `<div class="guide"><button data-action="support" class="link">${esc(tr("Support Luma"))}</button></div>`,
       );
+      break;
+    case "support":
+      show(
+        "support",
+        heading(tr("Support Luma")) +
+          `<label for="supportAddress">${esc(tr("TRON address"))}</label>` +
+          `<input class="input" readonly id="supportAddress" value="${supportAddress}" spellcheck="false">` +
+          item("duplicate", tr("Copy address"), "copySupport") +
+          item("external", tr("Open in TRONSCAN"), "openSupport"),
+        { width: 395 },
+      );
+      $("#supportAddress").onclick = (e) => e.target.select();
+      break;
+    case "openSupport":
+      go(supportUrl, true);
       break;
     case "profile":
       show(
         "profile",
-        '<div class="profile"><span class="avatar">Л</span><div>Локальный профиль<small>Luma · На этом компьютере</small></div></div><hr>' +
-          item("star", "Закладки", "stars", String(db.stars.length)) +
-          item("history", "История", "history", String(db.history.length)) +
-          item("settings", "Настройки", "settings"),
+        `<div class="profile"><span class="avatar">L</span><div>${esc(tr("Local profile"))}<small>${esc(tr("Luma · On this computer"))}</small></div></div><hr>` +
+          item("star", tr("Bookmarks"), "stars", String(db.stars.length)) +
+          item("history", tr("History"), "history", String(db.history.length)) +
+          item("settings", tr("Settings"), "settings"),
       );
       break;
     case "apps":
       show(
         "apps",
         Object.entries({
-          Поиск: "https://google.com",
+          [tr("Search")]: "https://google.com",
           Gmail: "https://mail.google.com",
           YouTube: "https://www.youtube.com/",
-          Карты: "https://www.google.com/maps",
-          Диск: "https://drive.google.com/",
-          Календарь: "https://calendar.google.com/",
+          [tr("Maps")]: "https://www.google.com/maps",
+          [tr("Drive")]: "https://drive.google.com/",
+          [tr("Calendar")]: "https://calendar.google.com/",
         })
           .map(([t, url]) => `<button class="row" data-go="${url}">${esc(t)}</button>`)
           .join(""),
@@ -783,9 +880,9 @@ $("#site").onclick = () => {
   const u = current().url;
   show(
     "site",
-    heading("Адрес страницы") +
+    heading(tr("Page address")) +
       `<p>${esc(u.split("/").slice(0, 3).join("/"))}</p>` +
-      item("duplicate", "Копировать адрес", "copy"),
+      item("duplicate", tr("Copy address"), "copy"),
     { left: $("#omni").offsetLeft },
   );
   pop.querySelector("[data-action=copy]").onclick = () => {
@@ -894,13 +991,13 @@ tablist.oncontextmenu = (e) => {
     id = `data-onid="${t.id}"`;
   show(
     "context",
-    item("plus", "Новая вкладка", "new", "Ctrl+T") +
-      item("duplicate", "Дублировать", "duplicate", "", id) +
-      (t.url
-        ? item(t.mute ? "speaker" : "mute", t.mute ? "Включить звук" : "Отключить звук", "mute", "", id)
+    item("plus", tr("New tab"), "new", "Ctrl+T") +
+      item("duplicate", tr("Duplicate"), "duplicate", "", id) +
+      (t.url && !isMac
+        ? item(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute", "", id)
         : "") +
       "<hr>" +
-      item("cross", "Закрыть вкладку", "close", "Ctrl+W", id),
+      item("cross", tr("Close tab"), "close", "Ctrl+W", id),
     { left: e.clientX, top: e.clientY, width: 274 },
   );
 };
@@ -909,6 +1006,7 @@ let captured = false,
 let saveState = null,
   sessionStatus = null;
 function receive(m) {
+  if (m.kind === "locale") setLocale(m);
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "vault") passwords(m);
@@ -917,7 +1015,7 @@ function receive(m) {
     const el = $("#importResult"),
       r = m.report;
     el.hidden = false;
-    el.textContent = `Добавлено — ${r.added}. Совпадений — ${r.duplicate}. Пропущено — ${r.skipped}. Проверьте записи и удалите CSV.`;
+    el.textContent = tr("Added {added}, skipped {skipped}, already saved {duplicate}. Check your entries and delete the CSV.", r);
     bounds();
   }
   if (m.kind === "saveStatus") saveState = m.value;
@@ -950,6 +1048,46 @@ function receive(m) {
   if (m.kind === "action") action(m.cmd);
   if (m.kind === "region") regionOK = m.ok;
   if (m.kind === "check") check(m.url, m.online);
+  if (m.kind === "desktopTest") checkDesktop(m.url);
+}
+async function checkDesktop(url) {
+  async function wait(label, condition) {
+    for (let i = 0; i < 160; i++) {
+      if (condition()) return;
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+    throw new Error(label + " timed out");
+  }
+  try {
+    await wait("English UI", () => state.home && current().title === "New tab" && $("#logo img")?.naturalWidth);
+    action("settings");
+    for (const code of ["es", "ru", "en"]) {
+      const field = $("#language");
+      field.value = code;
+      field.dispatchEvent(new Event("change"));
+      await wait("language " + code, () => locale === code && db.locale === code && current().title === tr("New tab"));
+    }
+    hide();
+    action("about");
+    $("#panel [data-action=support]").click();
+    if ($("#supportAddress").value !== supportAddress) throw new Error("support link");
+    hide();
+    $("#newtab").click();
+    await wait("open tab", () => state.tabs.length === 2);
+    go(url);
+    await wait("WebKit load", () => current().title === "Luma First" && !current().busy && db.history.length > 0);
+    $("#star").click();
+    await wait("bookmark", () => db.stars.length === 1);
+    go(url + "second");
+    await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
+    send("back");
+    await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
+    send("close");
+    await wait("close tab", () => state.home && state.tabs.length === 1);
+    send("finishCheck", { ok: true });
+  } catch (e) {
+    send("finishCheck", { ok: false, error: String(e) });
+  }
 }
 async function check(url, online) {
   const passed = [];
@@ -964,10 +1102,29 @@ async function check(url, online) {
       }
       throw Error(label + " timed out");
     }
+    await wait("English default", () => locale === "en" && document.documentElement.lang === "en" &&
+      current().title === "New tab" && addr.placeholder === "Search Google or type a URL" &&
+      $("#theme").textContent.includes("Customize Luma") && !/\p{Script=Cyrillic}/u.test(document.body.innerText));
     await wait("new tab", () => state.home && $("#logo img").naturalWidth > 0 && $$(".pin").length > 1);
     await new Promise((r) => setTimeout(r, 240));
     send("capture");
     await wait("preview", () => captured);
+    action("about");
+    $("#panel [data-action=support]").click();
+    await wait("support address", () => $("#supportAddress").value === supportAddress &&
+      supportAddress.length === 34 && supportUrl.endsWith("/" + supportAddress));
+    hide();
+    action("settings");
+    for (const code of ["ru", "es", "en"]) {
+      const select = $("#language");
+      select.value = code;
+      select.dispatchEvent(new Event("change"));
+      await wait("language " + code, () => locale === code && $("#language")?.value === code &&
+        document.documentElement.lang === code && db.locale === code &&
+        current().title === tr("New tab") && $("#newtab").title === tr("New tab (Ctrl+T)") &&
+        (code === "en" ? $("#back").title === "Back (Alt+Left)" : $("#back").title !== "Back (Alt+Left)"));
+    }
+    hide();
     send("testFrame");
     await wait(
       "single Win32 title bar",
@@ -1069,7 +1226,7 @@ async function check(url, online) {
     await checkSession("both controllers active", 2, true);
     send("testRestart", { clean: false });
     await wait("crash recovery prompt", () =>
-      state.home && panel === "recovery" && state.recovery === 2 && $("#panel h3").textContent.includes("2 вкладки"));
+      state.home && panel === "recovery" && state.recovery === 2 && $("#panel h3").textContent.includes("2 tabs"));
     await checkSession("no requests before approval", 0, true);
     captured = false;
     send("capture", { recovery: true });
@@ -1084,7 +1241,7 @@ async function check(url, online) {
     await wait("forget recovered page", () => !db.history.some((v) => v.url === url + "second"));
     send("testRestart", { clean: false });
     await wait("forgotten page excluded", () =>
-      panel === "recovery" && state.recovery === 1 && $("#panel h3").textContent.includes("1 вкладку"));
+      panel === "recovery" && state.recovery === 1 && $("#panel h3").textContent.includes("1 tab"));
     $("#panel [data-action=discardTabs]").click();
     await wait("decline recovery", () => state.home && !state.recovery && state.tabs.length === 1);
     await checkSession("decline clears snapshot", 0, false);

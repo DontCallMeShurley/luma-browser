@@ -1007,3 +1007,21 @@ body.withbar nav {
 #panel .vaultError {
   border-left: 3px solid #ef8264;
 }
+
+/* WebKit hosts use the system title bar and a separate, unprivileged page view. */
+:root:not([data-platform="windows"]) body.browsing {
+  background: transparent;
+}
+:root:not([data-platform="windows"]) :is(
+  #win, #keyBtn, #originalBrowser, nav .sep,
+  [data-action="downloads"], [data-action="vault"],
+  [data-action="openChrome"], [data-action="devtools"]
+) {
+  display: none !important;
+}
+#supportAddress {
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  text-align: center;
+  user-select: all;
+}

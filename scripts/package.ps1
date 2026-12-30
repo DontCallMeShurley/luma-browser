@@ -40,7 +40,7 @@ $text = foreach($entry in $notices.Values){
 }
 $intro = @"
 Luma $version for Windows x64
-Experimental, unsigned build. The interface is in Russian.
+Experimental, unsigned build. English is the default. Change it under Settings > Language.
 
 Extract the files, then run Luma.exe. Requires Microsoft Edge WebView2 Runtime.
 https://developer.microsoft.com/microsoft-edge/webview2/

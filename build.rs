@@ -1,7 +1,8 @@
 use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if !cfg!(windows) {
+    if env::var("CARGO_CFG_TARGET_OS").unwrap() != "windows" {
+        build_webkit();
         return;
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
@@ -101,4 +102,49 @@ END
     if status.is_ok_and(|s| s.success()) {
         println!("cargo:rustc-link-arg={}", out.join("app.res").display());
     }
+}
+
+fn build_webkit() {
+    let mac = env::var("CARGO_CFG_TARGET_OS").unwrap() == "macos";
+    let source = if mac {
+        "native/macos.m"
+    } else {
+        "native/linux.c"
+    };
+    println!("cargo:rerun-if-changed={source}");
+    println!("cargo:rerun-if-changed=native/luma.h");
+    let obj = PathBuf::from(env::var("OUT_DIR").unwrap()).join("webkit.o");
+    let mut cc = Command::new("cc");
+    cc.args(["-O2", "-c", source, "-o"]).arg(&obj);
+    println!("cargo:rustc-link-arg={}", obj.display());
+    if mac {
+        cc.args(["-fobjc-arc", "-fblocks"]);
+        for name in ["Cocoa", "WebKit", "QuartzCore", "CoreGraphics"] {
+            println!("cargo:rustc-link-lib=framework={name}");
+        }
+        println!("cargo:rustc-link-lib=objc");
+    } else {
+        for flag in ["--cflags", "--libs"] {
+            let result = Command::new("pkg-config")
+                .args([flag, "gtk+-3.0", "webkit2gtk-4.1"])
+                .output()
+                .expect("Install pkg-config");
+            assert!(
+                result.status.success(),
+                "Install libgtk-3-dev and libwebkit2gtk-4.1-dev"
+            );
+            let options = String::from_utf8(result.stdout).unwrap();
+            if flag == "--cflags" {
+                cc.args(options.split_whitespace());
+            } else {
+                for arg in options.split_whitespace() {
+                    println!("cargo:rustc-link-arg={arg}");
+                }
+            }
+        }
+    }
+    assert!(
+        cc.status().expect("Run C compiler").success(),
+        "Native WebKit adapter failed to compile"
+    );
 }

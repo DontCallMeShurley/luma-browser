@@ -1,4 +1,4 @@
-use super::*;
+type Outcome<T> = Result<T, Box<dyn std::error::Error>>;
 use std::{
     io::{Read, Write},
     net::TcpListener,

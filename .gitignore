@@ -29,6 +29,16 @@
 !/LICENSE
 !/THIRD_PARTY.md
 !/docs/*.md
+!/locales/*.json
+!/native/*.c
+!/native/*.h
+!/native/*.m
+!/scripts/*.sh
+!/scripts/*.py
+!/bench/*.html
+!/bench/*.py
+!/bench/*.json
+!/.github/releases/*.md
 !/scripts/*.ps1
 !/.github/ISSUE_TEMPLATE/*.yml
 !/.github/pull_request_template.md

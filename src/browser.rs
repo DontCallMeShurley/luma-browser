@@ -1,36 +1,6 @@
 use super::*;
 
-const SHELL: &str = include_str!("../ui/shell.html");
-const STYLE: &str = include_str!("../ui/style.css");
-const SCRIPT: &str = include_str!("../ui/app.js");
-
-fn interface_html() -> String {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    macro_rules! mark {
-        ($mime:literal,$file:literal) => {
-            format!(
-                concat!("data:image/", $mime, ";base64,{}"),
-                STANDARD.encode(include_bytes!(concat!("../ui/marks/", $file)))
-            )
-        };
-    }
-    let images = json!({
-        "app":mark!("svg+xml","app.svg"),
-        "g":mark!("png","g.png"),
-        "google":mark!("png","google.png"),
-        "yt":mark!("png","yt.png"),
-        "chatgpt":mark!("svg+xml","chatgpt.svg"),
-        "github":mark!("png","github.png"),
-        "maps":mark!("png","maps.png"),
-        "vk":mark!("png","vk.png"),
-        "wiki":mark!("x-icon","wiki.ico")
-    });
-    SHELL
-        .replace("/*STYLE*/", STYLE)
-        .replace("/*SCRIPT*/", SCRIPT)
-        .replace("LUMA_BUILD_VERSION", env!("CARGO_PKG_VERSION"))
-        .replace("LUMA_BUILTIN_MARKS", &images.to_string())
-}
+use crate::shell::interface_html;
 
 fn public_page(input: &str) -> Option<String> {
     let mut u = url::Url::parse(&safe_url(input)?).ok()?;
@@ -131,7 +101,7 @@ impl Tab {
     }
     fn name(&self) -> &str {
         if self.home {
-            "Новая вкладка"
+            tr("New tab")
         } else if self.title.is_empty() {
             &self.url
         } else {
@@ -161,6 +131,7 @@ pub struct Browser {
     last_session: Option<session::Snapshot>,
     session_write_failed: bool,
     test_origin: Option<String>,
+    benchmark_url: Option<String>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -180,9 +151,9 @@ impl Browser {
             seq: 1,
             closed: Vec::new(),
             profile_notice: if loaded.recovered {
-                Some("Восстановлены закладки и настройки. История не вошла в копию.")
+                Some("Bookmarks and settings restored. The backup excludes history.")
             } else if !loaded.recovery_ready {
-                Some("Не удалось обновить резервную копию настроек")
+                Some("Could not update the settings backup")
             } else {
                 None
             },
@@ -190,6 +161,10 @@ impl Browser {
             last_session: None,
             session_write_failed: false,
             test_origin: None,
+            benchmark_url: if testing {
+                std::env::args_os().filter_map(|a| a.to_str()?.strip_prefix("--benchmark-port=")?.parse::<u16>().ok())
+                    .find(|port| *port>=1024).map(|port|format!("http://127.0.0.1:{port}/"))
+            } else { None },
             db: loaded.library,
             dir: dir.to_path_buf(),
             rect: None,
@@ -233,11 +208,11 @@ impl Browser {
             }
             Ok(None) => {}
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.notify("Список вкладок повреждён. Открыта новая вкладка.");
+                self.notify("The tab list is damaged. Opened a new tab.");
                 self.session_write_failed = session::store(&self.dir, None).is_err();
             }
             Err(_) => {
-                self.notify("Не удалось открыть файл вкладок");
+                self.notify("Could not open the tab file");
                 self.session_write_failed = true;
             }
         }
@@ -274,7 +249,7 @@ impl Browser {
             }
             Err(_) => {
                 if !self.session_write_failed {
-                    self.notify("Не удалось обновить файл вкладок");
+                    self.notify("Could not update the tab file");
                 }
                 self.session_write_failed = true;
             }
@@ -292,14 +267,18 @@ impl Browser {
         }
     }
     fn notify(&self, text: &str) {
-        self.tell(json!({"kind":"notice","text":text}))
+        self.tell(json!({"kind":"notice","text":tr(text)}))
+    }
+    fn send_locale(&self) {
+        let locale = self.db.locale;
+        self.tell(json!({"kind":"locale","locale":locale,"labels":locale.labels()}));
     }
     fn library(&self) {
         self.tell(json!({"kind":"library","data":self.db}))
     }
     fn save(&self) {
         if self.db.save(&self.dir).is_err() {
-            self.notify("Не удалось сохранить профиль или обновить его резервную копию")
+            self.notify("Could not save the profile or update its backup")
         }
         self.library();
     }
@@ -466,13 +445,13 @@ impl Browser {
             command.arg("chrome://password-manager/settings");
         } else if chosen.is_some() || !self.active().home {
             let Some(address) = public_page(chosen.unwrap_or(&self.active().url)) else {
-                self.notify("Нет доступного веб-адреса");
+                self.notify("No page address available");
                 return;
             };
             command.arg(address);
         }
         if command.spawn().is_err() {
-            self.notify("Не удалось открыть Google Chrome")
+            self.notify("Could not open Google Chrome")
         }
     }
     unsafe fn command(&mut self, m: Value) -> Outcome<bool> {
@@ -483,6 +462,12 @@ impl Browser {
         match name {
             "ready" if !self.ready => {
                 self.ready = true;
+                self.send_locale();
+                if let Some(url) = self.benchmark_url.clone() {
+                    self.library();
+                    self.navigate(url)?;
+                    return Ok(true);
+                }
                 self.resize();
                 if let Some(message) = self.profile_notice.take() {
                     self.notify(message)
@@ -572,7 +557,7 @@ impl Browser {
             "finishCheck" if self.testing => {
                 fs::write(self.dir.join("result.json"), serde_json::to_vec_pretty(&m)?)?;
                 if m["ok"] != true {
-                    return Err("Самопроверка не прошла".into());
+                    return Err("Self-test failed".into());
                 }
                 return Ok(false);
             }
@@ -583,7 +568,7 @@ impl Browser {
                     self.tell(result)
                 }
                 Ok(None) => self.password_panel(),
-                Err(msg) => self.tell(json!({"kind":"vaultError","message":msg})),
+                Err(msg) => self.tell(json!({"kind":"vaultError","message":tr(msg)})),
             },
             "copyLogin" | "copySecret" if !self.testing && !self.active().home => {
                 let tab = self.active();
@@ -596,11 +581,11 @@ impl Browser {
                             n as usize,
                             name == "copySecret",
                         );
-                        self.notify(result.err().unwrap_or("Скопировано на 30 секунд"));
+                        self.notify(result.err().unwrap_or("Copied for 30 seconds"));
                         v.focus();
                     }
                 } else {
-                    self.notify("Дождитесь загрузки сайта и выберите запись заново")
+                    self.notify("Wait for the site to load, then choose the entry again")
                 }
             }
             "deleteImported" if !self.testing => match vault::forget(self.frame.hwnd, &self.dir) {
@@ -639,6 +624,15 @@ impl Browser {
                 if rect != self.rect {
                     self.rect = rect;
                     self.resize();
+                }
+            }
+            "language" => {
+                if matches!(m["value"].as_str(), Some("en" | "es" | "ru")) {
+                    self.db.locale = serde_json::from_value(m["value"].clone())?;
+                    i18n::select(self.db.locale);
+                    self.send_locale();
+                    self.save();
+                    self.sync();
                 }
             }
             "startup" => {
@@ -725,7 +719,7 @@ impl Browser {
                         self.navigate(s)?
                     }
                 } else {
-                    self.notify("Введите адрес HTTP, HTTPS или поисковый запрос")
+                    self.notify("Enter an HTTP or HTTPS address or a search query")
                 }
             }
             "back" if !self.active().home && !self.active().back => {
@@ -776,7 +770,7 @@ impl Browser {
                         .and_then(|w| w.OpenDefaultDownloadDialog())
                         .is_err()
                     {
-                        self.notify("Окно загрузок сейчас недоступно")
+                        self.notify("Downloads are unavailable right now")
                     }
                 }
             }
@@ -784,10 +778,10 @@ impl Browser {
                 let link = self.active().link();
                 if let Some(j) = self.db.stars.iter().position(|l| l.url == link.url) {
                     self.db.stars.remove(j);
-                    self.notify("Закладка удалена");
+                    self.notify("Bookmark removed");
                 } else {
                     self.db.stars.insert(0, link);
-                    self.notify("Страница добавлена в закладки");
+                    self.notify("Bookmark added");
                 }
                 self.save()
             }
@@ -837,7 +831,7 @@ impl Browser {
                     }
                     self.save()
                 } else {
-                    self.notify("Проверьте адрес ярлыка")
+                    self.notify("Check the shortcut address")
                 }
             }
             "unpin" => {
@@ -860,7 +854,7 @@ impl Browser {
                             .and_then(|s| s.cast::<ICoreWebView2Settings4>())
                             .and_then(|s| s.SetIsPasswordAutosaveEnabled(enable));
                         if change.is_err() {
-                            self.notify("WebView2 не поддерживает эту настройку");
+                            self.notify("WebView2 does not support this setting");
                             self.library();
                             return Ok(true);
                         }
@@ -880,7 +874,7 @@ impl Browser {
                 {
                     self.db.theme = val.into()
                 }
-                if name == "engine" && matches!(val, "Google" | "Яндекс" | "DuckDuckGo") {
+                if name == "engine" && matches!(val, "Google" | "Yandex" | "DuckDuckGo") {
                     self.db.engine = val.into()
                 }
                 self.save();
@@ -904,7 +898,7 @@ impl Browser {
         match e {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
-            Event::Timeout => return Err("Тест интерфейса не завершился".into()),
+            Event::Timeout => return Err("The interface test timed out".into()),
             Event::Resize => {
                 self.resize();
                 self.sync();
@@ -948,7 +942,7 @@ impl Browser {
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
-                    post(Event::Error(id, "Адрес недоступен".into()))
+                    post(Event::Error(id, "Address unavailable".into()))
                 }
                 if self.active == id && !self.testing && !self.active().home {
                     v.focus()
@@ -972,6 +966,9 @@ impl Browser {
                     }
                     let valid_page = t.update();
                     if valid_page && matches!(e, Event::Visit(_)) {
+                        if let Some(origin)=&self.benchmark_url {
+                            return Ok(t.url!=format!("{origin}finish"));
+                        }
                         t.resumable = session::eligible(&t.url, self.test_origin.as_deref());
                         let target = self.db.zoom(&t.url);
                         if let Some(v) = &t.view {

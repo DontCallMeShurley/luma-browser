@@ -1,0 +1,707 @@
+//! Shared tab model for Cocoa/WKWebView and GTK/WebKitGTK.
+//! Only the local shell owns the command bridge. Website views send typed state.
+use crate::{
+    i18n::{self, tr},
+    library::*,
+    session::{self, Snapshot, Startup},
+    smoke,
+};
+#[cfg(not(test))]
+use crate::{profile, shell};
+use serde_json::{json, Value};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    ffi::{c_char, CStr},
+    path::PathBuf,
+};
+#[cfg(not(test))]
+use std::{ffi::CString, fs};
+
+#[cfg(not(test))]
+extern "C" {
+    fn luma_run(html: *const c_char, locale: *const c_char, test: i32) -> i32;
+    fn luma_native(action: *const c_char, id: u64, value: *const c_char);
+}
+
+#[cfg(not(test))]
+fn native(action: &str, id: u64, value: &str) {
+    if let (Ok(a), Ok(v)) = (CString::new(action), CString::new(value)) {
+        unsafe { luma_native(a.as_ptr(), id, v.as_ptr()) }
+    }
+}
+#[cfg(test)]
+fn native(_: &str, _: u64, _: &str) {}
+
+fn tell(msg: Value) {
+    native("eval", 0, &format!("receive({msg})"));
+}
+fn notice(msg: &str) {
+    tell(json!({"kind":"notice","text":tr(msg)}));
+}
+
+#[derive(Default)]
+struct Tab {
+    id: u64,
+    url: String,
+    title: String,
+    loaded: bool,
+    busy: bool,
+    back: bool,
+    forward: bool,
+    zoom: f64,
+    muted: bool,
+    home: bool,
+    resumable: bool,
+}
+impl Tab {
+    fn new(id: u64) -> Self {
+        Self {
+            id,
+            home: true,
+            zoom: 1.0,
+            ..Default::default()
+        }
+    }
+    fn label(&self) -> &str {
+        if self.home {
+            tr("New tab")
+        } else if self.title.is_empty() {
+            &self.url
+        } else {
+            &self.title
+        }
+    }
+    fn link(&self) -> Link {
+        Link::new(self.label(), &self.url)
+    }
+}
+struct App {
+    dir: PathBuf,
+    db: Library,
+    tabs: Vec<Tab>,
+    active: u64,
+    seq: u64,
+    closed: Vec<String>,
+    test: bool,
+    panel: Option<[i32; 4]>,
+    previous: Option<Snapshot>,
+    cached: Option<Snapshot>,
+    ready: bool,
+}
+impl App {
+    fn new(dir: PathBuf, db: Library, test: bool) -> Self {
+        Self {
+            dir,
+            db,
+            tabs: vec![Tab::new(1)],
+            active: 1,
+            seq: 1,
+            closed: Vec::new(),
+            test,
+            panel: None,
+            previous: None,
+            cached: None,
+            ready: false,
+        }
+    }
+    fn index(&self, id: u64) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+    fn current(&self) -> &Tab {
+        &self.tabs[self.index(self.active).unwrap()]
+    }
+    fn size(&self) {
+        let base = if self.db.show_bar { 120 } else { 88 };
+        let height = if self.current().home {
+            0
+        } else {
+            self.panel.map_or(base, |r| r[3].max(base))
+        };
+        native("height", base as u64, &height.to_string());
+        let r = self
+            .panel
+            .map(|r| format!("{},{},{},{}", r[0], r[1], r[2], r[3]))
+            .unwrap_or_default();
+        native("panel", 0, &r);
+    }
+    fn library(&self) {
+        tell(json!({"kind":"library","data":self.db}));
+    }
+    fn language(&self) {
+        i18n::select(self.db.locale);
+        tell(json!({"kind":"locale","locale":self.db.locale,"labels":self.db.locale.labels()}));
+    }
+    fn save(&self) {
+        if self.db.save(&self.dir).is_err() {
+            notice("Could not save the profile or update its backup")
+        }
+        self.library();
+    }
+    fn sync(&self) {
+        let t = self.current();
+        let tabs = self
+            .tabs
+            .iter()
+            .map(|v| {
+                json!({"id":v.id,"title":v.label(),"url":if v.home{""}else{&v.url},
+            "busy":v.busy && !v.home,"sleeping":!v.home&&!v.loaded,"mute":v.muted,"icon":""})
+            })
+            .collect::<Vec<_>>();
+        native("title", 0, &format!("{} — Luma", t.label()));
+        tell(
+            json!({"kind":"state","tabs":tabs,"active":self.active,"home":t.home,
+            "back":!t.home,"forward":if t.home{!t.url.is_empty()}else{t.forward},
+            "max":false,"full":false,"zoom":(100.0*t.zoom).round() as i32,
+            "reopen":!self.closed.is_empty(),"recovery":self.previous.as_ref().map_or(0,|s|s.urls.len())}),
+        );
+    }
+    fn checkpoint(&mut self, clean: bool) {
+        if !self.ready {
+            return;
+        }
+        let pages = self
+            .tabs
+            .iter()
+            .filter(|t| !t.home && t.resumable)
+            .map(|t| (t.id == self.active, t.url.as_str()));
+        let mut next = Snapshot::capture(self.db.startup, clean, pages);
+        if !clean && next.is_none() {
+            next = self.previous.clone();
+        }
+        if next != self.cached {
+            if session::store(&self.dir, next.as_ref()).is_ok() {
+                self.cached = next
+            } else {
+                notice("Could not update the tab file")
+            }
+        }
+    }
+    fn start(&mut self) {
+        self.ready = true;
+        self.language();
+        self.library();
+        match Snapshot::load(&self.dir, self.db.startup, None) {
+            Ok(Some(s)) => {
+                self.cached = Some(s.clone());
+                if s.clean {
+                    self.restore(s)
+                } else {
+                    self.previous = Some(s)
+                }
+            }
+            Ok(None) => {}
+            Err(_) => notice("Could not open the tab file"),
+        }
+        self.size();
+        self.sync();
+        if self.previous.is_some() {
+            self.action("recovery")
+        } else if self.current().home {
+            self.action("address")
+        }
+        if self.test {
+            match smoke::server() {
+                Ok(url) => tell(json!({"kind":"desktopTest","url":url})),
+                Err(_) => native("finish", 0, "failed"),
+            }
+        }
+    }
+    fn restore(&mut self, s: Snapshot) {
+        let mut target = self.active;
+        if s.active.is_some()
+            && self.tabs.len() == 1
+            && self.current().home
+            && self.current().url.is_empty()
+        {
+            self.tabs.clear();
+        }
+        for (index, url) in s.urls.into_iter().enumerate() {
+            self.seq += 1;
+            let mut t = Tab::new(self.seq);
+            t.home = false;
+            t.resumable = true;
+            t.title = host_name(&url).unwrap_or_default();
+            t.url = url;
+            if s.active == Some(index) {
+                target = t.id;
+            }
+            self.tabs.push(t);
+        }
+        self.select(target);
+    }
+    fn action(&self, cmd: &str) {
+        native("focus", 0, "");
+        tell(json!({"kind":"action","cmd":cmd}));
+    }
+    fn select(&mut self, id: u64) {
+        let Some(i) = self.index(id) else { return };
+        self.active = id;
+        self.panel = None;
+        tell(json!({"kind":"dismiss"}));
+        let tab = &mut self.tabs[i];
+        if !tab.home && !tab.loaded {
+            tab.busy = true;
+            tab.loaded = true;
+            native("load", id, &tab.url);
+        }
+        let display = if tab.home { 0 } else { id };
+        native("select", display, "");
+        self.size();
+        self.sync();
+        if display == 0 {
+            self.action("address")
+        } else {
+            native("focus", display, "")
+        }
+    }
+    fn open(&mut self, url: Option<String>) {
+        self.seq += 1;
+        self.tabs.push(Tab::new(self.seq));
+        self.active = self.seq;
+        if let Some(address) = url {
+            self.navigate(&address)
+        } else {
+            self.select(self.seq)
+        }
+    }
+    fn navigate(&mut self, address: &str) {
+        let Some(url) = safe_url(address) else { return };
+        let i = self.index(self.active).unwrap();
+        let tab = &mut self.tabs[i];
+        tab.home = false;
+        tab.busy = true;
+        tab.title.clear();
+        tab.resumable = false;
+        tab.url = url;
+        if tab.loaded {
+            native("load", tab.id, &tab.url)
+        }
+        self.select(self.active);
+    }
+    fn close(&mut self, id: u64) {
+        let Some(i) = self.index(id) else { return };
+        if self.tabs.len() == 1 {
+            self.tabs[0].resumable = false;
+            self.checkpoint(true);
+            native("quit", 0, "");
+            return;
+        }
+        let t = self.tabs.remove(i);
+        if !t.url.is_empty() {
+            self.closed.push(t.url);
+            if self.closed.len() > 30 {
+                self.closed.remove(0);
+            }
+        }
+        native("close", id, "");
+        if id == self.active {
+            self.select(self.tabs[i.min(self.tabs.len() - 1)].id)
+        }
+    }
+    fn page(
+        &mut self,
+        id: u64,
+        url: String,
+        title: String,
+        busy: bool,
+        back: bool,
+        forward: bool,
+        visited: bool,
+    ) {
+        let Some(i) = self.index(id) else { return };
+        let tab = &mut self.tabs[i];
+        tab.busy = busy;
+        tab.back = back;
+        tab.forward = forward;
+        if let Some(canonical) = safe_url(&url) {
+            if tab.url != canonical {
+                tab.resumable = false;
+            }
+            tab.url = canonical;
+            tab.title = title.chars().take(200).collect();
+            if visited {
+                tab.resumable = session::eligible(&tab.url, None);
+                tab.zoom = self.db.zoom(&tab.url);
+                native("zoom", id, &tab.zoom.to_string());
+                self.db.visit(tab.link());
+                self.save();
+            }
+        }
+        self.sync();
+    }
+    fn command(&mut self, m: Value) {
+        let cmd = m["cmd"].as_str().unwrap_or("");
+        let id = m["id"].as_u64().unwrap_or(self.active);
+        let url = m["url"].as_str().unwrap_or("");
+        let val = m["value"].as_str().unwrap_or("");
+        let i = self.index(self.active).unwrap();
+        let n = self.tabs.len();
+        match cmd {
+            "ready" if !self.ready => self.start(),
+            "interfaceError" if self.test => {
+                eprintln!("Shell test error: {} at {}", m["message"], m["line"]);
+                native("finish", 0, "failed");
+            }
+            "finishCheck" if self.test => {
+                if m["ok"] == true {
+                    println!("Desktop smoke tests passed");
+                    native("finish", 0, "ok")
+                } else {
+                    eprintln!("Desktop smoke test failed: {}", m["error"]);
+                    native("finish", 0, "failed")
+                }
+            }
+            "panel" => {
+                self.panel = serde_json::from_value::<[i32; 4]>(m["rect"].clone())
+                    .ok()
+                    .filter(|r| r.iter().all(|v| (-100..=32000).contains(v)));
+                self.size();
+                return;
+            }
+            "dismiss" => {
+                self.panel = None;
+                tell(json!({"kind":"dismiss"}));
+                self.size();
+                return;
+            }
+            "new" => self.open(None),
+            "select" => self.select(id),
+            "close" => self.close(id),
+            "closeWindow" => native("quit", 0, ""),
+            "next" | "prev" | "number" => {
+                let target = match cmd {
+                    "next" => (i + 1) % n,
+                    "prev" => (i + n - 1) % n,
+                    _ if id == 8 => n - 1,
+                    _ => id as usize,
+                };
+                if target < n {
+                    self.select(self.tabs[target].id)
+                }
+            }
+            "duplicate" => {
+                if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
+                    self.open((!t.home).then(|| t.url.clone()));
+                }
+            }
+            "reopen" => {
+                if let Some(s) = self.closed.pop() {
+                    self.open(Some(s))
+                }
+            }
+            "move" => {
+                if let (Some(from), Some(to)) =
+                    (self.index(id), m["to"].as_u64().and_then(|j| self.index(j)))
+                {
+                    let t = self.tabs.remove(from);
+                    self.tabs.insert(to, t);
+                }
+            }
+            "mute" => {
+                if let Some(j) = self.index(id) {
+                    let t = &mut self.tabs[j];
+                    t.muted = !t.muted;
+                    native("mute", id, if t.muted { "1" } else { "0" });
+                }
+            }
+            "go" | "open" => {
+                if let Some(s) = resolve(url, &self.db.engine) {
+                    if cmd == "open" {
+                        self.open(Some(s))
+                    } else {
+                        self.navigate(&s)
+                    }
+                } else {
+                    notice("Enter an HTTP or HTTPS address or a search query")
+                }
+            }
+            "back" if !self.current().home && !self.current().back => {
+                self.tabs[i].home = true;
+                self.select(self.active)
+            }
+            "forward" if self.current().home && !self.current().url.is_empty() => {
+                self.tabs[i].home = false;
+                self.select(self.active)
+            }
+            "back" | "forward" | "reload" | "stop" if !self.current().home => {
+                native(cmd, self.active, "")
+            }
+            "fullscreen" => native(cmd, self.active, ""),
+            "zoom" if !self.current().home => {
+                let z = m["value"].as_f64().unwrap_or(1.0).clamp(0.25, 5.0);
+                self.tabs[i].zoom = z;
+                native("zoom", self.active, &z.to_string());
+                if let Some(h) = host_name(&self.current().url) {
+                    self.db.site_zoom.insert(h, z);
+                    self.save();
+                }
+            }
+            "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu" => {
+                self.action(cmd)
+            }
+            "star" if !self.current().home => {
+                let link = self.current().link();
+                if let Some(j) = self.db.stars.iter().position(|t| t.url == link.url) {
+                    self.db.stars.remove(j);
+                    notice("Bookmark removed");
+                } else {
+                    self.db.stars.insert(0, link);
+                    notice("Bookmark added");
+                }
+                self.save();
+            }
+            "unstar" => {
+                let j = m["index"]
+                    .as_u64()
+                    .map(|x| x as usize)
+                    .filter(|&j| self.db.stars.get(j).is_some_and(|l| l.url == url))
+                    .or_else(|| self.db.stars.iter().position(|l| l.url == url));
+                if let Some(j) = j {
+                    self.db.stars.remove(j);
+                    self.save();
+                }
+            }
+            "forget" | "clearHistory" => {
+                let clear = cmd == "clearHistory";
+                self.db.history.retain(|t| !clear && t.url != url);
+                self.closed.retain(|u| !clear && u != url);
+                for t in &mut self.tabs {
+                    if clear || t.url == url {
+                        t.resumable = false;
+                    }
+                }
+                self.previous = if clear {
+                    None
+                } else {
+                    self.previous.take().and_then(|p| p.without(url))
+                };
+                self.save();
+            }
+            "pin" => {
+                if let Some(s) = resolve(url, &self.db.engine) {
+                    let entry = Link::new(m["title"].as_str().unwrap_or(""), &s);
+                    let old = m["old"].as_str().unwrap_or("");
+                    if let Some(j) = self.db.pins.iter().position(|p| p.url == old || p.url == s) {
+                        self.db.pins[j] = entry;
+                    } else if self.db.pins.len() < 10 {
+                        self.db.pins.push(entry);
+                    }
+                    self.save()
+                } else {
+                    notice("Check the shortcut address")
+                }
+            }
+            "unpin" => {
+                self.db.pins.retain(|t| t.url != url);
+                self.save();
+            }
+            "toggleBar" => {
+                self.db.show_bar = !self.db.show_bar;
+                self.save();
+                self.size();
+            }
+            "togglePins" => {
+                self.db.show_pins = !self.db.show_pins;
+                self.save();
+            }
+            "theme"
+                if matches!(
+                    val,
+                    "light" | "dark" | "blue" | "green" | "violet" | "system"
+                ) =>
+            {
+                self.db.theme = val.into();
+                self.save()
+            }
+            "engine" if matches!(val, "Google" | "DuckDuckGo" | "Yandex") => {
+                self.db.engine = val.into();
+                self.save()
+            }
+            "language" if matches!(val, "en" | "ru" | "es") => {
+                self.db.locale = serde_json::from_value(m["value"].clone()).unwrap_or_default();
+                self.language();
+                self.save()
+            }
+            "startup" => {
+                if let Ok(mode) = serde_json::from_value::<Startup>(m["value"].clone()) {
+                    self.db.startup = mode;
+                    if mode == Startup::New {
+                        self.previous = None;
+                    }
+                    self.save()
+                }
+            }
+            "restoreTabs" | "discardTabs" => {
+                if let Some(s) = self.previous.take() {
+                    if cmd == "restoreTabs" {
+                        self.restore(s)
+                    }
+                }
+            }
+            _ => return,
+        }
+        self.sync()
+    }
+}
+
+enum Event {
+    Command(Value),
+    Page(u64, String, String, bool, bool, bool, bool),
+}
+
+thread_local! {
+    static APP:RefCell<Option<App>>=const {RefCell::new(None)};
+    static QUEUE:RefCell<VecDeque<Event>>=const {RefCell::new(VecDeque::new())};
+    static BUSY:Cell<bool>=const {Cell::new(false)};
+}
+
+fn dispatch(event: Event) {
+    QUEUE.with(|q| q.borrow_mut().push_back(event));
+    if BUSY.replace(true) {
+        return;
+    }
+    while let Some(e) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
+        APP.with(|cell| {
+            if let Some(app) = cell.borrow_mut().as_mut() {
+                match e {
+                    Event::Command(v) => app.command(v),
+                    Event::Page(id, u, t, b, p, f, v) => app.page(id, u, t, b, p, f, v),
+                }
+                app.checkpoint(false);
+            }
+        });
+    }
+    BUSY.set(false);
+}
+unsafe fn string(s: *const c_char) -> String {
+    if s.is_null() {
+        String::new()
+    } else {
+        CStr::from_ptr(s).to_string_lossy().into_owned()
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn luma_command(s: *const c_char) {
+    let s = string(s);
+    if s.len() < 32768 {
+        if let Ok(msg) = serde_json::from_str(&s) {
+            dispatch(Event::Command(msg));
+        }
+    }
+}
+
+#[no_mangle]
+unsafe extern "C" fn luma_page(
+    id: u64,
+    url: *const c_char,
+    title: *const c_char,
+    loading: i32,
+    back: i32,
+    forward: i32,
+    visited: i32,
+) {
+    dispatch(Event::Page(
+        id,
+        string(url),
+        string(title),
+        loading != 0,
+        back != 0,
+        forward != 0,
+        visited != 0,
+    ));
+}
+
+#[cfg(not(test))]
+pub fn run() -> i32 {
+    match start() {
+        Ok(n) => n,
+        Err(e) => {
+            eprintln!("Luma could not start. {e}");
+            1
+        }
+    }
+}
+#[cfg(not(test))]
+fn start() -> Result<i32, Box<dyn std::error::Error>> {
+    let test = std::env::args_os().any(|a| a == "--self-test");
+    let dir = if test {
+        let dir = std::env::temp_dir().join(format!(
+            "luma-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_nanos()
+        ));
+        fs::create_dir(&dir)?;
+        dir
+    } else {
+        let home = PathBuf::from(std::env::var_os("HOME").ok_or("Missing home directory")?);
+        if cfg!(target_os = "macos") {
+            home.join("Library/Application Support/LumaBrowser")
+        } else {
+            std::env::var_os("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .unwrap_or_else(|| home.join(".local/share"))
+                .join("luma-browser")
+        }
+    };
+    fs::create_dir_all(&dir)?;
+    let _lock = profile::acquire(&dir)?.ok_or("Luma is already running")?;
+    let db = profile::open(&dir)?.library;
+    let lang = CString::new(db.locale.web())?;
+    let html = CString::new(shell::interface_html())?;
+    APP.with(|a| a.replace(Some(App::new(dir, db, test))));
+    let status = unsafe { luma_run(html.as_ptr(), lang.as_ptr(), i32::from(test)) };
+    APP.with(|a| {
+        if let Some(mut app) = a.take() {
+            if status == 0 {
+                app.checkpoint(true)
+            }
+        }
+    });
+    Ok(status)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn desktop_tabs_and_local_settings() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.start();
+        app.command(json!({"cmd":"open","url":"https://example.org/"}));
+        app.page(
+            2,
+            "https://example.org/".into(),
+            "Example".into(),
+            false,
+            false,
+            false,
+            true,
+        );
+        app.command(json!({"cmd":"star"}));
+        app.command(json!({"cmd":"startup","value":"continue"}));
+        app.checkpoint(true);
+        assert_eq!(app.db.stars.len(), 1);
+        assert_eq!(
+            Snapshot::load(&d.0, Startup::Continue, None)
+                .unwrap()
+                .unwrap()
+                .urls
+                .len(),
+            1
+        );
+        app.command(json!({"cmd":"close","id":2}));
+        app.command(json!({"cmd":"reopen"}));
+        assert_eq!(app.current().url, "https://example.org/");
+        app.command(json!({"cmd":"clearHistory"}));
+        app.checkpoint(false);
+        assert!(Snapshot::load(&d.0, Startup::Continue, None)
+            .unwrap()
+            .is_none());
+    }
+}

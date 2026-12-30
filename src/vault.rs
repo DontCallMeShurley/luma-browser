@@ -16,11 +16,11 @@ use windows::Win32::{
 use zeroize::{Zeroize, Zeroizing};
 type VResult<T> = std::result::Result<T, &'static str>;
 const BAD_FILE: &str =
-    "Нужен CSV из Google Менеджера паролей с колонками url, username и password.";
+    "Choose a Google Password Manager CSV containing url, username and password columns.";
 const BAD_STORE: &str =
-    "Хранилище недоступно. Проверьте учётную запись Windows. Данные не заменены.";
-const BAD_CLIP: &str = "Буфер обмена занят. Попробуйте ещё раз.";
-const WRONG_SITE: &str = "Откройте соответствующий HTTPS-сайт и снова выберите запись.";
+    "The vault is unavailable. Check your Windows account. Your data has not changed.";
+const BAD_CLIP: &str = "The clipboard is busy. Try again.";
+const WRONG_SITE: &str = "Open the matching HTTPS site and choose the entry again.";
 const FILE: &str = "LumaPasswords.v1";
 const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ROWS: usize = 10000;
@@ -137,7 +137,7 @@ impl Store {
         let mut batch = Vec::new();
         for (idx, row) in r.records().enumerate() {
             if idx >= MAX_ROWS {
-                return Err("Не более 10 000 записей в одном файле.");
+                return Err("A file can contain up to 10,000 entries.");
             }
             let row = row.map_err(|_| BAD_FILE)?;
             let Some(site) = origin(row[url].trim(), true) else {
@@ -160,7 +160,7 @@ impl Store {
                 continue;
             }
             if known.len() > MAX_ROWS {
-                return Err("В хранилище помещается до 10 000 записей.");
+                return Err("The vault can hold up to 10,000 entries.");
             }
             let encrypted = protect(secret.as_bytes(), &scope(&site, login), true)?;
             batch.push(Entry {
@@ -176,7 +176,8 @@ impl Store {
 }
 
 unsafe fn choose_csv(h: HWND) -> VResult<Option<PathBuf>> {
-    let err = "Не удалось открыть окно выбора CSV.";
+    let err = "Could not open the CSV file picker.";
+    let filter = HSTRING::from(tr("Chrome passwords (*.csv)"));
     let picker: IFileOpenDialog =
         CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(|_| err)?;
     picker
@@ -189,11 +190,11 @@ unsafe fn choose_csv(h: HWND) -> VResult<Option<PathBuf>> {
         )
         .map_err(|_| err)?;
     picker
-        .SetTitle(w!("Импорт паролей в Luma"))
+        .SetTitle(&HSTRING::from(tr("Import passwords into Luma")))
         .map_err(|_| err)?;
     picker
         .SetFileTypes(&[COMDLG_FILTERSPEC {
-            pszName: w!("Пароли из Chrome (*.csv)"),
+            pszName: PCWSTR(filter.as_ptr()),
             pszSpec: w!("*.csv"),
         }])
         .map_err(|_| err)?;
@@ -213,7 +214,7 @@ unsafe fn choose_csv(h: HWND) -> VResult<Option<PathBuf>> {
         .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
         || path.to_string_lossy().starts_with(r"\\")
     {
-        return Err("Выберите CSV на локальном диске.");
+        return Err("Choose a CSV on a local drive.");
     }
     Ok(Some(path))
 }
@@ -221,7 +222,7 @@ unsafe fn import(h: HWND, dir: &Path) -> VResult<Option<Report>> {
     let Some(path) = choose_csv(h)? else {
         return Ok(None);
     };
-    let err = "Не удалось прочитать файл. Убедитесь, что это локальный CSV до 16 МБ.";
+    let err = "Could not read this file. Choose a local CSV of up to 16 MB.";
     let f = fs::File::open(&path).map_err(|_| err)?;
     let meta = f.metadata().map_err(|_| err)?;
     if !meta.is_file() || meta.len() > MAX_BYTES {
@@ -238,11 +239,12 @@ unsafe fn import(h: HWND, dir: &Path) -> VResult<Option<Report>> {
     let result = db.merge(&input)?;
     drop(input);
     if result.added > 0 {
-        let prompt=format!("Добавить {} записей в отдельное хранилище Luma?\n\nСовпадений без замены — {}. Пропущено — {}.\nДанные будут защищены для текущей учётной записи Windows. Входы и сеансы Chrome не копируются.\n\nПосле проверки удалите исходный CSV с открытыми паролями.",result.added,result.duplicate,result.skipped);
+        let prompt=tr("Add {added} entries to the Luma vault?\n\nAlready saved {duplicate}. Skipped {skipped}.\nWindows will protect these entries for your account. Chrome sessions stay in Chrome.\n\nAfter checking your entries, delete the plain-text CSV.")
+            .replace("{added}",&result.added.to_string()).replace("{duplicate}",&result.duplicate.to_string()).replace("{skipped}",&result.skipped.to_string());
         if MessageBoxW(
             Some(h),
             &HSTRING::from(prompt),
-            w!("Luma • Импорт паролей"),
+            &HSTRING::from(tr("Luma • Import passwords")),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
         ) != IDYES
         {
@@ -262,7 +264,7 @@ pub fn panel(dir: &Path, current: &str) -> VResult<Value> {
         *sites.entry(e.site.clone()).or_insert(0usize) += 1;
         if Some(&e.site) == site.as_ref() {
             let label = if e.login.is_empty() {
-                "Без логина".to_string()
+                tr("No username").to_string()
             } else {
                 let mut c = e.login.chars();
                 let first = c.next().unwrap_or('•');
@@ -364,15 +366,15 @@ pub unsafe fn copy_one(
         return Err(WRONG_SITE);
     }
     if password {
-        let text=format!("Скопировать пароль для {}?\n\nПриложения с доступом к буферу обмена могут его прочитать. Luma очистит буфер через 30 секунд, если его содержимое не изменится.",e.site);
+        let text=tr("Copy the password for {site}?\n\nOther apps can read the clipboard. Luma will clear it after 30 seconds if the contents have not changed.").replace("{site}", &e.site);
         if MessageBoxW(
             Some(h),
             &HSTRING::from(text),
-            w!("Luma • Пароли"),
+            &HSTRING::from(tr("Luma • Passwords")),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
         ) != IDYES
         {
-            return Err("Копирование отменено");
+            return Err("Copy canceled");
         }
         if !matches() {
             return Err(WRONG_SITE);
@@ -385,7 +387,7 @@ pub unsafe fn copy_one(
     }
 }
 pub unsafe fn forget(h: HWND, dir: &Path) -> VResult<()> {
-    if MessageBoxW(Some(h),w!("Удалить все импортированные пароли из Luma? Отменить это действие нельзя. Пароли Chrome и встроенного автозаполнения WebView2 сохранятся."),w!("Luma • Удаление"),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES{
+    if MessageBoxW(Some(h),&HSTRING::from(tr("Delete all passwords imported into Luma? This cannot be undone. Chrome passwords and WebView2 autofill will stay unchanged.")),&HSTRING::from(tr("Luma • Delete passwords")),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)==IDYES{
         expire(h);
         Store::default().save(dir)?;
     }
@@ -424,7 +426,7 @@ mod tests {
                 .as_nanos()
         ));
         fs::create_dir(&dir).unwrap();
-        let data="\u{feff}name,url,username,password,note\r\nmock,https://Example.org/a,fake-user,\"mock,quoted\"\"Тест\",sample\r\nmock,https://example.org/b,fake-user,another,1\r\nother,https://example.org/,fake-second,xxx,1\r\nbad,javascript:invalid,one,pw,1\r\nnull,https://example.org,blank,,empty\r\n";
+        let data="\u{feff}name,url,username,password,note\r\nmock,https://Example.org/a,fake-user,\"mock,quoted\"\"sample\",sample\r\nmock,https://example.org/b,fake-user,another,1\r\nother,https://example.org/,fake-second,xxx,1\r\nbad,javascript:invalid,one,pw,1\r\nnull,https://example.org,blank,,empty\r\n";
         let mut db = Store::default();
         let r = db.merge(data.as_bytes()).unwrap();
         assert_eq!((r.added, r.duplicate, r.skipped), (2, 1, 2));
@@ -450,7 +452,7 @@ mod tests {
             protect(&enc, &scope(&e.site, &e.login), false)
                 .unwrap()
                 .as_slice()
-                == "mock,quoted\"Тест".as_bytes()
+                == "mock,quoted\"sample".as_bytes()
         );
         fs::remove_file(dir.join(FILE)).unwrap();
         fs::remove_dir(&dir).unwrap()

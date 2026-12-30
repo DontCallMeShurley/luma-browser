@@ -1,0 +1,24 @@
+#pragma once
+#include <stdint.h>
+
+// Rust and the platform adapter communicate only on the application UI thread.
+// All strings are UTF-8 and borrowed for the duration of the call.
+int luma_run(const char *html, const char *locale, int test);
+void luma_native(const char *action, uint64_t id, const char *value);
+
+// Only the trusted local shell may call this function via the luma message handler.
+void luma_command(const char *json);
+void luma_page(uint64_t id, const char *url, const char *title,
+               int loading, int back, int forward, int visited);
+
+// luma_native actions:
+// "eval" runs JS in the local shell only.
+// "load" creates the independent page view if needed, then navigates to value.
+// "select" shows page id (0 for home), "close" removes a page, "focus" focuses a page.
+// "height" sets shell height in logical pixels (0 for full home).
+// "title" sets the window title, "zoom" takes a decimal factor.
+// "back", "forward", "reload", "stop", "fullscreen", "quit".
+// "finish" exits a test with status 0 if value is "ok", 1 otherwise.
+// The shell posts a JSON string to window.webkit.messageHandlers.luma.
+// Page views have no message handler. Never allow navigation away from the shell.
+// UI callbacks can reenter synchronously. Rust defers nested events.

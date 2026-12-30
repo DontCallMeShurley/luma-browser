@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -10,50 +10,50 @@
 <body>
 <header id="head">
   <div id="strip">
-    <button class="icon" id="tabmenu" data-action="tabs" data-icon="down" title="Поиск по вкладкам"></button>
+    <button class="icon" id="tabmenu" data-action="tabs" data-icon="down" title="Search tabs"></button>
     <div id="tabs" role="tablist"></div>
-    <button id="newtab" class="icon" data-action="new" data-icon="plus" title="Новая вкладка (Ctrl+T)"></button>
+    <button id="newtab" class="icon" data-action="new" data-icon="plus" title="New tab (Ctrl+T)"></button>
     <div id="drag"></div>
     <div id="win">
-      <button data-action="minimize" data-icon="min" title="Свернуть"></button>
-      <button data-action="maximize" data-icon="max" id="max" title="Развернуть"></button>
-      <button data-action="closeWindow" data-icon="cross" title="Закрыть (Alt+F4)"></button>
+      <button data-action="minimize" data-icon="min" title="Minimize"></button>
+      <button data-action="maximize" data-icon="max" id="max" title="Maximize"></button>
+      <button data-action="closeWindow" data-icon="cross" title="Close (Alt+F4)"></button>
     </div>
   </div>
   <nav>
-    <button class="icon" id="back" data-action="back" data-icon="back" title="Назад (Alt+←)"></button>
-    <button class="icon" id="forward" data-action="forward" data-icon="forward" title="Вперёд (Alt+→)"></button>
-    <button class="icon" id="reload" data-action="reload" data-icon="reload" title="Обновить (Ctrl+R)"></button>
+    <button class="icon" id="back" data-action="back" data-icon="back" title="Back (Alt+Left)"></button>
+    <button class="icon" id="forward" data-action="forward" data-icon="forward" title="Forward (Alt+Right)"></button>
+    <button class="icon" id="reload" data-action="reload" data-icon="reload" title="Reload (Ctrl+R)"></button>
     <div id="omni">
-      <button id="site" class="icon" title="Информация о странице"></button>
-      <input id="address" spellcheck="false" autocomplete="off" aria-label="Адресная строка" maxlength="8192" dir="ltr">
-      <button id="star" class="icon" data-action="star" title="Добавить в закладки (Ctrl+D)"></button>
+      <button id="site" class="icon" title="Page information"></button>
+      <input id="address" spellcheck="false" autocomplete="off" aria-label="Address bar" maxlength="8192" dir="ltr">
+      <button id="star" class="icon" data-action="star" title="Bookmark this tab (Ctrl+D)"></button>
     </div>
-    <button class="icon" id="keyBtn" data-action="vault" data-icon="key" title="Пароли и импорт"></button>
-    <button class="icon" data-action="downloads" data-icon="download" title="Загрузки (Ctrl+J)"></button>
+    <button class="icon" id="keyBtn" data-action="vault" data-icon="key" title="Passwords and import"></button>
+    <button class="icon" data-action="downloads" data-icon="download" title="Downloads (Ctrl+J)"></button>
     <span class="sep"></span>
-    <button id="user" data-action="profile" title="Локальный профиль Luma"><span>Л</span></button>
-    <button id="menu" class="icon" data-action="menu" data-icon="dots" title="Настройка и управление Luma"></button>
+    <button id="user" data-action="profile" title="Local Luma profile"><span>L</span></button>
+    <button id="menu" class="icon" data-action="menu" data-icon="dots" title="Customize and control Luma"></button>
   </nav>
-  <div id="bookmarkbar" hidden><div id="barlinks"></div><button id="overflow" title="Ещё закладки">»</button><button id="allstars" data-action="stars" title="Все закладки (Ctrl+Shift+O)">Все закладки</button></div>
+  <div id="bookmarkbar" hidden><div id="barlinks"></div><button id="overflow" title="More bookmarks">»</button><button id="allstars" data-action="stars" title="All bookmarks (Ctrl+Shift+O)">All bookmarks</button></div>
 </header>
 <main id="home">
   <div id="links">
-    <button data-go="https://mail.google.com/">Почта</button>
-    <button data-go="https://images.google.com/">Картинки</button>
-    <button class="icon" data-action="apps" data-icon="grid" title="Сервисы Google"></button>
+    <button data-go="https://mail.google.com/">Gmail</button>
+    <button data-go="https://images.google.com/">Images</button>
+    <button class="icon" data-action="apps" data-icon="grid" title="Google apps"></button>
   </div>
   <section id="center">
-    <div id="logo" aria-label="Поисковая система"></div>
+    <div id="logo" aria-label="Search engine"></div>
     <div id="search">
       <i data-icon="search"></i>
-      <input id="query" aria-label="Поиск в интернете" spellcheck="false" maxlength="8192" autocomplete="off">
-      <button class="icon" id="qclear" data-icon="cross" title="Очистить" hidden></button>
-      <button class="icon" id="qgo" data-icon="forward" title="Найти"></button>
+      <input id="query" aria-label="Search the web" spellcheck="false" maxlength="8192" autocomplete="off">
+      <button class="icon" id="qclear" data-icon="cross" title="Clear" hidden></button>
+      <button class="icon" id="qgo" data-icon="forward" title="Submit search"></button>
     </div>
     <div id="pins"></div>
   </section>
-  <button id="theme" data-action="settings" title="Настроить Luma"><i data-icon="pen"></i>Настроить Luma</button>
+  <button id="theme" data-action="settings" title="Customize Luma"><i data-icon="pen"></i>Customize Luma</button>
 </main>
 <div id="panel" hidden></div>
 <div id="toast" role="status" hidden></div>

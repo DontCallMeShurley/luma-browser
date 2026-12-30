@@ -52,17 +52,18 @@ pub struct Library {
     pub startup: crate::session::Startup,
     pub accent: String,
     pub languages: Vec<String>,
+    pub locale: crate::i18n::Locale,
     pub site_zoom: std::collections::BTreeMap<String, f64>,
 }
 impl Default for Library {
     fn default() -> Self {
         let sites = [
             ("YouTube", "https://www.youtube.com/"),
-            ("ВКонтакте", "https://vk.com/"),
+            ("VK", "https://vk.com/"),
             ("GitHub", "https://github.com/"),
-            ("Карты", "https://www.google.com/maps"),
+            ("Maps", "https://www.google.com/maps"),
             ("ChatGPT", "https://chatgpt.com/"),
-            ("Википедия", "https://ru.wikipedia.org/"),
+            ("Wikipedia", "https://en.wikipedia.org/"),
         ];
         Self {
             pins: sites.iter().map(|(a, b)| Link::new(a, b)).collect(),
@@ -76,11 +77,33 @@ impl Default for Library {
             startup: crate::session::Startup::default(),
             accent: String::new(),
             languages: vec![],
+            locale: crate::i18n::Locale::default(),
             site_zoom: Default::default(),
         }
     }
 }
 impl Library {
+    // Migrate only built-in names. Preserve custom shortcut labels and all bookmarks.
+    pub fn migrate_defaults(&mut self) {
+        let source = crate::i18n::Locale::Ru;
+        if self.engine == source.translate("Yandex") {
+            self.engine = "Yandex".into()
+        }
+        for link in &mut self.pins {
+            for (en, address) in [
+                ("VK", "https://vk.com/"),
+                ("Maps", "https://www.google.com/maps"),
+                ("Wikipedia", "https://ru.wikipedia.org/"),
+            ] {
+                if link.title == source.translate(en) && link.url == address {
+                    link.title = en.into();
+                    if en == "Wikipedia" {
+                        link.url = "https://en.wikipedia.org/".into()
+                    }
+                }
+            }
+        }
+    }
     pub fn zoom(&self, address: &str) -> f64 {
         let Some(host) = host_name(address) else {
             return 1.0;
@@ -146,7 +169,7 @@ pub fn resolve(text: &str, engine: &str) -> Option<String> {
         return None;
     }
     let (base, k) = match engine {
-        "Яндекс" => ("https://ya.ru/search/", "text"),
+        "Yandex" => ("https://yandex.com/search/", "text"),
         "DuckDuckGo" => ("https://duckduckgo.com/", "q"),
         _ => ("https://www.google.com/search", "q"),
     };
@@ -166,13 +189,13 @@ mod tests {
             resolve("localhost:8080", "Google").as_deref(),
             Some("http://localhost:8080/")
         );
-        assert!(resolve("пример.рф", "Google").unwrap().contains("xn--"));
+        assert!(resolve("münchen.de", "Google").unwrap().contains("xn--"));
         assert!(resolve("rust & web", "Google")
             .unwrap()
             .ends_with("q=rust+%26+web"));
-        assert!(resolve("ищу в интернете", "Яндекс")
+        assert!(resolve("example search", "Yandex")
             .unwrap()
-            .starts_with("https://ya.ru/search/?text="));
+            .starts_with("https://yandex.com/search/?text="));
     }
     #[test]
     fn unsafe_schemes() {
@@ -189,13 +212,13 @@ mod tests {
     }
     #[test]
     fn migrated_profile() {
-        let sample = r##"{"show_bar":true,"show_pins":false,"accent":"#8cabe4","stars":[{"folders":["Папка"],"group":"bookmark_bar","title":"Example","url":"https://example.org/"}],"site_zoom":{"example.org":1.25}}"##;
+        let sample = r##"{"show_bar":true,"show_pins":false,"accent":"#8cabe4","stars":[{"folders":["Folder"],"group":"bookmark_bar","title":"Example","url":"https://example.org/"}],"site_zoom":{"example.org":1.25}}"##;
         let db: Library = serde_json::from_str(sample).unwrap();
         assert!(db.show_bar && !db.show_pins);
         assert_eq!(db.zoom("https://example.org/hello"), 1.25);
         assert_eq!(db.zoom("https://other.example.org/"), 1.);
         let restored: Library = serde_json::from_slice(&serde_json::to_vec(&db).unwrap()).unwrap();
-        assert_eq!(restored.stars[0].folders[0], "Папка");
+        assert_eq!(restored.stars[0].folders[0], "Folder");
         assert!(!restored.save_passwords);
     }
     #[test]

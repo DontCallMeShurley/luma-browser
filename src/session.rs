@@ -191,7 +191,7 @@ impl Snapshot {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Повреждён список вкладок");
+        let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid tab list");
         if file.metadata()?.len() > (MAX_TABS * (MAX_URL + 10) + 128) as u64 {
             return Err(invalid());
         }
