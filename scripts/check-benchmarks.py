@@ -337,10 +337,15 @@ def check_restore(machine):
     return report["engines"]["chromium"]["summary"]
 
 
-def check_launch_pair(report):
-    pair = report["launch_pair"]
+def check_launch_pair(report, populated=False):
+    pair = report["populated_pair" if populated else "launch_pair"]
     machine = report["machine"]
-    require(pair["mode"] == "relaunch" and pair["pairs"] == 12 and pair["warmup_pairs"] == 1,
+    count = 6 if populated else 12
+    if populated:
+        require(pair["library"] == dict(bookmarks=5000, history=400, pins=8, show_bar=True,
+                                        recovery_history=0), "populated profile fixture")
+    require(pair["mode"] == ("populated" if populated else "relaunch")
+            and pair["pairs"] == count and pair["warmup_pairs"] == 1,
             "paired relaunch protocol")
     require(pair["binary_sha256"] == {
         "baseline": {
@@ -352,6 +357,7 @@ def check_launch_pair(report):
             "0.25.0": "f8f53a9887e32e2e430efd025a5a353d53a3a22e39255faa6bcd690c133cf085",
             "0.26.0": "d5b9aa5c3942a3882017ab58f77ce2a05ccc6cbd0e34eb334103027a40a6b0ae",
             "0.27.0": "7bbe09e1255b84d629e522cb079df89c65cb87f7aa0ad6f362470e1899dc898e",
+            "0.28.0": "da009e0c299be17b6b672d40177265357603e9774cf1831a1a300d104b358b00",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -363,7 +369,7 @@ def check_launch_pair(report):
     }
     metrics = ("startup_ms", "page_ms", "startup_minus_page_ms", *timings)
     samples = pair["samples"]
-    validate_pairs(pair, metrics, count=12)
+    validate_pairs(pair, metrics, count=count)
     for number, row in enumerate(pair["warmup"] + samples):
         if number < 2:
             require(row["pair"] == 0, "relaunch warm-up")
@@ -696,6 +702,132 @@ def check_memory_pair_claims(message, summary, memory):
         require(f"{a:.2f} → {b:.2f} {unit}" in line, "background memory and latency claims")
 
 
+def check_startup_launch(report):
+    for row in report["traversal"]["warmup"] + report["traversal"]["samples"]:
+        reasons = row["not_restored_reasons"]
+        require(len(reasons) == 8, "diagnostic count")
+        for item, restored in zip(reasons, row["restored"]):
+            status = item["status"]
+            codes = item["reasons"]
+            require(status in ("restored", "unsupported", "null", "empty", "reported", "unavailable")
+                    and (status == "restored") == restored
+                    and isinstance(codes, list) and len(codes) <= 4
+                    and (status == "reported") == bool(codes)
+                    and all(re.fullmatch(r"[a-z0-9-]{1,64}", code) for code in codes),
+                    "history diagnostics")
+
+
+def check_tab_cycles(report):
+    data = report["tab_cycles"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "6ffb70b267883388d170cbe5874aa018a5f1d6ee"
+            and (data["pairs"], data["warmup_pairs"], data["cycles_per_batch"], data["events_per_batch"]) == (6, 1, 8, 16),
+            "tab cycle source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "tab cycle platform")
+        for size in (64, 5000):
+            scenario = data["scenarios"][str(size)]
+            require(scenario == dict(tabs=size, pinned=2, sleeping=0, initial_index=2,
+                    cycles=[[size, size, "url"], [3, 4, "home"], [size // 2, size // 2, "home"],
+                            [size, size - 1, "home"], [2, 2, "home"], [size // 2, 3, "home"],
+                            [size, size, "url"], [4, size, "home"]]),
+                    "active and background closes")
+            section = engine["scenarios"][str(size)]
+            validate_pairs(section, ("batch_ms", "bytes"))
+            initial, before, after = {64: (9224, 147805, 3897), 5000: (727936, 11647161, 3949)}[size]
+            for row in section["warmup"] + section["samples"]:
+                require(row["initial_bytes"] == initial and 0 < row["peak_rendered"] <= 128
+                        and row["bytes"] == (before if row["variant"] == "baseline" else after),
+                        "initial state and cycle sizes")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_folder_order(report):
+    data = report["folder_order"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "6ffb70b267883388d170cbe5874aa018a5f1d6ee"
+            and (data["pairs"], data["warmup_pairs"], data["size"],
+                 data["folders"], data["repeats"]) == (6, 1, 5000, 165, 8)
+            and data["targets"] == [0, 1, 3, 6, 12, 25, 82, 162, 164],
+            "folder picker source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "folder picker platform")
+        validate_pairs(engine, ("open_ms", "repeat_ms", "confirm_ms", "combined_ms"))
+        for row in engine["warmup"] + engine["samples"]:
+            opens, confirmations = row["opens_ms"], row["confirmations_ms"]
+            require(len(opens) == len(confirmations) == 9
+                    and all(math.isfinite(t) and t >= 0 for t in opens + confirmations)
+                    and opens[0] == row["open_ms"] and sum(opens[1:]) == row["repeat_ms"]
+                    and sum(confirmations) == row["confirm_ms"]
+                    and sum(opens) + sum(confirmations) == row["combined_ms"],
+                    "folder picker sample")
+    return data["engines"]["chromium"]["summary"]
+
+
+def check_tab_filter(report):
+    data = report["tab_filter"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "6ffb70b267883388d170cbe5874aa018a5f1d6ee"
+            and (data["pairs"], data["warmup_pairs"], data["size"], data["batch"]) == (6, 1, 5000, 80)
+            and (data["mode"], data["query"], data["target_index"]) == ("all", "rome trip", 4987),
+            "tab filter source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "tab filter platform")
+        validate_pairs(engine, ("open_ms", "narrow_ms", "search_ms", "combined_ms"))
+        for row in engine["warmup"] + engine["samples"]:
+            times = row["input_ms"]
+            require(row["result_counts"] == [5000, 1596, 744, 135, 135, 33, 12, 6, 1]
+                    and len(times) == 9 and all(math.isfinite(t) and t >= 0 for t in times)
+                    and times[0] == row["first_ms"] and sum(times[1:]) == row["narrow_ms"]
+                    and sum(times) == row["search_ms"]
+                    and row["open_ms"] + row["search_ms"] == row["combined_ms"],
+                    "tab filter sample")
+    return data["engines"]["chromium"]["summary"]
+
+def check_tab_moves(report):
+    data = report["tab_moves"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "6ffb70b267883388d170cbe5874aa018a5f1d6ee"
+            and (data["pairs"], data["warmup_pairs"], data["moves_per_batch"]) == (6, 1, 16),
+            "tab move source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "tab move platform")
+        for size in (64, 5000):
+            scenario = data["scenarios"][str(size)]
+            require(scenario == dict(tabs=size, pinned=2, sleeping=0, initial_index=2,
+                    moves=[[2, 3], [3, 4], [4, 3], [0, 1], [6, 2], [5, 9], [4, 8], [8, 5],
+                           [size - 1, size - 2], [size // 2, size // 2 + 4], [5, size - 1],
+                           [size - 1, size - 2], [size - 5, size - 1], [size // 2 - 2, 4],
+                           [size - 2, 3], [size - 2, 4]]),
+                    "active and background moves")
+            section = engine["scenarios"][str(size)]
+            validate_pairs(section, ("batch_ms", "bytes"))
+            initial, before, after = {64: (9224, 147592, 3124), 5000: (727936, 11646984, 3148)}[size]
+            for row in section["warmup"] + section["samples"]:
+                require(row["initial_bytes"] == initial and 0 < row["peak_rendered"] <= 128
+                        and row["bytes"] == (before if row["variant"] == "baseline" else after),
+                        "initial state and move sizes")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_tab_move_claims(message, scenarios):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.27.0", "Chromium", "5,000", "64", "16", "moves")),
+            "tab move scope")
+    for size in ("64", "5000"):
+        section = scenarios[size]["summary"]
+        before, after = (section[v]["batch_ms"] for v in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "tab move time")
+        if size == "5000" and "× faster" in intro:
+            require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                    "tab move gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -712,7 +844,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -746,7 +878,16 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         memory_pair = check_memory_pair(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0"):
+    if version == "0.28.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        check_startup_launch(report)
+        check_launch_pair(report, populated=True)
+        check_tab_cycles(report)
+        check_folder_order(report)
+        check_tab_filter(report)
+        tab_moves = check_tab_moves(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -838,6 +979,8 @@ def main():
             check_scope_claims(message, bookmark_scope)
         if version == "0.27.0":
             check_memory_pair_claims(message, memory_pair, memory)
+        if version == "0.28.0":
+            check_tab_move_claims(message, tab_moves)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

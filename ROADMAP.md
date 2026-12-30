@@ -4,7 +4,7 @@
 
 - [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
 - [ ] Add a retry action to failed navigations.
-- [ ] Reorder bookmark folders by dragging them.
+- [ ] Add drag-and-drop folder ordering and preserve empty folders.
 - [ ] Group related visits in history.
 - [ ] Verify native save dialogs and reveal actions on physical desktops. Add retry and resume support.
 - [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.

@@ -42,13 +42,13 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 
 Type `@tabs`, `@bookmarks` or `@history` and a search term in the address bar or on a new tab. The search stays local. Use the arrow keys and Enter to pick a match. Alt+Enter opens a link in a new tab.
 
-The arrow at the left of the tab strip searches all tabs. Use the mouse wheel to scroll the strip.
+Search tabs from the left arrow on the tab strip. Filter by **Duplicates**, **Pinned** or **Sleeping**. Duplicates must share the entire web address, including the query and fragment. Use the mouse wheel to scroll the strip.
 
 Right-click a tab and choose **New tab to the right** to open a blank tab beside it. From a pinned tab the new tab opens after the last pin. **Move tab left** and **Move tab right** move the clicked tab one position within its group without selecting a background page.
 
 Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
 
-Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Right-click to pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
+Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Drag marked tabs together within the pinned or regular group. Right-click to move, pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
 
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 
@@ -68,7 +68,7 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
-Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Choose **Rename** to change its name and keep the contents in place. **Open all** asks for confirmation and loads only the first page until you select another tab. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
+Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** asks for confirmation and loads only the first page until you select another tab. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
 
 ## History
 
@@ -95,6 +95,7 @@ On Mac and Linux, start a download from an active HTTP or HTTPS page and choose 
 Under **Settings → On startup**, choose a behavior.
 
 - **New tab** is the default. No recovery list is kept.
+- **Open specific pages** saves up to 16 simple HTTPS addresses locally. Only the first page loads at launch. Choosing another startup option clears this list.
 - **Offer to restore tabs after a crash** deletes the recovery list on normal exit.
 - **Continue where you left off** reopens the active page after a normal exit. Other pages wait until selected. An excluded active URL leaves the new tab page visible.
 

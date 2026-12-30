@@ -38,7 +38,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Reopen closed tabs | Partial | Partial | Partial | [Search recent tabs](../bench/recent_tabs.py) or reopen the last URL. Session history and form state are separate work. |
 | Reorder and search tabs | Route | Route | Route | [Move tabs](../bench/tabs.py), [scroll](../bench/tab_scrolling.py) and [search 5,000 tabs by keyboard](../bench/tab_search.py). |
 | Pin tabs in the strip | Route | Route | Route | [Tab order](../src/tab_order.rs) preserves the pinned prefix. Recovery applies the same URL filters to both groups. |
-| Multi-select tabs | Partial | Partial | Partial | [Mark a range or individual tabs](../bench/marked_tabs.py) to pin, unpin, bookmark, close or unload. Moving a selection remains open. |
+| Multi-select tabs | Route | Route | Route | [Mark a range or individual tabs](../bench/marked_tabs.py) to move, pin, unpin, bookmark, close or unload. |
 | Tab groups | Gap | Gap | Gap | Create, rename, collapse, move, remove and save groups. |
 | Close other tabs and tabs to the right | Route | Route | Route | [Group close](../src/tab_order.rs) checks the confirmed targets and skips pins. Reopen eligible URLs one at a time. |
 | Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
@@ -59,7 +59,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Workflow | Windows | macOS | Linux | Check or missing behavior |
 | --- | --- | --- | --- | --- |
 | Add, show and remove bookmarks | Route | Route | Route | [Tests](../bench/bookmark_edit.py) cover duplicate URLs, editing, nested folders and stale tab lists. The [list benchmark](../bench/bookmark_list.py) checks filtering across batches. |
-| Manage bookmark folders | Partial | Partial | Partial | [Open](../bench/bookmark_folder.py) or [rename](../bench/folder_rename.py) nested folders, move entries or bookmark all tabs. Manual reordering is missing. |
+| Manage bookmark folders | Partial | Partial | Partial | [Open](../bench/bookmark_folder.py), [rename](../bench/folder_rename.py) or [reorder](../bench/folder_order.py) sibling folders. Empty folders are unsupported. |
 | Import and export bookmarks | Route | Route | Route | [HTML file transfer](../bench/bookmark_transfer.py) with preview and confirmation. [Parser tests](../src/bookmark_html.rs) cover limits, duplicate names and nested folders. |
 | History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
 | Filter history by date, site or visit group | Partial | Partial | Partial | [Group visits by hostname](../bench/history_groups.py) or [filter by date and site](../bench/history_filters.py). Topic grouping remains open. |
@@ -71,7 +71,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Address autofill | Gap | Gap | Gap | Require consent and per-profile management. |
 | Payment methods and virtual cards | Service | Service | Service | Provider and availability constraints require separate review. |
 | Default browser registration | Gap | Gap | Gap | Only register through a deliberate user action. |
-| Custom home and startup URLs | Partial | Partial | Partial | New tab and recovery choices exist. A list of custom sites is missing. |
+| Custom home and startup URLs | Partial | Partial | Partial | [Open specific pages](../bench/startup_pages.py) on launch. No custom Home button URL. |
 | New-tab shortcuts and themes | Route | Route | Route | Check add, edit, remove, system theme and custom colors. |
 | Toolbar customization | Partial | Partial | Partial | Bookmark bar visibility exists. No toolbar editor. |
 | Language preferences | Partial | Partial | Partial | English default, optional Spanish and Russian UI. Check page-language negotiation separately. |
