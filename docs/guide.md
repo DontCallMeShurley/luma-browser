@@ -1,142 +1,112 @@
 # Using Luma
 
-[Download the latest release](https://github.com/DontCallMeShurley/luma-browser/releases/latest) and choose the package for your computer. Compare its SHA-256 digest with `SHA256SUMS.txt` from the same release. Back up your profile before upgrading.
+[Download Luma](https://github.com/DontCallMeShurley/luma-browser/releases/latest) and check its SHA-256 against `SHA256SUMS.txt` from the same release. [Back up your profile](#local-data) before upgrading.
 
 ## Install
 
-| Platform | Package | How to run |
-| --- | --- | --- |
-| Windows x64 | `Luma.exe` | Run the standalone executable. Install the [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. |
-| macOS | `Luma-macos-universal2.dmg` for Intel and Apple Silicon | Open the disk image, drag `Luma.app` to Applications and eject the image. Requires macOS 13 or later. The app uses system WebKit. |
-| Linux x64 | `Luma-linux-x64.deb` | On Ubuntu 24.04, run `sudo apt install ./Luma-linux-x64.deb` in the download folder. Launch Luma from Applications or run `luma`. |
+- **Windows x64** · Run `Luma.exe`. Install the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if needed.
+- **macOS 13+** · On Intel or Apple Silicon, open `Luma-macos-universal2.dmg`, drag Luma to Applications and eject the disk image.
+- **Ubuntu 24.04 x64** · In the download folder, run `sudo apt install ./Luma-linux-x64.deb`. Open Luma from Applications or run `luma`.
 
-Luma is experimental. Windows and Linux builds are unsigned. The macOS app has an ad hoc signature and has not been notarized. Your OS may block the binary. You can [build from source](../CONTRIBUTING.md). Use test accounts during evaluation. There is no automatic updater or independent security audit.
+Luma is experimental. Use test accounts. There’s no independent security audit or automatic updater. Windows and Linux builds are unsigned. The Mac app is ad hoc signed and lacks notarization. If blocked, [build from source](../CONTRIBUTING.md).
 
 ## Language and appearance
 
-English is the default even if your Windows, macOS or Linux account uses a different language. Choose **Menu → Settings → Language** for Spanish or Russian. The shell changes immediately. Restart Luma for WebView2 menus and web content. Native system dialogs and websites may choose their own language. Personal bookmark names and site titles stay as entered.
+English is the default. Choose Spanish or Russian in **Menu → Settings → Language**. Restart for web content and WebView2 menus. Websites and system dialogs may use other languages.
 
-**Customize Luma** also controls themes, search engines, the bookmarks bar and shortcuts.
-
-**Settings → Show Home button** adds a button beside Reload. Leave its address blank for the New tab page or save a simple HTTPS address. The Home shortcut works even with the button hidden.
-
-Middle-click a bookmark or history link to open a background tab. The page loads when selected. Ctrl+click (⌘click on Mac) does the same. Add Shift to open it in front.
-
-On Windows, **Prepare new tabs while typing** and **Keep a new tab ready** share one blank view. Both start off and use extra memory for up to ten seconds. No page is fetched in advance.
-
-On Windows, choose either **Reduce background memory** to keep pages running or **Pause inactive tabs** to pause timers and updates after five minutes in the background. Pausing skips pinned, loading and audible pages. Select a paused tab to resume it. WebView2 can decline to pause a page. Both settings start off.
+**Customize Luma** controls themes, search, shortcuts and the bookmarks bar. In **Settings → Show Home button**, enter a simple HTTPS address or leave it blank for New tab. The Home shortcut works even with the button hidden.
 
 ## Everyday controls
 
-**Menu → Share page** removes the query and fragment. Review the remaining address before copying it or showing a QR code. The code is generated locally for addresses up to 512 bytes.
-
-| Action | Windows and Linux | macOS |
+| Action | Windows / Linux | Mac |
 | --- | --- | --- |
-| Focus address bar | Ctrl+L | ⌘L |
-| Focus toolbar / menu button / page | Shift+Alt+T / F10 / Ctrl+F6 | View → Focus Toolbar / Focus Menu Button / Focus Page |
-| Search open tabs | Ctrl+Shift+A | ⇧⌘A |
-| New tab / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
-| Move the current tab left or right | Ctrl+Shift+Page Up / Page Down | Window → Move Tab Left / Right |
-| Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
+| Address bar | Ctrl+L | ⌘L |
+| Focus toolbar / menu / page | Shift+Alt+T / F10 / Ctrl+F6 | View menu |
+| New / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
+| Search tabs | Ctrl+Shift+A | ⇧⌘A |
+| Reopen last tab | Ctrl+Shift+T | ⇧⌘T |
 | Home | Alt+Home | ⇧⌘H |
-| Reload | Ctrl+R | ⌘R |
-| Reload without cache | Ctrl+Shift+R or Ctrl+F5 | ⇧⌘R |
-| Toggle bookmark | Ctrl+D | ⌘D |
-| Bookmark all tabs | Ctrl+Shift+D | ⇧⌘D |
-| Open bookmarks | Ctrl+Shift+O | ⇧⌘O |
+| Reload / force reload | Ctrl+R / Ctrl+Shift+R | ⌘R / ⇧⌘R |
+| Bookmark page / all tabs | Ctrl+D / Ctrl+Shift+D | ⌘D / ⇧⌘D |
+| Bookmarks | Ctrl+Shift+O | ⇧⌘O |
 | History | Ctrl+H | ⌘Y |
 | Downloads | Ctrl+J | ⇧⌘J |
-| Find in page | Ctrl+F | ⌘F |
-| Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
-| Print | Ctrl+P | ⌘P |
+| Find / print | Ctrl+F / Ctrl+P | ⌘F / ⌘P |
 
-Type `luma://` to pick a panel like Settings or History. Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
+Type `luma://` to open a panel or search locally with `@tabs`, `@bookmarks`, `@history` or `@reading`. Choose with arrows and Enter. Alt+Enter opens a link in a new tab.
 
-In **Settings → Site search**, add a keyword such as `gh` with `https://github.com/search?q=%s`. Type `@gh rust` in either search box. Check the host and press Enter to send the query. The four built-in shortcuts stay local. Pick a shortcut in **Settings → Search engine** to make it the default. Check the host first. Switch defaults before editing it.
+Try **Settings → Site search**. Map `gh` to `https://github.com/search?q=%s`, type `@gh rust` and check the host before pressing Enter.
 
-Right-click **Back** or **Forward** to jump to a page in this tab. With the button focused, press **Alt+Down** to open the same list.
+Right-click **Back** or **Forward** for this tab’s history. In Find, press Enter or Shift+Enter to cycle matches.
 
-Search tabs from the left arrow on the tab strip. Filter by **Duplicates**, **Pinned** or **Sleeping**. Duplicates must share the entire web address, including the query and fragment. Use the mouse wheel to scroll the strip.
+**Menu → Share page** strips the query and fragment. Review the remaining address before copying it or showing a locally generated QR code.
 
-Right-click a tab and choose **New tab to the right** to open a blank tab beside it. From a pinned tab the new tab opens after the last pin. **Move tab left** and **Move tab right** move the clicked tab one position within its group without selecting a background page.
+**Search tabs → Duplicates → Mark extra copies** selects matching copies across all results. Nothing closes automatically. URLs must match, including queries and fragments. Luma skips grouped and loading tabs. It keeps active and pinned copies. Otherwise it keeps the first loaded copy, or the first tab if all are sleeping.
 
-Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
+Ctrl+click tabs (⌘click on Mac) to mark them, or Shift+click a range. Right-click to move, pin, bookmark, unload or close the selection. Escape clears marks in the strip.
 
-Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Drag marked tabs together within the pinned or regular group. Right-click to move, pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
+Right-click an unpinned tab and choose **Tab group** to set a name and color. Click the count to collapse or expand. Groups last for this window. **Bookmark group** saves the links.
 
-Right-click an unpinned tab and choose **Tab group** to name and color it. Click the count to collapse or expand a group. Use **Bookmark group** to save the links or **Unload group** to free memory, including hidden pages. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
-
-Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
-
-**Close other tabs** and **Close tabs to the right** show how many tabs will close and ask for confirmation. Both keep pinned tabs. Luma cancels the action if the set of affected tabs changes before you confirm.
-
-**Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.
-
-**Print** opens the browser preview on Windows or a system dialog on macOS and Linux. Review the destination before confirming. Available PDF options depend on the platform.
+**Save your work before unloading.** The tab menu offers **Unload tab** and **Unload background tabs**. **Unload group** includes collapsed pages. Luma asks first and skips active, pinned and loading tabs. Playback stops. Unsaved changes and Back/Forward history disappear. Select a tab to reload.
 
 ## Bookmarks
 
-Use **Reading list** to save the current link for later. The local list holds up to 500 links. Opening a link still needs a connection.
+Middle-click a bookmark or history link to open it in the background. Pages load when selected. **Reading list** saves links. You still need a connection.
 
-Open **Bookmarks** to search names, addresses and folder paths. **Show more bookmarks** reveals another 80 matches. Searches cover the entire library.
+**Bookmark all tabs** saves full URLs, queries included, in the library and backup. In **Bookmarks → Folders**, choose **Open all**. You can open in the background or select **Open as a new group**.
 
-Choose **Import HTML** for a UTF-8 Chrome or Netscape bookmarks export. Check the counts before confirming. Luma keeps your current bookmarks and skips exact duplicates, unsupported links and oversized entries. **Export HTML** writes all bookmarks to a new, unencrypted file. Keep it private. Both actions support up to 10,000 entries and 16 MiB.
-
-Use **Add bookmark** or the pencil next to an entry to set its name, address and folder. Choose an existing folder or create one on the bookmarks bar. An empty folder disappears when its last bookmark moves or gets removed.
-
-**Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
-
-Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** loads the first page. Check **Open in background** to stay on your current page. Choose **Open as a new group** to keep tabs together under the folder name. Background pages wait until selected. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
+**Import HTML** merges a UTF-8 Chrome or Netscape export, skipping exact duplicates and unsupported links. Check the counts before confirming. **Export HTML** creates an unencrypted file. Keep it private. Both actions allow 10,000 entries and 16 MiB.
 
 ## History
 
-Search up to 30 addresses in **Recently closed tabs**. Page Up and Page Down move through results. Reopened tabs keep their pins and return beside surviving neighbors. Form contents and page history are lost when a tab closes.
+Search up to 400 distinct URLs by title or address. Filter by exact hostname and date. Choose **Group by site** to expand visits under each hostname.
 
-Choose **Group by site** to expand visits under each hostname. The first 32 visits or sites appear immediately. **Show all** reveals the rest. Search and **Delete matches** include results outside the first page and in collapsed groups.
-
-Open **Menu → History** with **Ctrl+H** on Windows and Linux or **⌘Y** on macOS. Search titles and URLs, then narrow the results by exact hostname and date. `example.com` and `www.example.com` are separate sites. **Today**, **Last 7 days** and **Last 30 days** count local calendar days, including today.
-
-Luma keeps up to 400 distinct HTTP or HTTPS URLs, newest first. Revisiting a URL moves it to the top. Luma skips URLs over 4,096 bytes or containing a username or password.
-
-**Remove** deletes one address. **Delete matches** removes the filtered results after confirmation. If history changes, check the matches again. Both actions also remove those addresses from recently closed tabs and tab recovery. **Clear all history** empties all three lists even with filters applied. Open tabs and bookmarks stay in place.
+**Delete matches** includes collapsed groups. Removing addresses also removes them from tab recovery and **Recently closed tabs** (up to 30 links). **Clear all history** empties all three lists regardless of filters. Open tabs and bookmarks stay.
 
 ## Downloads
 
-On Windows, use the download arrow or **Ctrl+J** to open the WebView2 download dialog.
+Windows uses WebView2’s download dialog.
 
-On Mac and Linux, start a download from an active HTTP or HTTPS page and choose an unused file name in the save dialog. Luma declines to replace an existing file. Open **Downloads** to check progress, cancel a transfer or show a completed file in its folder.
-
-**Clear list** removes finished entries and leaves files and active transfers alone. The list holds the last 100 outcomes for the current session. Quitting cancels unfinished downloads. A crash can leave a temporary file. Resume, retry and blob downloads are unavailable on the WebKit ports.
+On Mac and Linux, download from the active page to an unused filename. Open **Downloads** to check progress, cancel or reveal files. **Clear list** keeps files. Quitting cancels transfers. Resume, retry and blob downloads are unavailable.
 
 ## Restore tabs
 
-Under **Settings → On startup**, choose a behavior.
+Go to **Settings → On startup**.
 
-- **New tab** is the default. No recovery list is kept.
-- **Open specific pages** saves up to 16 simple HTTPS addresses locally. Only the first page loads at launch. Choosing another startup option clears this list.
-- **Offer to restore tabs after a crash** deletes the recovery list on normal exit.
-- **Continue where you left off** reopens the active page after a normal exit. Other pages wait until selected. An excluded active URL leaves the new tab page visible.
+- **New tab** is the default and clears recovery data.
+- **Open specific pages** saves up to 16 HTTPS addresses. Only the first loads at launch. Switching modes clears this list.
+- **Offer to restore tabs after a crash** clears the list on normal exit.
+- **Continue where you left off** reopens the active page. Other tabs load when selected.
 
-Both recovery modes ask before opening anything after an interruption. Dismiss the prompt to decide later under **Menu → Restore tabs**, or choose **Discard**. Close the window to keep tabs for the next launch. Closing the last tab explicitly excludes it.
+Both recovery modes ask after a crash. Choose **Discard** or dismiss the prompt to decide later in **Menu → Restore tabs**. To continue next time, close the window. Closing the last tab excludes it.
 
-The plain-text `tabs.json` file holds up to 64 eligible HTTPS addresses, the number of pinned pages, an active position and an exit flag. Pins return only when their pages are eligible for recovery. Queries, fragments, nonstandard ports, common login and payment paths, and many opaque identifiers are excluded. The filter cannot identify every sensitive address. The snapshot excludes form contents, titles and passwords. Clearing history or choosing **New tab** removes the list.
+`tabs.json` stores up to 64 HTTPS addresses in plain text, plus pin and selection information. Luma skips queries, fragments, nonstandard ports, local hosts, common login and payment paths and many opaque IDs. Sensitive URLs can still slip through. Forms, titles and passwords stay out.
 
 ## Local data
 
-The profile lives under `%LOCALAPPDATA%\LumaBrowser` on Windows, `~/Library/Application Support/LumaBrowser` on macOS, or `$XDG_DATA_HOME/luma-browser` on Linux (normally `~/.local/share/luma-browser`).
+Quit Luma and copy the entire profile folder before upgrading or repairing it.
 
-`library.json` stores settings, shortcuts, bookmarks and up to 400 recent page addresses in plain text. `library.recovery.json` backs up preferences and bookmarks without browsing history. A damaged original can be retained as a `.damaged` file, which may still contain history. Close all Luma windows and back up the directory before attempting manual recovery.
+- Windows · `%LOCALAPPDATA%\LumaBrowser`
+- macOS · `~/Library/Application Support/LumaBrowser`
+- Linux · `$XDG_DATA_HOME/luma-browser`, usually `~/.local/share/luma-browser`
 
-Clearing Luma history does not remove cookies, site storage or passwords held by the browser engine. Luma uses its own browser profile. Chrome sync, Chrome sign-in transfer and the Chrome extension store are unavailable.
+`library.json` stores settings, shortcuts, bookmarks and history in plain text. `library.recovery.json` excludes history. A `.damaged` copy may still contain it. Clearing history leaves cookies, site storage and passwords intact.
+
+Luma uses a separate profile. Chrome sync, sign-in transfer and the Chrome extension store are unavailable.
 
 ## Windows features
 
-WebView2 password prompts, local CSV import and **Open in Chrome** are specific to Windows. Some media controls are also limited on the WebKit ports.
+These memory settings start off.
 
-You can select a Google Password Manager CSV under **Passwords and import → Import from Chrome**. Luma asks before adding records to its local Windows-protected vault. Files must be local, up to 16 MB and 10,000 rows, with `url`, `username` and `password` columns. Existing logins for the same site are preserved. Delete the plain-text CSV after checking the result and keep it out of synced folders.
+- **Prepare new tabs while typing** and **Keep a new tab ready** share a blank view for up to ten seconds. This uses extra memory. No page loads in advance.
+- Choose **Reduce background memory** to keep pages running or **Pause inactive tabs** to pause timers after five minutes. Pausing skips pinned, loading and audible tabs. Select to resume.
 
-Imported entries are separate from WebView2 autofill. On a matching HTTPS site, use the key icon to copy one field. Other apps can read the clipboard. Luma attempts to clear its copy after 30 seconds if unchanged.
+**Open in Chrome** and WebView2 password prompts are Windows-only.
+
+**Passwords and import → Import from Chrome** accepts a local Google Password Manager CSV with `url`, `username` and `password` columns (16 MiB, 10,000 rows). **Keep the plain-text CSV out of synced folders and delete it after checking the import.**
+
+The import preserves existing logins. The Windows-protected vault is separate from WebView2 autofill. Use the key icon on a matching HTTPS site to copy one field. Other apps can read the clipboard. Luma tries to clear its copy after 30 seconds if unchanged.
 
 ## Optional support
 
-**Menu → About Luma → Support Luma** shows the project's public TRON address. Copying it or opening its explorer page does not initiate a transfer.
+**Menu → About Luma → Support Luma** shows the public TRON address. Copying it or opening the explorer sends no funds.

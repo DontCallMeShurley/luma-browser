@@ -366,6 +366,7 @@ def check_launch_pair(report, populated=False):
             "0.33.0": "651fdeae043fb48d041854987504d0d93ddd72e0074d166f681255b07f9b9ba5",
             "0.34.0": "9f40315341c0e8ab7d844c21ca4751516fe9109c28698ff255927c83df790994",
             "0.35.0": "e5642c8bfd5470d6986d13a2c32c4814b5dded0bc7b07947575f00b5998da28b",
+            "0.36.0": "57212b02f81115eeecb54c9800d71defaf989cc082dadc1b6115f9c577512b26",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1313,6 +1314,56 @@ def check_wake(report):
                         "wake message sizes")
 
 
+def check_resident(data):
+    # check_memory already verified the sampling times, process counts, commit
+    # totals and visibility. These counters come from the same process reads.
+    method = data.get("method")
+    require(isinstance(method, str) and "K32GetProcessMemoryInfo EX2" in method, "private RAM source")
+    samples = []
+    for sample in data["warmup"] + data["samples"]:
+        row = dict(browser=sample["browser"], pair=sample["pair"])
+        for stage in ("one", "eight", "after"):
+            private = sample[stage].get("private_working_set_bytes")
+            total = sample[stage].get("working_set_bytes")
+            require(isinstance(private, list) and isinstance(total, list)
+                    and len(private) == len(total) == 3
+                    and all(type(p) is int and type(t) is int and 0 < p <= t
+                            for p, t in zip(private, total)), f"{stage} private RAM samples")
+            row[stage] = median(private) / 2**20
+        samples.append(row)
+
+        phases = sample.get("page_phases_ms")
+        require(isinstance(phases, list) and len(phases) == 7, "seven page timings")
+        # Compare elapsed durations only. Each page has its own time origin.
+        for page, elapsed in zip(phases, sample["tab_trace"]["after_get_ms"]):
+            require(isinstance(page, dict)
+                    and page.keys() == {"response_end", "load_start", "dom_start", "layout"}
+                    and all(type(t) in (int, float) and 0 < t < 39000 for t in page.values())
+                    and page["response_end"] <= page["load_start"] <= page["dom_start"] < page["layout"]
+                    and page["layout"] - page["response_end"] <= elapsed + 1, "page timing order and duration")
+    return {stage: paired(samples[2:], 6, stage) for stage in ("one", "eight", "after")}
+
+
+def check_resident_intro(message, memory, populated):
+    intro = message.splitlines()[0].replace("**", "")
+    luma, chrome = memory["eight"]
+    figures = re.findall(r"\b(?:Luma|Chrome)\b|(?<![.\d+-])\d+\.\d{2} MiB\b", intro)
+    require("eight tabs" in intro.lower() and "private ram" in intro.lower()
+            and figures[-4:] == ["Luma", f"{luma:.2f} MiB", "Chrome", f"{chrome:.2f} MiB"],
+            "eight-tab private RAM comparison")
+    if "%" in intro:
+        require(luma < chrome and intro.count("%") == 1
+                and f"**{100*(1-luma/chrome):.1f}% less private RAM**" in message.splitlines()[0],
+                "eight-tab RAM reduction")
+    if "×" in intro:
+        metric = "shell_ready_to_layout_ms"
+        a, b = (populated["summary"][v][metric]["median"] for v in ("baseline", "candidate"))
+        require(a > b > 0 and a / b >= 1.05 and populated["wins"][metric]["candidate"] == list(range(1, 7))
+                and "5,000 bookmarks" in intro and "0.35.0" in intro and "layout" in intro.lower()
+                and intro.count("×") == 1 and f"**{a / b:.2f}× faster**" in message.splitlines()[0]
+                and f"{a:.2f} → {b:.2f} ms" in intro, "populated interface layout gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1392,6 +1443,9 @@ def main():
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
     if memory:
+        resident = release >= (0, 36, 0)
+        if resident:
+            memory = check_resident(report["memory"])
         check_savings(readme, memory)
         if version == "0.18.0":
             first = report["earlier_windows_run"]
@@ -1408,7 +1462,8 @@ def main():
             require(earlier["machine"]["luma"] == version and earlier["machine"]["run"] != machine["run"],
                     "earlier memory run")
             check_memory(earlier["memory"])
-        memory_rows = [("Private memory · 1 tab", "one"), ("Private memory · 8 tabs", "eight")]
+        label = "Private RAM" if resident else "Private memory"
+        memory_rows = [(f"{label} · 1 tab", "one"), (f"{label} · 8 tabs", "eight")]
     else:
         memory_rows = [("Private memory", "private_mib")]
     for title, metric in [
@@ -1500,6 +1555,8 @@ def main():
             check_edit_claim(message, edits)
         if version == "0.35.0":
             check_next_claim(message, next_view, report["next_view"]["wins"]["one_to_eight_ms"]["next_view"])
+        if version == "0.36.0":
+            check_resident_intro(message, memory, report["populated_pair"])
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
