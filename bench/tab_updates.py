@@ -15,7 +15,7 @@ from bookmark_folder import VIEWPORT, document, offline
 from bookmarks import ROOT, shell
 
 
-BASELINE = "e9d328d47807ca5b5b81fc2bbe0bc4586299cd6c"
+BASELINE = "db5851c7aeeca8c528fd617ea243f2bc05c54ae0"
 SCENARIOS = {
     str(n): dict(tabs=n, pinned=2, sleeping=0, initial_index=2,
                  update_indices=[3, 2, n - 1] * 3 + [1, n // 2, 2] * 3)
