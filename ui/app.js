@@ -1032,7 +1032,7 @@ function refreshToolbar() {
   toolbarLabel(reload, t.busy ? tr("Stop") : command === "retry" ? tr("Retry") : tr("Reload (Ctrl+R)"));
   toolbarIcon($("#site"), state.home ? (searchEngine.value === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
-  if (!editing || priorAddress !== state.active) {
+  if (priorAddress !== state.active || (!editing && !(panel === "suggest" && pop.contains(document.activeElement)))) {
     resetSearchField(addr, t.url || "");
     priorAddress = state.active;
     editing = false;
@@ -4547,10 +4547,11 @@ function refreshSuggestions(change) {
 }
 // Allocate only the rows actually shown, up to one query and six matches.
 // Detached buttons keep the static icons but no query, URL, title or search index.
-let suggestionPool;
+let suggestionPool, awaitingTabList = false;
 function trimSuggestions(keep = 0) {
   while (pop.childElementCount > keep) {
-    const row = pop.lastElementChild;
+    const row = suggestionPool[pop.childElementCount - 1];
+    if (row.parentNode !== pop) row.parentNode.remove();
     row.remove();
     row.removeAttribute("data-go");
     row.className = "row";
@@ -4560,7 +4561,86 @@ function trimSuggestions(keep = 0) {
   }
   if (!keep) suggestionPool[0].suggestionState = null;
 }
-function drawSuggestions(input, rows, prior) {
+function switchButton(row, {id, url, sleeping}) {
+  const button = document.createElement("button");
+  const label = tr("Switch to this tab");
+  button.className = "switchTab";
+  button.innerHTML = icon(sleeping ? "sleep" : "tabs") + "<span>" + esc(label) + "</span>";
+  button.title = label + (sleeping ? tr(" · Loads when selected") : "");
+  button.setAttribute("aria-label", button.title + " · " + url);
+  button.switchTarget = {id, url, sleeping, locale};
+  button.onmousedown = e => e.preventDefault();
+  const choose = other => {
+    if (!button.isConnected || panel !== "suggest" || row.dataset.go !== url) return;
+    const view = pop.firstElementChild.suggestionState;
+    const tab = state.tabs[tabIndex(id)];
+    if (!view || view.input.value !== pop.firstElementChild.dataset.go || composingField === view.input ||
+        view.index.targets?.get(url)?.id !== id || !tab || tab.id === state.active ||
+        tab.busy || tab.url !== url || tab.sleeping !== sleeping) return;
+    if (other) return go(url, true);
+    hide();
+    editing = false;
+    view.input.blur();
+    send("select", {id});
+  };
+  button.onclick = e => choose(e.altKey);
+  button.onkeydown = e => {
+    if (e.isComposing || e.ctrlKey || e.metaKey || !button.isConnected) return;
+    if (e.altKey) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        choose(true);
+      }
+      return;
+    }
+    if (e.key !== "Escape" && !(e.key === "Tab" && e.shiftKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const input = pop.firstElementChild.suggestionState.input;
+    if (e.key === "Escape") hide();
+    input.focus();
+  };
+  return button;
+}
+function matchOpenTabs({rows, index}) {
+  // Keep one lookup table per popup. Exact URLs include the query and fragment.
+  // Prefer the first ready copy over a sleeping one, even in a collapsed group.
+  if (!rows.length || (state.tabs.length < 2 && !index.switches)) return;
+  if (!index.targets && !awaitingTabList) {
+    const targets = index.targets = new Map();
+    for (const tab of state.tabs) {
+      if (tab.id === state.active || !tab.url || tab.busy || !Number.isSafeInteger(tab.id) || tab.id <= 0) continue;
+      const prior = targets.get(tab.url);
+      if (!prior || (prior.sleeping && !tab.sleeping)) targets.set(tab.url, tab);
+    }
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const {url} = rows[i], target = index.targets?.get(url);
+    if (!target && !index.switches) continue;
+    const row = suggestionPool[i + 1], box = row.parentNode;
+    const action = box !== pop && box.lastElementChild, old = action?.switchTarget;
+    if (target && old && old.id === target.id && old.url === url && old.sleeping === target.sleeping &&
+        old.locale === locale) continue;
+    if (!target || !plainWebAddress(url)) {
+      if (action) box.replaceWith(row);
+    } else if (action) action.replaceWith(switchButton(row, target));
+    else {
+      const pair = document.createElement("div");
+      pair.className = "switchResult";
+      row.replaceWith(pair);
+      pair.append(row, switchButton(row, target));
+      index.switches = true;
+    }
+  }
+}
+function updateSuggestionTabs() {
+  const view = pop.firstElementChild?.suggestionState;
+  if (!view) return;
+  view.index.targets = null;
+  matchOpenTabs(view);
+}
+function drawSuggestions(view, prior) {
+  const {input, rows} = view;
   const pool = suggestionPool ??= [];
   const count = rows.length + 1;
   if (prior) {
@@ -4601,6 +4681,7 @@ function drawSuggestions(input, rows, prior) {
     row.lastElementChild.lastChild.textContent = link.url;
   }
   for (let i = pop.childElementCount; i < count; ++i) pop.append(pool[i]);
+  matchOpenTabs(view);
 }
 function suggestions(input) {
   if (panelAddress(input.value)) {
@@ -4661,7 +4742,8 @@ function suggestions(input) {
   }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   // The single-line query can change without touching the six result rows.
-  if (prior && prior.engine === searchEngine && prior.input === input && prior.width === r.width && prior.left === r.left &&
+  if (prior && prior.engine === searchEngine && prior.locale === locale && prior.input === input &&
+      prior.width === r.width && prior.left === r.left &&
       prior.bottom === r.bottom && prior.height === innerHeight && prior.rows.length === rows.length &&
       rows.every((link, i) => link === prior.rows[i])) {
     first.dataset.go = input.value;
@@ -4670,11 +4752,12 @@ function suggestions(input) {
     pop.scrollTop = 0;
     return;
   }
-  show("suggest", () => drawSuggestions(input, rows, prior),
-    { left: r.left, width: r.width, top: r.bottom + 3 });
-  pop.firstElementChild.suggestionState = {
-    input, rows, index, engine:searchEngine, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
+  const view = {
+    input, rows, index, locale, engine:searchEngine, left:r.left, width:r.width, bottom:r.bottom, height:innerHeight
   };
+  show("suggest", () => drawSuggestions(view, prior),
+    { left: r.left, width: r.width, top: r.bottom + 3 });
+  pop.firstElementChild.suggestionState = view;
 }
 let preparation = null;
 function cancelPreparation(field) {
@@ -4727,6 +4810,12 @@ for (const field of [addr, query]) {
       return;
     }
     const rows = $$("#panel [data-go]");
+    if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
+        panel === "suggest" && marked > 0 && rows[marked]?.nextElementSibling?.classList.contains("switchTab")) {
+      e.preventDefault();
+      rows[marked].nextElementSibling.focus();
+      return;
+    }
     if (["ArrowDown", "ArrowUp"].includes(e.key) && panel === "suggest") {
       e.preventDefault();
       marked = (marked + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
@@ -5183,6 +5272,8 @@ function receive(m) {
   const compact = selection || update || move || insert || remove || append || activate;
   if (compact && !validCompactState(m)) {
     if (!activate && (panel === "sharePage" || panel === "site")) hide();
+    awaitingTabList = true;
+    if (panel === "suggest") updateSuggestionTabs();
     return send("syncTabs");
   }
   if (m.kind === "pageQr") {
@@ -5281,6 +5372,7 @@ function receive(m) {
     } else {
       state = m;
       hasState = true;
+      awaitingTabList = false;
       tabPositions = null;
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
     }
@@ -5303,6 +5395,9 @@ function receive(m) {
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection, compact && !selection ? m : null, toolbar);
     if (scopeView) refreshSuggestions("state");
+    else if (panel === "suggest" && !selection &&
+        (!update || urlChanged || m.tab.busy !== old.busy || m.tab.sleeping !== old.sleeping))
+      updateSuggestionTabs();
   }
   if (m.kind === "historyPush" || m.kind === "historyUpdated") {
     const next = m.historyRevision;

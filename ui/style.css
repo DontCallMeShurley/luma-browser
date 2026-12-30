@@ -1086,6 +1086,27 @@ nav .icon svg {
   background: var(--hover2);
   box-shadow: inset 3px 0 var(--accent);
 }
+.switchResult {
+  display: flex;
+  align-items: center;
+  container-type: inline-size;
+}
+#panel .switchResult .row { min-width: 0; flex: 1; }
+.switchTab {
+  font-size: 12px;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: 16px;
+  color: var(--accent);
+  background: var(--chip);
+  margin-inline-end: 10px;
+}
+.switchTab svg { width: 16px; height: 16px; }
+@container (max-width: 430px) {
+  .switchTab span { display: none; }
+  .switchTab { padding: 6px; margin-inline-end: 5px; }
+  #panel .switchResult .row { padding-inline: 8px; gap: 6px; }
+}
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
 #bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
