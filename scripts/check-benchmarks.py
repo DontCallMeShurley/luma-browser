@@ -82,9 +82,9 @@ def check_folder_speedup(message, machine):
             require(f"{ratio:.1f}×" in message.splitlines()[0], "folder speedup in release notes")
 
 
-def validate_pairs(section, metrics):
+def validate_pairs(section, metrics, count=6):
     rows = section["samples"]
-    require(len(rows) == 12 and [(s["pair"], s["variant"]) for s in section["warmup"]] ==
+    require(len(rows) == count * 2 and [(s["pair"], s["variant"]) for s in section["warmup"]] ==
             [(0, "candidate"), (0, "baseline")], "sample count and warm-up")
     for i, row in enumerate(rows):
         pair = i // 2 + 1
@@ -93,7 +93,8 @@ def validate_pairs(section, metrics):
     for metric in metrics:
         for variant in ["baseline", "candidate"]:
             times = [s[metric] for s in rows if s["variant"] == variant]
-            require(all(math.isfinite(t) and t > 0 for t in times), metric)
+            require(all(math.isfinite(t) and (t >= 0 if metric == "startup_minus_page_ms" else t > 0)
+                        for t in times), metric)
             require(section["summary"][variant][metric] ==
                     dict(median=median(times), min=min(times), max=max(times)), "shell summary")
 
@@ -154,22 +155,26 @@ def check_large_tabs(message, machine):
             "six-update speedup in release notes")
 
 
-def check_relaunches(report):
+def validate_launch(sample, luma):
     tracks = [
         ("profile_ready", "engine_start", "frame_ready", "engine_ready"),
         ("engine_ready", "shell_controller", "shell_nav", "shell_ready", "shell_layout"),
         ("engine_ready", "page_controller", "page_nav", "page_complete"),
     ]
     keys = {key for track in tracks for key in track}
+    if luma:
+        phases = sample.get("phases_ms", {})
+        require(set(phases) == keys and all(type(t) in (int, float) and math.isfinite(t) and t >= 0
+                                             for t in phases.values()), "launch phases")
+        for track in tracks:
+            values = [phases[k] for k in track]
+            require(values == sorted(values), "launch phase order")
+    require(sample["startup_ms"] >= sample["page_ms"], "page and shell layout")
+
+
+def check_relaunches(report):
     for sample in report["samples"] + report["relaunch"]:
-        if sample["browser"] == "luma":
-            phases = sample.get("phases_ms", {})
-            require(set(phases) == keys and all(type(t) in (int, float) and math.isfinite(t) and t >= 0
-                                                 for t in phases.values()), "launch phases")
-            for track in tracks:
-                values = [phases[k] for k in track]
-                require(values == sorted(values), "launch phase order")
-        require(sample["startup_ms"] >= sample["page_ms"], "page and shell layout")
+        validate_launch(sample, sample["browser"] == "luma")
     return paired(report["relaunch"], 6, "page_ms")
 
 
@@ -331,6 +336,56 @@ def check_restore(machine):
     return report["engines"]["chromium"]["summary"]
 
 
+def check_launch_pair(report):
+    pair = report["launch_pair"]
+    machine = report["machine"]
+    require(pair["mode"] == "relaunch" and pair["pairs"] == 12 and pair["warmup_pairs"] == 1,
+            "paired relaunch protocol")
+    require(pair["binary_sha256"] == {
+        "baseline": "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3",
+        "candidate": machine["binary_sha256"].lower(),
+    }, "paired binary provenance")
+    timings = {
+        "shell_nav_to_ready_ms": ("shell_nav", "shell_ready"),
+        "shell_nav_to_layout_ms": ("shell_nav", "shell_layout"),
+        "shell_ready_to_layout_ms": ("shell_ready", "shell_layout"),
+        "page_nav_to_complete_ms": ("page_nav", "page_complete"),
+    }
+    metrics = ("startup_ms", "page_ms", "startup_minus_page_ms", *timings)
+    samples = pair["samples"]
+    validate_pairs(pair, metrics, count=12)
+    for number, row in enumerate(pair["warmup"] + samples):
+        if number < 2:
+            require(row["pair"] == 0, "relaunch warm-up")
+        phases = row["phases_ms"]
+        validate_launch(row, True)
+        require(row["startup_minus_page_ms"] == round(row["startup_ms"] - row["page_ms"], 1),
+                "startup gap")
+        for key, (start, end) in timings.items():
+            require(row[key] == round(phases[end] - phases[start], 6), "relaunch stage duration")
+    for key in metrics:
+        wins = {"baseline": [], "candidate": [], "tie": []}
+        for a, b in zip(samples[::2], samples[1::2]):
+            winner = min((a, b), key=lambda row: row[key])["variant"]
+            wins["tie" if a[key] == b[key] else winner].append(a["pair"])
+        require(wins == pair["wins"][key], "paired relaunch wins")
+    return pair
+
+
+def check_launch_claims(message, pair):
+    intro = message.splitlines()[0]
+    for key, label in [("shell_nav_to_layout_ms", "interface"), ("startup_ms", "relaunch")]:
+        before, after = (pair["summary"][v][key]["median"] for v in ("baseline", "candidate"))
+        require(f"{before:.2f} → {after:.2f} ms" in intro and label in intro.lower(),
+                f"{label} timing in release notes")
+        if key == "shell_nav_to_layout_ms" and "× faster" in intro:
+            require(before > after and f"**{before / after:.2f}× faster**" in intro
+                    and len(pair["wins"][key]["candidate"]) >= 9, "paired shell gain")
+    wins = len(pair["wins"]["startup_ms"]["candidate"])
+    require(f"({wins}/12 wins)" in intro and "0.19.0" in intro and "Windows" in intro,
+            "paired comparison baseline and wins")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -347,10 +402,14 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version == "0.19.0":
+    if version in ("0.19.0", "0.20.0"):
         require("traversal" in report, "missing history traversals")
+    if version == "0.19.0":
         restore = check_restore(machine)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0"):
+    if version == "0.20.0":
+        require("launch_pair" in report, "missing paired launch measurement")
+        launch = check_launch_pair(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -426,6 +485,8 @@ def main():
             require(before > after and f"**{before / after:.2f}× faster**" in intro
                     and f"{before:.2f} → {after:.2f} ms in Chromium" in intro and "0.18.0" in intro
                     and f"{first:.2f} → {last:.2f} ms in Chromium" in message, "restore and new tab timings")
+        if version == "0.20.0":
+            check_launch_claims(message, launch)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

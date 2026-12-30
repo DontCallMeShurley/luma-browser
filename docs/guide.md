@@ -62,7 +62,7 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
-Choose **Open all** in a bookmarks bar folder or **Bookmarks → Open folder** for a nested folder. Confirm the tab count. Luma keeps duplicates and loads only the first page until you select another tab.
+Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Choose **Rename** to change its name and keep the contents in place. **Open all** asks for confirmation and loads only the first page until you select another tab.
 
 ## History
 
