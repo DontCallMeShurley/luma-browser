@@ -15,7 +15,7 @@ Each cell shows the median followed by the minimum and maximum across six runs.
 | Process tree private memory, MiB | 288.30 (286.6–292.6) | 373.10 (365.0–378.0) |
 
 [All 12 samples in launch order](../bench/windows-0.5.1.json) ·
-[Runner](../bench/compare.py) · [Test page](../bench/workload.html)
+[Original runner](https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/bench/compare.py) · [Original test page](https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/bench/workload.html)
 
 ## What the test measures
 
@@ -46,7 +46,23 @@ Background activity, browser updates and hardware can change these numbers.
 The test does not cover real sites, network latency, visible rendering,
 scrolling, tab restoration or memory use over a longer session.
 
-## Run the Windows comparison
+## Run the current Windows comparison
+
+The [current runner](../bench/compare.py) and [test page](../bench/workload.html)
+use a stricter threshold than the 0.5.1 table above. Build Luma from this checkout.
+Older binaries cannot signal shell readiness. Compare fresh pairs only.
+
+- `page_ms` measures launch through the same page signal in both browsers.
+  After load and font readiness, the page checks for a nonempty text box
+  intersecting the viewport. This forces layout before contacting the server.
+- `startup_ms` also waits for Luma's shell to confirm its selected tab,
+  address and layout after receiving startup state. The runner checks a file in
+  the fresh test profile, polling every 2 ms if needed. This includes signaling
+  and scheduling overhead. Chrome headless has no comparable toolbar signal,
+  so its startup value equals its page value. Both page tasks wait for release.
+- `page_fcp_from_navigation_ms` is an optional first contentful paint timestamp
+  relative to page navigation. It is null if unavailable after the memory sample.
+  Neither hidden mode measures a visible, interactive browser window.
 
 Use Windows x64, Python 3.11 or newer, Chrome, WebView2 and a [release build
 of Luma](../CONTRIBUTING.md). Run from the repository root.

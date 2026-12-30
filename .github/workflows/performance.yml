@@ -1,0 +1,83 @@
+name: Performance
+on:
+  workflow_dispatch:
+  push:
+    branches: ["desktop-*-check"]
+    paths: ["bench/**", ".github/workflows/performance.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  launch:
+    name: Compare Windows startup and memory
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and check the release executable
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          python -m pip install psutil==7.2.2
+          ./build.ps1 -Package
+      - name: Measure all six launch orders twice
+        shell: pwsh
+        run: |
+          $chrome = Join-Path $env:ProgramFiles "Google/Chrome/Application/chrome.exe"
+          $runtime = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application\*\msedgewebview2.exe" |
+            Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $system = Get-CimInstance Win32_OperatingSystem
+          $cpu = Get-CimInstance Win32_Processor | Select-Object -First 1
+          $info = [ordered]@{
+            revision = $env:GITHUB_SHA
+            run = $env:GITHUB_RUN_ID
+            luma = (Get-Item dist/Luma.exe).VersionInfo.FileVersion
+            binary_sha256 = (Get-FileHash dist/Luma.exe).Hash
+            chrome = (Get-Item $chrome).VersionInfo.FileVersion
+            webview2 = $runtime.VersionInfo.FileVersion
+            os = $system.Caption
+            build = $system.BuildNumber
+            cpu = $cpu.Name.Trim()
+            logical_processors = [Environment]::ProcessorCount
+            memory_mib = [math]::Round($system.TotalVisibleMemorySize / 1024)
+          }
+          $info | ConvertTo-Json | Tee-Object -FilePath machine.json
+          python -B bench/compare.py --luma dist/Luma.exe --chrome $chrome --pairs 12 --serial-control --output startup.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: launch-samples
+          if-no-files-found: error
+          path: |
+            machine.json
+            startup.json
+
+  bookmarks:
+    name: Exercise bookmark editing and measure list layout
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up isolated browser engines
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bench"
+          echo "$RUNNER_TEMP/bench/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/bench/bin/python" -m pip install playwright==1.58.0 psutil==7.2.2
+          "$RUNNER_TEMP/bench/bin/python" -m playwright install --with-deps chromium webkit
+      - name: Check bookmark editing and downloads
+        run: |
+          python -B bench/bookmark_edit.py
+          python -B bench/downloads.py
+      - name: Compare list rendering with 0.8.0
+        run: python -B bench/bookmark_list.py --pairs 6 --output bookmark-list.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bookmark-list-samples
+          if-no-files-found: error
+          path: bookmark-list.json

@@ -7,11 +7,17 @@
   main { width: 800px; }
   div { display: grid; grid-template-columns: 1fr 1fr; height: 20px; }
 </style>
+<span id="probe">Local browser benchmark</span>
 <main></main>
 <script>
 "use strict";
 addEventListener("load", async () => {
-  await fetch("/ready", { method: "POST" });
+  await document.fonts.ready;
+  const box = document.getElementById("probe").getBoundingClientRect();
+  if (!(box.width > 0 && box.height > 0 && box.left < innerWidth && box.top < innerHeight &&
+        box.right > 0 && box.bottom > 0)) throw new Error("Missing page layout");
+  const ready = await fetch("/ready", { method: "POST" });
+  if (!ready.ok) throw new Error("Readiness check failed");
 
   const start = performance.now();
   let state = 17;
@@ -42,6 +48,9 @@ addEventListener("load", async () => {
     method: "POST",
     body: JSON.stringify({ state, geometry, scriptMs, domMs })
   });
+  // Read paint timing after the memory sample. Hidden renderers may never report a paint.
+  const paint = performance.getEntriesByName("first-contentful-paint", "paint")[0];
+  if (paint) await fetch("/paint", { method: "POST", body: JSON.stringify(paint.startTime) });
   location.replace("/finish");
 });
 </script>

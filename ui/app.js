@@ -1416,6 +1416,18 @@ function receive(m) {
   if (m.kind === "notice") notify(m.text);
   if (m.kind === "action") action(m.cmd);
   if (m.kind === "region") regionOK = m.ok;
+  if (m.kind === "benchmarkShell") {
+    const report = async () => {
+      await document.fonts.ready;
+      const selected = tablist.querySelector('[aria-selected="true"]');
+      const ok = !state.home && state.active === m.id && addr.value === m.url &&
+        selected?.dataset.tab === String(m.id) && selected.offsetWidth > 0 && selected.offsetHeight > 0 &&
+        addr.offsetWidth > 0 && addr.offsetHeight > 0;
+      send("benchmarkShellReady", { id: m.id, ok });
+    };
+    if (document.readyState === "complete") report();
+    else window.addEventListener("load", report, { once: true });
+  }
   if (m.kind === "check") check(m.url, m.online);
   if (m.kind === "desktopTest") checkDesktop(m.url);
 }
