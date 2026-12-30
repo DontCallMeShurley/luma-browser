@@ -185,6 +185,19 @@ mod tab_tests {
     }
 
     #[test]
+    fn a_failure_always_reaches_the_toolbar_even_if_start_was_superseded() {
+        let mut tab = Tab::opening(1, Some(page().url)).unwrap();
+        tab.install_page(page());
+        tab.busy = false;
+        let view = Rc::new(Cell::new(Navigation::Failed(9)));
+        let failed = Event::Loading(1, false, NavigationToken::new(&Rc::downgrade(&view), 9));
+        assert_eq!(
+            tab.refresh_page(&failed, Some(page()), true),
+            PageAction::Refresh
+        );
+    }
+
+    #[test]
     fn page_updates_keep_busy_until_failure_or_success_even_for_invalid_sources() {
         let mut tab = Tab::new(1);
         let view = Rc::new(Cell::new(Navigation::Pending(7)));
@@ -533,7 +546,12 @@ impl Tab {
         // Source, history, zoom and title callbacks often report the same row.
         // Only trim a redundant shell refresh. Visits, idle tracking, recovery
         // checks and the first startup snapshot still follow their usual path.
-        if action == PageAction::Refresh && !changed && busy == self.busy {
+        // Failure can introduce a Retry action without a change to the row.
+        if action == PageAction::Refresh
+            && !matches!(event, Event::Loading(_, false, _))
+            && !changed
+            && busy == self.busy
+        {
             PageAction::Unchanged
         } else {
             action
