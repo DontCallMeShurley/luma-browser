@@ -563,6 +563,23 @@ class MemoryTest(unittest.TestCase):
                          "Browser exit at eight waiting for native checkpoint, loads=8, held=True, "
                          "verified=[0, 1, 2, 3, 4, 5, 6, 7]")
 
+    def test_checkpoint_retries_only_transient_sharing_conflicts(self):
+        with TemporaryDirectory() as name, patch.object(memory.time, "sleep") as sleep:
+            folder = Path(name)
+            (folder / "benchmark-memory-one").touch()
+            with patch.object(Path, "read_bytes", side_effect=[PermissionError(), b"[2]"]):
+                self.assertTrue(self.seq.checkpoint(folder, "one"))
+            sleep.assert_called_once_with(0.01)
+            with patch.object(Path, "read_bytes", side_effect=PermissionError()) as read:
+                with self.assertRaises(PermissionError):
+                    self.seq.checkpoint(folder, "one")
+                self.assertEqual(read.call_count, 4)
+            with patch.object(Path, "read_bytes", return_value=b"[") as read:
+                with self.assertRaises(json.JSONDecodeError):
+                    self.seq.checkpoint(folder, "one")
+                read.assert_called_once_with()
+            self.assertEqual(self.seq.ids, [2])
+
     def test_multiple_tabs_reload_one(self):
         self.load_tabs()
         self.stage("eight", 7)

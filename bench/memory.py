@@ -212,7 +212,17 @@ class Sequence:
         path = folder / f"benchmark-memory-{stage}"
         if not path.is_file():
             return False
-        ids = json.loads(path.read_bytes())
+        # Windows can expose the destination of the native rename before
+        # the publishing handle closes. Retry only the read, never a sample.
+        for attempt in range(4):
+            try:
+                raw = path.read_bytes()
+                break
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.01)
+        ids = json.loads(raw)
         require(len(ids) == len(set(ids)) == (1 if stage == "one" else 8), "Native tab count")
         require(ids[:len(self.ids)] == self.ids, "Native tab identity or order changed")
         self.ids = ids
