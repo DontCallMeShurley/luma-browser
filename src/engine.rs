@@ -954,6 +954,17 @@ impl View {
             let _ = self.web.PostWebMessageAsJson(&HSTRING::from(json));
         }
     }
+    pub unsafe fn tell_library(&self, snapshot: crate::shell::LibraryUpdate<'_>) {
+        // Keep one ordered message. Only large full snapshots use string
+        // transport, never page data or an executable script.
+        if let Ok(json) = serde_json::to_string(&snapshot) {
+            let large = json.len() >= 64 * 1024;
+            let payload = HSTRING::from(json);
+            if !large || self.web.PostWebMessageAsString(&payload).is_err() {
+                let _ = self.web.PostWebMessageAsJson(&payload);
+            }
+        }
+    }
     pub unsafe fn history_list(
         &self,
         query: crate::page_history::Query,

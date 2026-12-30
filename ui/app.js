@@ -2025,6 +2025,40 @@ function tabSearchKeys(field, rows, more, cycleGroup) {
     }
   };
 }
+// Choose the copy to keep before applying the search. A title match on
+// the only stable copy should never select it for a bulk action.
+function markExtraCopies(duplicates, matchesQuery) {
+  if (!duplicates || dragging) return;
+  const keep = new Map();
+  for (const tab of state.tabs) {
+    const {id, url} = tab;
+    if (!duplicates.has(url) || tab.busy || groupedTabs.has(id)) continue;
+    const old = keep.get(url);
+    if (old === null) continue;
+    if (!old && !plainWebAddress(url)) {
+      keep.set(url, null);
+    } else if (!old || id === state.active || tab.pinned ||
+               (old.sleeping && !tab.sleeping && old.id !== state.active && !old.pinned)) {
+      keep.set(url, tab);
+    }
+  }
+  const extras = [];
+  for (const [index, tab] of state.tabs.entries()) {
+    const saved = keep.get(tab.url);
+    if (saved && saved !== tab && tab.id !== state.active && !tab.pinned &&
+        !tab.busy && !groupedTabs.has(tab.id) && matchesQuery(index)) extras.push(tab.id);
+  }
+  if (!extras.length) return notify(tr("No extra copies to mark"));
+  hide();
+  markedTabs.clear();
+  for (const id of extras) markedTabs.add(id);
+  markAnchor = extras[0];
+  if (strip.windowed) renderStrip(tabIndex(markAnchor, strip.tabs));
+  drawMarks();
+  const node = tabNodes.get(markAnchor);
+  node?.scrollIntoView({block:"nearest", inline:"nearest"});
+  node?.focus({preventScroll:true});
+}
 function showTabSearch(filter) {
   const title = tr("Search tabs");
   const option = (value, label) => `<option value="${value}">${esc(label)}</option>`;
@@ -2044,6 +2078,8 @@ function showTabSearch(filter) {
       '<span id="tabGroupCount"></span></div>' +
       groupButton("prevTabGroup", tr("Previous group"), "Up", "up") +
       groupButton("nextTabGroup", tr("Next group"), "Down", "down") + '</div>' : "") +
+    `<button id="markDuplicates" class="moreBookmarks" hidden title="${esc(tr("Keep active and pinned tabs or the first loaded copy. Skip groups and loading tabs."))}">` +
+    esc(tr("Mark extra copies")) + "</button>" +
     `<div id="rows"></div><button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>${esc(tr("Show more tabs"))}</button>`,
     {top:40, left:7, width:370});
   const field = $("#filter"), mode = $("#tabFilterMode"), rows = $("#rows"), more = $("#moreTabs");
@@ -2093,6 +2129,11 @@ function showTabSearch(filter) {
   // old text can be collected without re-folding unchanged titles and URLs.
   const words = new WeakMap();
   let query = "", cursor = 0, matches = [], visible, duplicates;
+  const mark = $("#markDuplicates");
+  mark.onclick = () => {
+    if (!mark.isConnected || mode.value !== "duplicates" || query !== field.value.toLowerCase()) return;
+    markExtraCopies(duplicates, matchesQuery);
+  };
   function matchesQuery(index) {
     if (!query) return true;
     const tab = state.tabs[index];
@@ -2108,6 +2149,7 @@ function showTabSearch(filter) {
       cursor = 0;
       matches = [];
     } else if (previous !== query) matches = matches.filter(matchesQuery);
+    if (mark.hidden !== (kind !== "duplicates")) mark.hidden = kind !== "duplicates";
     if (kind === "duplicates" && !duplicates) {
       const seen = new Set();
       duplicates = new Set();
@@ -3399,12 +3441,14 @@ function canUnload(tab) {
   return tab && !hiddenMember(tab.id) && unloadablePage(tab);
 }
 function unloadablePage(tab) {
-  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping ||
-      !/^https?:\/\/[^/\\\s]/i.test(tab.url) || tab.url.length > 8192) return false;
+  return tab && tab.id !== state.active && !tab.pinned && !tab.busy && !tab.sleeping && plainWebAddress(tab.url);
+}
+function plainWebAddress(address) {
+  if (!/^https?:\/\/[^/\\\s]/i.test(address) || address.length > 8192) return false;
   try {
-    const url = new URL(tab.url);
-    return !url.username && !url.password && !/[\s\\]/.test(tab.url) &&
-      new TextEncoder().encode(tab.url).length <= 8192;
+    const url = new URL(address);
+    return !url.username && !url.password && !/[\s\\]/.test(address) &&
+      new TextEncoder().encode(address).length <= 8192;
   } catch {
     return false;
   }
@@ -5276,6 +5320,18 @@ function receive(m) {
   /*SMOKE_MESSAGES*/
 }
 /*SMOKE_DRIVER*/
-bridge?.addEventListener("message", (e) => receive(e.data));
+bridge?.addEventListener("message", ({data}) => {
+  if (typeof data !== "string") return receive(data);
+  if (!isWindows) return;
+  // The shell alone receives full snapshots. Decode in order before
+  // accepting subsequent tab or history updates.
+  let snapshot;
+  try { snapshot = JSON.parse(data); } catch { return; }
+  if (snapshot?.kind === "library" && Array.isArray(snapshot.data?.stars) &&
+      Array.isArray(snapshot.data.history) && Array.isArray(snapshot.data.pins) &&
+      Number.isSafeInteger(snapshot.revision) && snapshot.revision > libraryRevision &&
+      Number.isSafeInteger(snapshot.historyRevision) && snapshot.historyRevision >= historyRevision)
+    receive(snapshot);
+});
 // The first native state draws the actual selected tab and toolbar.
 send("ready");

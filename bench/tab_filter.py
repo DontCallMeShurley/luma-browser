@@ -16,6 +16,7 @@ from playwright.sync_api import expect, sync_playwright
 from bookmark_folder import VIEWPORT, document, offline
 from bookmarks import ROOT, shell
 from downloads import commands, deliver
+from memory_settings import library
 
 
 BASELINE = "6ffb70b267883388d170cbe5874aa018a5f1d6ee"
@@ -208,6 +209,108 @@ def filters(page):
     assert not commands(page)
 
 
+def mark_duplicates(page):
+    """Check the untimed marking action in a fresh shell, including unrendered matches."""
+    tabs, expected = [], []
+
+    def add(url, title="Notes", *, extra=False, pinned=False, sleeping=False, busy=False):
+        # Descending IDs make sorting by ID observably different from strip order.
+        row = dict(id=9000 - len(tabs) * 3, title=title, url=url, busy=busy, sleeping=sleeping,
+                   pinned=pinned, mute=False, icon="")
+        tabs.append(row)
+        if extra:
+            expected.append(row["id"])
+        return row
+
+    base = "https://notes.invalid/Plan?lang=en#day"
+    add(base, pinned=True)
+    add(base, pinned=True)
+    grouped = add(base + "group")
+    add(grouped["url"])
+    busy = add(base + "loading", busy=True)
+    add(busy["url"])
+    add(base + "current", extra=True)
+    active = add(base + "current")
+    add(active["url"], extra=True)
+    add(base, extra=True)
+    previous = add(base.replace("day", "night"))
+    add(base.replace("en", "fr"))
+    add(base.replace("Plan", "plan"))
+    add(base.replace("https:", "http:"))
+    matching = add("http://archive.invalid/", "Filtered copy", extra=True, sleeping=True)
+    keeper = add(matching["url"], "First loaded")
+    add(matching["url"], "Second loaded", extra=True)
+    for address in ("", "about:blank", "https://user@site.invalid/", "https://bad host.invalid/"):
+        add(address)
+        add(address)
+    for i in range(BATCH + 1):
+        address = f"https://library.invalid/{i}"
+        add(address, sleeping=True)
+        add(address, extra=True, sleeping=True)
+
+    header = dict(active=active["id"], home=False, back=False, forward=False, zoom=100,
+                  max=False, full=False, recovery=0, reopen=False)
+    deliver(page, library(1), dict(kind="state", revision=1, tabs=tabs, **header))
+    panel, mode = page.locator("#panel"), page.locator("#tabFilterMode")
+    button, field = page.locator("#markDuplicates"), page.locator("#filter")
+
+    def tab(tab_id):
+        return page.locator(f'#tabs [data-tab="{tab_id}"]')
+
+    def check(marks):
+        assert page.evaluate("[state.active, state.tabs, [...markedTabs]]") == [active["id"], tabs, marks]
+        assert not commands(page), "Marking duplicates triggered a native command"
+
+    tab(grouped["id"]).press("Shift+F10")
+    panel.locator('[data-action="tabGroup"]').click()
+    page.locator("#tabGroupName").fill("Keep together")
+    page.keyboard.press("Enter")
+    group = tab(grouped["id"]).get_attribute("data-group")
+    assert group
+    tab(previous["id"]).press("Shift+Space")
+    check([previous["id"]])
+    page.locator("#tabmenu").click()
+    for value in ("all", "sleeping", "pinned", "group:" + group):
+        mode.select_option(value)
+        expect(button).to_be_hidden()
+    mode.select_option("duplicates")
+    expect(button).to_be_visible()
+    expect(button).to_have_accessible_name("Mark extra copies")
+
+    # The query narrows only the extra copies. A nonmatching keeper can start loading.
+    field.fill("First loaded")
+    button.click()
+    expect(panel).to_be_visible()
+    check([previous["id"]])
+    field.fill("Second loaded")
+    for revision, loading in ((2, True), (3, False)):
+        keeper["busy"] = loading
+        deliver(page, dict(kind="tabUpdated", revision=revision, index=tabs.index(keeper), tab=keeper, **header))
+        if loading:
+            # The second awake tab now becomes the keeper even though the filter is unchanged.
+            expect(page.locator("#rows [data-select]")).to_have_count(1)
+            button.click()
+            expect(panel).to_be_visible()
+            check([previous["id"]])
+    field.fill("fIlTeReD")
+    stale = button.element_handle()
+    button.click()
+    expect(panel).to_be_hidden()
+    expect(tab(matching["id"])).to_be_focused()
+    check([matching["id"]])
+
+    page.locator("#tabmenu").click()
+    mode.select_option("duplicates")
+    expect(page.locator("#rows [data-select]")).to_have_count(BATCH)
+    expect(page.locator("#moreTabs")).to_be_visible()
+    button.press("Enter")
+    expect(panel).to_be_hidden()
+    expect(tab(expected[0])).to_be_focused()
+    check(expected)
+    stale.evaluate("button => button.click()")
+    check(expected)
+
+
 def sample(page, diagnostic):
     page.evaluate(FIXTURE, dict(size=SIZE, batch=BATCH, target=TARGET, query=QUERY))
     page.keyboard.type(QUERY)
@@ -273,6 +376,9 @@ def main():
             browser = engine.launch(headless=True, args=flags if engine == p.chromium else [])
             try:
                 results = compare(browser, host, pages, 0 if args.check else args.pairs)
+                for target in (("windows",) if host == "windows" else ("linux", "macos")):
+                    with offline(browser, document(source["candidate"], target), target) as page:
+                        mark_duplicates(page)
                 report["engines"][engine.name] = dict(
                     host=host, version=browser.version, **results,
                     html_sha256={k: hashlib.sha256(v.encode()).hexdigest() for k, v in pages.items()})

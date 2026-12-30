@@ -10,15 +10,21 @@
 <main></main>
 <script>
 "use strict";
-const { index, token, chromeTest, restored, switchTest } = /*CONFIG*/;
+const { index, token, chromeTest, restored, switchTest, measurePage } = /*CONFIG*/;
 const pages = new BroadcastChannel(token);
 const table = document.querySelector("main");
 
-async function post(path) {
+async function post(path, domStart) {
+  const report = { index, rows: table.childElementCount, height: table.offsetHeight,
+    cell: table.lastElementChild.lastElementChild.offsetWidth, visibility: document.visibilityState };
+  if (domStart !== undefined) {
+    const layout = performance.now();
+    const navigation = performance.getEntriesByType("navigation")[0];
+    report.phases = { response_end: navigation.responseEnd, load_start: navigation.loadEventStart,
+                      dom_start: domStart, layout };
+  }
   const response = await fetch("/" + token + "/" + path, {
-    method: "POST",
-    body: JSON.stringify({ index, rows: table.childElementCount, height: table.offsetHeight,
-      cell: table.lastElementChild.lastElementChild.offsetWidth, visibility: document.visibilityState })
+    method: "POST", body: JSON.stringify(report)
   });
   if (!response.ok) throw Error("Invalid memory test stage");
 }
@@ -39,6 +45,7 @@ async function checkpoint(stage) {
 addEventListener("load", async () => {
   await document.fonts.ready;
   if (window.opener) throw Error("Expected an independent tab");
+  const domStart = measurePage ? performance.now() : undefined;
   for (let i = 0; i < 1500; ++i) {
     const row = document.createElement("div");
     const label = document.createElement("span");
@@ -48,7 +55,7 @@ addEventListener("load", async () => {
     row.append(label, value);
     table.append(row);
   }
-  await post("loaded");
+  await post("loaded", domStart);
   if (restored) {
     document.title = "Restored first";
     return;

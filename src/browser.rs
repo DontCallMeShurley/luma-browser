@@ -867,11 +867,14 @@ impl Browser {
     fn library(&self) {
         let revision = self.revision.get() + 1;
         self.revision.set(revision);
-        self.tell(crate::shell::LibraryUpdate::Library {
+        let snapshot = crate::shell::LibraryUpdate::Library {
             revision,
             history_revision: self.history_revision.next(),
             data: &self.db,
-        });
+        };
+        if let Some(ui) = &self.ui {
+            unsafe { ui.tell_library(snapshot) }
+        }
     }
     fn persist(&self) -> bool {
         let saved = self.db.save(&self.dir).is_ok();

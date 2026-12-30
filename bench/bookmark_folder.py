@@ -342,6 +342,46 @@ def check_large(page):
     confirm(page, 21, "bookmark_bar", ["Reading"], SIZE)
 
 
+def check_windows_library_message(page):
+    # Feed the actual WebView2 listener, with no idle turn between snapshot, state and visit.
+    folder = 'Guides & "旅行"'
+    stars = [dict(title=f"Page {i}", url=f"https://guide.invalid/{i}?a=1&b=2", folders=[folder])
+             for i in range(SIZE)]
+    stars[0]["title"] = '<i data-fake="1">Café & "東京" 🌍</i></script>'
+    old = dict(title="Previous", url="https://old.invalid/", time=1)
+    visit = dict(title="Next", url="https://next.invalid/", time=2)
+    data = dict(stars=stars, history=[old], pins=[], theme="system", engine="Google", show_bar=True)
+    snapshot = dict(kind="library", revision=4, historyRevision=7, data=data)
+    tab = dict(id=5, title=visit["title"], url=visit["url"])
+    deliver(page, json.dumps(snapshot, ensure_ascii=False),
+            dict(kind="state", revision=1, active=5, tabs=[tab], home=False, zoom=100),
+            dict(kind="historyPush", historyRevision=8, visit=visit))
+    readback = "[libraryRevision, historyRevision, db.stars.length, db.stars.at(-1), db.history]"
+    expected = [4, 8, SIZE, stars[-1], [visit, old]]
+    assert page.evaluate(readback) == expected
+    expect(page.locator("#address")).to_have_value(visit["url"])
+    button = page.locator("#barlinks [data-folder]")
+    expect(button).to_have_attribute("title", folder)
+    button.click()
+    first = page.locator("#folderRows [data-go]").first
+    expect(first).to_have_attribute("data-go", stars[0]["url"])
+    assert first.locator(".ellipsis").text_content() == stars[0]["title"]
+    expect(page.locator("[data-fake]")).to_have_count(0)
+    page.keyboard.press("Escape")
+    assert not commands(page)
+
+    # A delayed string cannot roll back either revision or dispatch an ordinary action.
+    replacement = dict(kind="library", revision=5, historyRevision=8,
+                       data=dict(data, stars=[stars[0]], history=[visit, old]))
+    deliver(page, '{"kind":"library",', "null", json.dumps(dict(kind="action", cmd="new")),
+            json.dumps(dict(kind="historyUpdated", historyRevision=9, history=[])),
+            json.dumps(dict(replacement, data=dict(replacement["data"], stars=None))),
+            json.dumps(dict(replacement, revision=4)), json.dumps(dict(replacement, historyRevision=7)))
+    assert page.evaluate(readback) == expected and not commands(page)
+    deliver(page, json.dumps(replacement), dict(kind="historyUpdated", historyRevision=9, history=[visit]))
+    assert page.evaluate(readback) == [5, 9, 1, stars[0], [visit]] and not commands(page)
+
+
 def compare(browser, pages, host, pairs):
     warmup, samples = [], []
     for pair in range(pairs + 1):
@@ -385,6 +425,9 @@ def main():
             try:
                 for host in hosts:
                     html = document(candidate, host)
+                    if host == "windows":
+                        with offline(browser, html, host) as page:
+                            check_windows_library_message(page)
                     with offline(browser, html, host) as page:
                         exercise(page)
                     with offline(browser, html, host) as page:

@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import memory
 import memory_pair
+import windows_memory
 from memory import PATHS, Sequence
 
 
@@ -51,6 +52,20 @@ class SwitchTest(unittest.TestCase):
                 with self.subTest(browser=browser, options=options), self.assertRaisesRegex(ValueError, "Idle"):
                     memory.run(browser, Path("synthetic.exe"), idle=True, **options)
             profile.assert_not_called()
+
+    def test_page_offsets_enabled_only_for_ordinary_comparison(self):
+        with patch.object(memory, "isolated_profile"), patch.object(memory, "MemoryServer"), \
+                patch.object(windows_memory, "reader") as probe, \
+                patch.object(memory, "Sequence", side_effect=RuntimeError("stop before launch")) as seq:
+            for browser, options in [("chrome", {}), ("luma", {}), ("luma", dict(next_view=False)),
+                                     ("luma", dict(next_view=True)), ("luma", dict(typing="warm")),
+                                     ("luma", dict(switch_test=True)), ("luma", dict(reduce_background=True)),
+                                     ("luma", dict(switch_test=True, idle=True))]:
+                probe.reset_mock()
+                with self.subTest(browser=browser, options=options), self.assertRaisesRegex(RuntimeError, "stop"):
+                    memory.run(browser, Path("synthetic.exe"), **options)
+                self.assertIs(seq.call_args.kwargs["measure_pages"], not options)
+                self.assertIs(probe.called, not options)
 
     def test_compare_alternates_and_excludes_warmup(self):
         modes = []
@@ -97,6 +112,62 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(data["summary"]["paused"]["return_ms"]["median"], 6)
 
 
+class WindowsMemoryTest(unittest.TestCase):
+    def setUp(self):
+        self.process = Mock(pid=42)
+        self.read = object.__new__(windows_memory.Reader)
+        self.read.open = Mock(return_value=123)
+        self.read.close = Mock()
+
+    def test_limited_handle_and_single_ex2_query(self):
+        def query(handle, pointer, size):
+            self.assertEqual((handle, size), (123, windows_memory.ct.sizeof(windows_memory.Counters)))
+            counters = pointer._obj
+            counters.cb, counters.PrivateUsage, counters.WorkingSetSize = size, 90, 103
+            counters.PrivateWorkingSetSize = 79
+            return True
+
+        self.read.query = Mock(side_effect=query)
+        self.assertEqual(self.read(self.process), (90, 103, 79))
+        self.read.open.assert_called_once_with(0x1000, False, 42)
+        self.read.query.assert_called_once()
+        self.read.close.assert_called_once_with(123)
+
+    def test_short_read_and_vanished_process_release_handles(self):
+        def partial(handle, pointer, size):
+            pointer._obj.cb = size - 16
+            pointer._obj.WorkingSetSize = 100
+            return True
+
+        self.read.query = Mock(side_effect=partial)
+        with self.assertRaisesRegex(RuntimeError, "Incomplete"):
+            self.read(self.process)
+        self.process.is_running.side_effect = [False, True, False]
+        for _ in range(2):
+            with self.assertRaises(memory.psutil.NoSuchProcess):
+                self.read(self.process)
+        self.assertEqual(self.read.query.call_count, 2)
+        self.assertEqual(self.read.close.call_count, 3)
+
+    def test_unsupported_probe_never_returns_a_zero_counter(self):
+        with patch.object(windows_memory, "os", SimpleNamespace(name="nt", getpid=lambda: 42)), \
+                patch.object(windows_memory.psutil, "Process", return_value=self.process), \
+                patch.object(windows_memory, "Reader") as factory:
+            factory.return_value.side_effect = [(100, 50, 0), RuntimeError("short read"), (100, 50, 30)]
+            self.assertIsNone(windows_memory.reader.__wrapped__())
+            self.assertIsNone(windows_memory.reader.__wrapped__())
+            self.assertIs(windows_memory.reader.__wrapped__(), factory.return_value)
+
+    def test_required_ex2_fails_before_launch(self):
+        argv = ["memory.py", "--luma", __file__, "--chrome", __file__, "--require-private-working-set"]
+        with patch("sys.argv", argv), patch.object(memory, "os", SimpleNamespace(name="nt", environ={})), \
+                patch.object(windows_memory, "reader", return_value=None), patch.object(memory, "run") as run, \
+                patch("sys.stderr"), self.assertRaises(SystemExit) as exit_code:
+            memory.main()
+        self.assertEqual(exit_code.exception.code, 2)
+        run.assert_not_called()
+
+
 class SnapshotTest(unittest.TestCase):
     @staticmethod
     def process(*values):
@@ -133,6 +204,31 @@ class SnapshotTest(unittest.TestCase):
                                       private_bytes=[13], working_set_bytes=[17]))
         self.assertEqual(children, {gone, live})
         self.assertEqual(root.memory_info.call_count, 2)
+
+    def test_ex2_tree_retry_discards_all_three_partial_totals(self):
+        root, gone, child = self.process(), self.process(), self.process()
+        root.children.side_effect = [[gone], [child], [child], [child]]
+        read = Mock(side_effect=[(999, 999, 999), memory.psutil.NoSuchProcess(42),
+                                 (20, 100, 15), (5, 9, 2), (30, 101, 16), (6, 8, 3),
+                                 (40, 102, 17), (7, 7, 1)])
+        with patch.object(memory.time, "sleep"), patch.object(memory.time, "perf_counter",
+                                                            side_effect=[0, 0, .5, .51, .51, 1, 1, 1.5]):
+            sample = memory.snapshots(root, "engine.exe", set(), read)
+        self.assertEqual(sample, dict(elapsed_ms=[510, 1000, 1500], processes=[2, 2, 2],
+                                      private_bytes=[25, 36, 47], working_set_bytes=[109, 109, 109],
+                                      private_working_set_bytes=[17, 19, 18]))
+        self.assertEqual([c.args[0] for c in read.call_args_list], [root, gone] + [root, child] * 3)
+        self.assertEqual(memory.stage_medians(dict.fromkeys(memory.STAGES, sample), "private_working_set_bytes"),
+                         dict(one=18, eight=18, after=18))
+        for process in (root, gone, child):
+            process.memory_info.assert_not_called()
+
+    def test_ex2_cannot_downgrade_or_emit_an_empty_working_set(self):
+        tree = [self.process(), self.process()]
+        with self.assertRaisesRegex(RuntimeError, "private working set"):
+            memory.tree_totals(tree, lambda _: (30, 20, 0))
+        with self.assertRaises(OSError):
+            memory.tree_totals(tree, Mock(side_effect=[(30, 20, 5), OSError("unavailable")]))
 
     def test_stage_medians_and_private_only_reports(self):
         row = {stage: dict(private_bytes=[n, n + 2, n + 1])
@@ -305,6 +401,59 @@ class MemoryTest(unittest.TestCase):
                     self.assertAlmostEqual(trace["before_get_ms"][i] + trace["after_get_ms"][i], step)
                     self.assertAlmostEqual(trace["get_ms"][i] + trace["after_get_ms"][i], result["tab_layout_ms"][i])
                 self.assertEqual(result.get("switch_ms"), [4] * 14 if switches else None)
+                self.assertNotIn("page_phases_ms", result)
+
+    def test_page_clocks_are_local_to_seven_new_pages_only(self):
+        for browser in ("chrome", "luma"):
+            self.seq = seq = Sequence(browser, measure_pages=True)
+            with self.subTest(browser=browser), patch.object(memory.time, "perf_counter_ns",
+                                                           side_effect=range(0, 150_000_000, 10_000_000)):
+                self.assertIn(b'"measurePage": false', seq.page("/"))
+                seq.receive("loaded", layout(0))
+                self.stage("one", 0)
+                expected = []
+                for i in range(1, 8):
+                    self.assertIn(b'"measurePage": true', seq.page(PATHS[i]))
+                    # Offsets restart on navigation and may decrease between pages.
+                    start = 10 - i
+                    expected.append(dict(response_end=start, load_start=start + .25,
+                                         dom_start=start + .5, layout=start + 9.75))
+                    seq.receive("loaded", dict(layout(i), phases=expected[-1]))
+                self.stage("eight", 7)
+                self.stage("after", 0)
+                self.stage("finish", 0 if seq.luma else 7)
+                if seq.luma:
+                    self.assertIn(b'"measurePage": false', seq.page("/"))
+                    with self.assertRaisesRegex(RuntimeError, "unexpected page phases"):
+                        seq.receive("loaded", dict(layout(0), phases=expected[0]))
+                    seq.receive("loaded", layout(0))
+                result = seq.opening_times()
+                self.assertEqual(result["page_phases_ms"], expected)
+                self.assertEqual(result["tab_trace"]["after_get_ms"], [10] * 7)
+                self.assertEqual(result["one_to_eight_ms"], 140)
+                seq.page_phases.pop()
+                with self.assertRaisesRegex(RuntimeError, "Incomplete page phases"):
+                    seq.opening_times()
+
+    def test_bad_page_offsets_cannot_complete_a_load(self):
+        self.seq = seq = Sequence("luma", measure_pages=True)
+        self.load(0)
+        self.stage("one", 0)
+        seq.page(PATHS[1])
+        good = dict(response_end=4, load_start=4, dom_start=4, layout=4.75)
+        with self.assertRaisesRegex(RuntimeError, "Missing"):
+            seq.receive("loaded", layout(1))
+        for bad in [None, [], {}, dict(good, extra=2), dict(good, response_end=True),
+                    dict(good, dom_start=float("nan")), dict(good, layout=float("inf")),
+                    dict(good, load_start=3), dict(good, load_start=4.1),
+                    dict(good, response_end=-1), dict(good, dom_start=3), dict(good, layout=4),
+                    dict(good, layout=39000), dict(good, layout=6.1)]:
+            with self.subTest(phases=bad), patch.object(memory.time, "perf_counter_ns", return_value=2_000_000), \
+                    self.assertRaisesRegex(RuntimeError, "page phases|GET interval"):
+                seq.receive("loaded", dict(layout(1), phases=bad))
+        self.assertEqual((seq.loaded, seq.open_ticks, seq.page_phases), ([0], [0], []))
+        seq.receive("loaded", dict(layout(1), phases=good))
+        self.assertEqual(seq.page_phases, [good])
 
     def test_reject_missing_release_and_nonmonotone_or_incomplete_timings(self):
         self.load(0)
@@ -338,6 +487,7 @@ class MemoryTest(unittest.TestCase):
             output = Path(temp) / "result.json"
             argv = ["memory.py", "--pairs", "2", "--luma", __file__, "--chrome", __file__, "--output", str(output)]
             with patch("sys.argv", argv), patch.object(memory, "os", SimpleNamespace(name="nt", environ={})), \
+                    patch.object(windows_memory, "reader", return_value=None), \
                     patch.object(memory, "run", side_effect=sample), patch("builtins.print"):
                 memory.main()
             result = json.loads(output.read_bytes())

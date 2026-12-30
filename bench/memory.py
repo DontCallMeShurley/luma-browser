@@ -13,6 +13,7 @@ import time
 
 import psutil
 
+import windows_memory
 from compare import Handler as LocalHandler, command, isolated_profile
 
 
@@ -22,16 +23,21 @@ PATHS = ["/", *(f"/page/{i}" for i in range(1, 8))]
 STAGES = ("one", "eight", "after", "finish")
 OFFSETS = [500, 1000, 1500]
 METRICS = ("private_bytes", "working_set_bytes")
+EX2_METRICS = (*METRICS, "private_working_set_bytes")
 TYPING_FLAGS = {
     "cold": "--benchmark-typing",
     "warm": "--benchmark-typing-warm",
     "paste-cold": "--benchmark-paste",
     "paste-warm": "--benchmark-paste-warm",
 }
-METHOD = (
-    "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
-    "One psutil memory_info() call per process provides both private_bytes (private commit) "
-    "and working_set_bytes (rss). Each array entry sums the same process set. Working sets "
+SAMPLING = "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
+PSUTIL = "One psutil memory_info() call per process provides both private_bytes (private commit) and working_set_bytes (rss). "
+EX2 = (
+    "One Windows K32GetProcessMemoryInfo EX2 call per process provides private_bytes (private commit), "
+    "working_set_bytes (rss) and private_working_set_bytes (resident private pages, excluding shared pages). "
+)
+WORKLOAD = (
+    "Each array entry sums the same process set. Working sets "
     "include shared resident pages, so summing across processes can count a page more than "
     "once. The working set total does not measure private memory or unique RAM use. "
     "The after stage follows unloading seven background tabs in Luma. Chrome retains all eight. "
@@ -47,6 +53,13 @@ METHOD = (
     "popup blocking disabled in its isolated process. The interval excludes startup, later "
     "all-tab visibility checks and memory sampling. It does not measure native click or paint latency."
 )
+METHOD = SAMPLING + PSUTIL + WORKLOAD
+PAGE_CLOCKS = (
+    " page_phases_ms contains seven sets of offsets from each document's own navigation start. "
+    "response_end marks the main response end, load_start the load event, dom_start font readiness, "
+    "and layout follows construction and forced layout of 1,500 rows, before the report POST. "
+    "Compare differences within a page. These offsets do not share the server clock."
+)
 
 
 def require(condition, message):
@@ -61,7 +74,7 @@ class MemoryServer(ThreadingHTTPServer):
 
 
 class Sequence:
-    def __init__(self, browser, switch_test=False):
+    def __init__(self, browser, switch_test=False, *, measure_pages=False):
         self.luma = browser == "luma"
         self.switch_test = switch_test
         if switch_test and not self.luma:
@@ -74,6 +87,7 @@ class Sequence:
         self.open_ticks = []
         self.get_ticks = []
         self.open_visibility = []
+        self.page_phases = [] if measure_pages else None
         self.verified = {stage: {} for stage in ("one", "eight", "finish")}
         self.eight_verified = Event()
         self.held = set()
@@ -96,7 +110,11 @@ class Sequence:
                      before_get_ms=[(get - start) / 1_000_000 for start, get in zip(ticks, gets)],
                      after_get_ms=[(end - get) / 1_000_000 for get, end in zip(gets, ticks[1:])],
                      visibility=self.open_visibility.copy())
-        return dict(one_to_eight_ms=elapsed[-1], tab_layout_ms=elapsed, tab_step_ms=steps, tab_trace=trace)
+        result = dict(one_to_eight_ms=elapsed[-1], tab_layout_ms=elapsed, tab_step_ms=steps, tab_trace=trace)
+        if self.page_phases is not None:
+            require(len(self.page_phases) == 7, "Incomplete page phases")
+            result["page_phases_ms"] = self.page_phases
+        return result
 
     def page(self, path):
         n = self.requested
@@ -114,6 +132,7 @@ class Sequence:
         self.requested += 1
         config = dict(index=n % 8, token=self.token, chromeTest=not self.luma, restored=restore)
         config["switchTest"] = self.switch_test
+        config["measurePage"] = self.page_phases is not None and 0 < n < 8
         return PAGE.replace("/*CONFIG*/", json.dumps(config)).encode()
 
     def receive(self, path, info):
@@ -122,12 +141,25 @@ class Sequence:
         require((info["rows"], info["height"], info["cell"]) == (1500, 30000, 400), "Page layout")
         visible = info["visibility"]
         require(visible in ("visible", "hidden"), "Unknown visibility")
+        timed = path == "loaded" and i != 0 and self.page_phases is not None
+        require(("phases" in info) == timed, "Missing or unexpected page phases")
         if path == "loaded":
             require(self.requested == len(self.loaded) + 1 and i == len(self.loaded) % 8, "Load order")
             if i:  # Exclude the initial layout and Luma's separate restoration of index zero.
                 tick = time.perf_counter_ns()
                 require(len(self.open_ticks) == len(self.get_ticks) == i and tick > self.get_ticks[-1],
                         "Invalid tab timing")
+                if timed:
+                    phases = info["phases"]
+                    require(isinstance(phases, dict) and phases.keys() == {"response_end", "load_start", "dom_start", "layout"}
+                            and all(type(t) in (int, float) and 0 < t < 39000 for t in phases.values())
+                            and phases["response_end"] <= phases["load_start"]
+                            <= phases["dom_start"] < phases["layout"],
+                            "Invalid page phases")
+                    # Only compare durations. Allow 1 ms for browser clock precision.
+                    require(phases["layout"] - phases["response_end"] <= (tick - self.get_ticks[-1]) / 1e6 + 1,
+                            "Page phases exceed the GET interval")
+                    self.page_phases.append(phases)
                 self.open_ticks.append(tick)
                 self.open_visibility.append(visible)
             self.loaded.append(i)
@@ -214,18 +246,29 @@ class Handler(LocalHandler):
             self.send_error(400)
 
 
-def tree_totals(tree):
-    """Read both counters together. A failed process read invalidates the entire sample."""
-    private = working_set = 0
+def tree_totals(tree, reader=None):
+    """Read all counters together. A failed process read invalidates the entire sample."""
+    private = working_set = private_working_set = 0
     for process in tree:
-        info = process.memory_info()
-        private += info.private
-        working_set += info.rss
+        if reader is None:
+            info = process.memory_info()
+            private += info.private
+            working_set += info.rss
+        else:
+            commit, rss, resident = reader(process)
+            private += commit
+            working_set += rss
+            private_working_set += resident
+    if reader is not None:
+        require(private_working_set > 0, "Missing private working set for the browser process tree")
+        return private, working_set, private_working_set
     return private, working_set
 
 
-def snapshots(root, engine, children):
-    times, sizes, resident, counts = [], [], [], []
+def snapshots(root, engine, children, reader=None):
+    metrics = EX2_METRICS if reader is not None else METRICS
+    readings = {metric: [] for metric in metrics}
+    times, counts = [], []
     start = time.perf_counter()
     for offset in OFFSETS:
         time.sleep(max(0, start + offset / 1000 - time.perf_counter()))
@@ -238,21 +281,21 @@ def snapshots(root, engine, children):
                 tree = [root, *root.children(recursive=True)]
                 children.update(tree[1:])
                 require(any(p.name().lower() == engine for p in tree[1:]), "Missing engine process")
-                private, working_set = tree_totals(tree)
+                totals = tree_totals(tree, reader)
                 break
             except psutil.NoSuchProcess:
                 require(root.is_running(), "Browser exited during memory sampling")
                 time.sleep(0.01)
         times.append(round(elapsed, 1))
-        sizes.append(private)
-        resident.append(working_set)
+        for key, value in zip(metrics, totals, strict=True):
+            readings[key].append(value)
         counts.append(len(tree))
-    return dict(elapsed_ms=times, private_bytes=sizes, working_set_bytes=resident, processes=counts)
+    return dict(elapsed_ms=times, **readings, processes=counts)
 
 
 def stage_medians(sample, metric="private_bytes"):
     """Return one median in bytes per stage of a run, including older private-only runs."""
-    if metric not in METRICS:
+    if metric not in EX2_METRICS:
         raise ValueError(f"Unknown memory metric: {metric}")
     return {stage: median(sample[stage][metric]) for stage in STAGES[:-1]}
 
@@ -280,7 +323,7 @@ def sample_draft(seq, root, children):
                 working_set_bytes=resident, processes=len(tree))
 
 
-def measure(seq, root, folder, children, *, typing=None):
+def measure(seq, root, folder, children, *, typing=None, reader=None):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
@@ -300,7 +343,7 @@ def measure(seq, root, folder, children, *, typing=None):
                 name = "released" if stage == "after" else stage
                 wait(name, lambda: seq.checkpoint(profile, name), "native checkpoint")
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
-            result[stage] = snapshots(root, engine, children)
+            result[stage] = snapshots(root, engine, children, reader)
         seq.release[stage].set()
         # Synchronous paste and Enter leave no draft interval to sample.
         if stage == "one" and typing in ("cold", "warm"):
@@ -390,9 +433,11 @@ def typed_tab_times(profile, ids, mode):
 def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
     flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
                        next_view=next_view)
+    ordinary = typing is None and not switch_test and not reduce_background and next_view is None
+    reader = windows_memory.reader() if ordinary else None
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
-        seq = server.seq = Sequence(browser, switch_test)
+        seq = server.seq = Sequence(browser, switch_test, measure_pages=ordinary)
         server.host = f"127.0.0.1:{server.server_port}"
         args, env = command(browser, exe, folder, server.server_port)
         if seq.luma:
@@ -412,7 +457,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
             root = psutil.Process(process.pid)
             Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
-                result = measure(seq, root, folder, children, typing=typing)
+                result = measure(seq, root, folder, children, typing=typing, reader=reader)
                 try:
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"
@@ -454,17 +499,25 @@ def opening_summary(samples):
 
 
 def main():
-    cli = argparse.ArgumentParser(description=__doc__, epilog=METHOD)
+    cli = argparse.ArgumentParser(description=__doc__, epilog=SAMPLING + EX2 + WORKLOAD + PAGE_CLOCKS)
     cli.add_argument("--luma", type=Path, default=HERE.parent / "Luma.exe")
     chrome = Path(os.environ.get("ProgramFiles", "")) / "Google/Chrome/Application/chrome.exe"
     cli.add_argument("--chrome", type=Path, default=chrome)
     cli.add_argument("--pairs", type=int, default=6)
     cli.add_argument("--output", type=Path)
+    cli.add_argument("--require-private-working-set", action="store_true",
+                     help="Fail before launch if Windows EX2 private resident counters are unavailable")
     args = cli.parse_args()
     browsers = {"luma": args.luma.resolve(), "chrome": args.chrome.resolve()}
     if os.name != "nt" or args.pairs < 1 or not all(exe.is_file() for exe in browsers.values()):
         cli.error("Provide two Windows executables and a positive pair count")
-    report = dict(method=METHOD, offsets_ms=OFFSETS, rows_per_tab=1500, warmup=[], samples=[], failures=[])
+    extended = windows_memory.reader() is not None
+    if not extended:
+        if args.require_private_working_set:
+            cli.error("Windows EX2 private working set counters are unavailable")
+        print("Windows EX2 unavailable. Reporting only private commit and summed working sets.", flush=True)
+    method = SAMPLING + (EX2 if extended else PSUTIL) + WORKLOAD + PAGE_CLOCKS
+    report = dict(method=method, offsets_ms=OFFSETS, rows_per_tab=1500, warmup=[], samples=[], failures=[])
     try:
         for pair in range(args.pairs + 1):
             for name in list(browsers) if pair % 2 else list(reversed(browsers)):
@@ -476,7 +529,8 @@ def main():
                     raise SystemExit(f"Pair {pair} {name} failed: {reason}") from None
                 report["samples" if pair else "warmup"].append(sample)
                 print(pair or "warm-up", name, "one to eight tabs (ms)", sample["one_to_eight_ms"], flush=True)
-                for metric, label in zip(METRICS, ("private MiB", "summed working set MiB")):
+                metrics = EX2_METRICS if extended else METRICS
+                for metric, label in zip(metrics, ("private commit MiB", "summed working set MiB", "private resident MiB")):
                     values = stage_medians(sample, metric)
                     print(pair or "warm-up", name, label,
                           {k: round(v / 2**20, 2) for k, v in values.items()}, flush=True)

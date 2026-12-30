@@ -72,7 +72,7 @@ jobs:
         run: python -B bench/navigation.py --luma dist/Luma.exe --pairs 6 --output navigation.json
       - name: Compare one and eight live tabs and verify the unload and restore cycle
         shell: pwsh
-        run: python -B bench/memory.py --luma dist/Luma.exe --pairs 6 --output memory.json
+        run: python -B bench/memory.py --luma dist/Luma.exe --require-private-working-set --pairs 6 --output memory.json
       - name: Compare memory targets and switching back to seven live tabs
         shell: pwsh
         run: python -B bench/memory_pair.py --luma dist/Luma.exe --pairs 6 --output memory-pair.json
