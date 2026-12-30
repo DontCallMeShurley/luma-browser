@@ -228,6 +228,15 @@ def check_folder_groups(page, tabs, confirm, folder, stars):
         expected.append([title, [t["id"] for t in tabs[-size:]]])
         assert groups() == expected
 
+    # A menu opened between append and grouping must not target the remaining subset.
+    message = append()
+    page.locator(f'#tabs [data-tab="{tabs[1]["id"]}"]').press("Shift+F10")
+    stale = page.locator("#tabContext [data-action=groupUngroupedTabs]").element_handle()
+    deliver(page, dict(message, name="Reading"))
+    stale.evaluate("button => button.click()")
+    expect(page.locator("#panel")).to_be_hidden()
+    assert groups() == expected + [["Reading", [t["id"] for t in tabs[-size:]]]]
+
 
 def exercise(page):
     tabs = fixture(5)

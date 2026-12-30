@@ -79,6 +79,18 @@ def exercise(page, host):
         for r in rows:
             assert r["size"] == len(visible) and r["pos"] == visible.index(r["id"]) + 1
             assert r["marked"] == (r["id"] in marked)
+        # Exhaust every anchor on small strips. One hidden target blocks the whole command.
+        if len(tabs) <= 128:
+            choices = page.evaluate("""() => state.tabs.map((tab, i) =>
+              ["closeOthers", "closeRight"].map(cmd =>
+                [canCloseTabs(i, cmd === "closeRight"), tabTargets(cmd, tab.id)]))""")
+            for i, options in enumerate(choices):
+                for right, (enabled, targets) in enumerate(options):
+                    expected = [t["id"] for j, t in enumerate(tabs)
+                                if not t["pinned"] and (j > i if right else j != i)]
+                    if omitted.intersection(expected):
+                        expected = []
+                    assert enabled is bool(expected) and targets == expected, (i, right, targets, expected)
         assert not commands(page), "Group operation reached the host"
 
     def button(row, size, expanded):
@@ -184,6 +196,9 @@ def exercise(page, host):
     expect(tab(a)).to_have_attribute("data-group", group)
     context(a, "tabGroup")
     page.locator("#deleteGroup").click()
+    active = tabs[-1]
+    publish("selection")
+    check()
 
     # One large range takes the strip from 5,000 virtualized tabs down to two.
     tabs = fixture(5000)

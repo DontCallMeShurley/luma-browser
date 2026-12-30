@@ -2575,6 +2575,8 @@ function groupOpenedFolder({first, count, name}, start) {
   const group = {id:nextGroupId++, name:title, color:"blue", members:new Set()};
   tabGroups.set(group.id, group);
   for (let i = start; i < state.tabs.length; i++) assignTabGroup(state.tabs[i].id, group);
+  // A tab menu can open between the append and this group reply.
+  invalidateGroupAll();
   refreshGroups();
 }
 function confirmFolder(folder, count, revision) {
@@ -3599,6 +3601,10 @@ function confirmUnloadBackground(id, markedOnly = false, group = null, origin = 
 }
 function ungroupedTab(tab) {
   return !tab.pinned && !groupedTabs.has(tab.id);
+}
+function invalidateGroupAll() {
+  const menu = panel === "context" && $("#tabContext");
+  if (menu) menu.canGroupAll = false;
 }
 function groupTargets(origin) {
   const ids = new Set();
@@ -5415,10 +5421,7 @@ function receive(m) {
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
     if (m.kind === "state" && groupedTabs.size) reconcileGroups();
     // Only defer the snapshot while membership and strip order are stable.
-    if (panel === "context" && !selection && !update && !activate) {
-      const menu = $("#tabContext");
-      if (menu) menu.canGroupAll = false;
-    }
+    if (!selection && !update && !activate) invalidateGroupAll();
     if (panel === "tabGroup" && !$("#tabGroupEditor").isCurrent(m)) {
       hide();
       notify(tr("Open tabs changed. Try again."));
