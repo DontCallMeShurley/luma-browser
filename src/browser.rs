@@ -627,24 +627,35 @@ fn window_mode_deltas_require_a_snapshot_and_follow_every_regular_sync() {
 enum Reservation {
     Typing(u64),
     Next(u64),
+    // Queuing background links consumed the reserved ID without consuming
+    // the controller. Retain its original callback, owner and expiry.
+    Queued(u64),
 }
 
 impl Reservation {
     fn id(self) -> u64 {
         match self {
-            Self::Typing(id) | Self::Next(id) => id,
+            Self::Typing(id) | Self::Next(id) | Self::Queued(id) => id,
         }
     }
 
     fn enabled(self, db: &Library) -> bool {
         match self {
             Self::Typing(_) => db.prepare_new_tabs,
-            Self::Next(_) => db.prepare_next_view,
+            Self::Next(_) | Self::Queued(_) => db.prepare_next_view,
         }
     }
 
     fn consumed(self, active: u64, seq: u64) -> bool {
-        self.id() != active && self.id() <= seq
+        !matches!(self, Self::Queued(_)) && self.id() != active && self.id() <= seq
+    }
+
+    fn queued(self, first: u64) -> Self {
+        if self == Self::Next(first) {
+            Self::Queued(first)
+        } else {
+            self
+        }
     }
 
     // A suspended page may also be a restore or a selection of an old tab.
@@ -661,7 +672,11 @@ impl Reservation {
     fn for_wake(self, db: &Library, mode: SyncMode, tab: &Tab, seq: u64) -> bool {
         db.prepare_next_view
             && matches!(mode, SyncMode::Activate { id, .. } if id == tab.id)
-            && matches!(self, Self::Next(id) if seq.checked_add(1) == Some(id))
+            && match self {
+                Self::Next(id) => seq.checked_add(1) == Some(id),
+                Self::Queued(id) => id <= seq,
+                Self::Typing(_) => false,
+            }
             && tab.id <= seq
             && tab.suspended()
             && tab.pending_controller.is_none()
@@ -689,18 +704,20 @@ impl Reservation {
 
 #[derive(Default)]
 struct NextViewTrial {
-    ready: usize,
-    pending: usize,
-    miss: usize,
+    outcomes: Vec<&'static str>,
 }
 
 impl NextViewTrial {
     fn record(&mut self, claim: &Option<BlankClaim>) {
-        match claim {
-            Some(BlankClaim::Ready(_)) => self.ready += 1,
-            Some(BlankClaim::Pending(_)) => self.pending += 1,
-            None => self.miss += 1,
-        }
+        self.outcomes.push(match claim {
+            Some(BlankClaim::Ready(_)) => "ready",
+            Some(BlankClaim::Pending(_)) => "pending",
+            None => "miss",
+        });
+    }
+
+    fn count(&self, outcome: &str) -> usize {
+        self.outcomes.iter().filter(|s| **s == outcome).count()
     }
 }
 
@@ -761,6 +778,19 @@ fn selecting_a_sleeper_can_use_only_the_unused_next_reservation() {
     assert!(!slot.for_wake(&db, select, &tab, 8));
     assert!(!slot.for_wake(&db, select, &tab, 6));
     assert!(!slot.for_wake(&db, select, &tab, u64::MAX));
+    let queued = slot.queued(8);
+    assert!(queued == Reservation::Queued(8));
+    assert!(queued.queued(9) == queued);
+    assert!(slot.queued(9) == slot);
+    assert!(Reservation::Typing(8).queued(8) == Reservation::Typing(8));
+    assert!(!queued.consumed(4, 12));
+    assert!(queued.for_wake(&db, select, &tab, 12));
+    assert!(!queued.for_wake(&db, select, &tab, 7));
+    assert!(!queued.keep(&Tab::new(8), true, 4, 8));
+    db.prepare_next_view = false;
+    assert!(!queued.enabled(&db));
+    assert!(!queued.for_wake(&db, select, &tab, 12));
+    db.prepare_next_view = true;
     for mode in [
         SyncMode::Full,
         SyncMode::Remove { index: 2, id: 5 },
@@ -1261,6 +1291,12 @@ impl Browser {
             self.blank = None;
         }
     }
+    fn queued_background(&mut self, first: u64) {
+        if let Some((slot, _)) = &mut self.blank {
+            *slot = slot.queued(first);
+        }
+        self.release_unused_blank();
+    }
     unsafe fn reserve_blank(&mut self, slot: Reservation) {
         if self
             .blank
@@ -1557,9 +1593,14 @@ impl Browser {
         let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
         if stage == "restored" {
             if let Some(trial) = &self.next_view_trial {
+                let mut receipt = json!({"enabled":true,"ready":trial.count("ready"),
+                    "pending":trial.count("pending"),"miss":trial.count("miss")});
+                if self.wake_test {
+                    receipt["outcomes"] = json!(trial.outcomes);
+                }
                 serde_json::to_writer(
                     fs::File::create_new(self.dir.join("benchmark-next-view.json"))?,
-                    &json!({"enabled":true,"ready":trial.ready,"pending":trial.pending,"miss":trial.miss}),
+                    &receipt,
                 )?;
             }
         }
@@ -1857,6 +1898,7 @@ impl Browser {
                     "source":slot.map(|owner| match owner {
                         Reservation::Next(_) => "next",
                         Reservation::Typing(_) => "typing",
+                        Reservation::Queued(_) => "queued",
                     }),
                     "nextEnabled":self.db.prepare_next_view,
                     "view":self.active().view.is_some(),"busy":self.active().busy}));
@@ -2401,7 +2443,7 @@ impl Browser {
                     tab.resumable = session::eligible(&url, self.test_origin.as_deref());
                     tab.url = url;
                     self.tabs.push(tab);
-                    self.release_unused_blank();
+                    self.queued_background(self.seq);
                     self.sync_with(SyncMode::Insert(index));
                 }
             }
@@ -2434,7 +2476,7 @@ impl Browser {
                 }
                 let mode = SyncMode::Append { index, background };
                 if background {
-                    self.release_unused_blank();
+                    self.queued_background(first);
                     self.sync_with(mode);
                 } else {
                     self.choose_with(first, true, mode);

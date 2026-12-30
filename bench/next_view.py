@@ -34,8 +34,8 @@ METHOD = (
 WAKE_METHOD = (
     "Queue seven background links before the one-page memory readings. The native checkpoint "
     "requires seven sleeping tabs without controllers. Select them in order after the hold. "
-    "The first selection has no spare. Later selections can reuse a completed blank, never "
-    "a pending one. Private working set counts resident private pages per process tree. "
+    "The original blank can stay ready through queuing. Each selection can reuse a completed "
+    "blank, never a pending one. Private working set counts resident private pages per process tree. "
     "The last restoration is outside the timed selections. "
 ) + METHOD.replace("--benchmark-next-view", "--benchmark-wake-warm instead of --benchmark-wake")
 
@@ -67,11 +67,14 @@ def metrics(row, enabled, *, wake=False):
     require(("next_view" in row) == enabled, "Wrong trial mode")
     if enabled:
         receipt = row["next_view"]
-        require(isinstance(receipt, dict) and set(receipt) == {"enabled", *CLAIMS} and
+        fields = {"enabled", *CLAIMS} | ({"outcomes"} if wake else set())
+        require(isinstance(receipt, dict) and set(receipt) == fields and
                 receipt["enabled"] is True and all(type(receipt[k]) is int and receipt[k] >= 0 for k in CLAIMS)
                 and sum(receipt[k] for k in CLAIMS) == 7, "Invalid next-view receipt")
         if wake:
-            require(receipt["pending"] == 0 and receipt["miss"] >= 1, "Invalid wake claims")
+            outcomes = receipt["outcomes"]
+            require(isinstance(outcomes, list) and len(outcomes) == 7 and receipt["pending"] == 0
+                    and all(receipt[k] == outcomes.count(k) for k in CLAIMS), "Invalid wake claims")
     if wake:
         ids = row["queued_ids"]
         require(isinstance(ids, list) and len(ids) == 8 and all(type(i) is int and 0 < i < 2**53 for i in ids)
@@ -105,6 +108,12 @@ def metrics(row, enabled, *, wake=False):
                   before_get_ms=median(before), after_get_ms=median(after),
                   controller_ms=median(t["controller"] - t["request"] for t in phases),
                   navigation_ms=median(t["complete"] - t["navigate"] for t in phases))
+    if wake:
+        require(phases[0]["request"] > row["one"]["elapsed_ms"][-1] and phases[-1]["complete"] < 39000
+                and all(t["navigate"] - t["request"] <= limit + 1 for t, limit in zip(phases, before)),
+                "Controller work outside the selection interval")
+        values["first_ms"] = steps[0]
+        values["remaining_ms"] = median(steps[1:])
     counters = (*METRICS, "private_working_set_bytes") if wake else METRICS
     for stage in STAGES:
         sample = row[stage]
@@ -170,7 +179,7 @@ def validate(report, binary_sha256, *, wake=False):
             require(matches(report[key], expected), f"Incorrect next-view {key}")
         require(all(type(n) is int for n in report["claims"].values()), "Invalid next-view totals")
         return computed["summary"]
-    except (KeyError, TypeError, IndexError, OverflowError) as exc:
+    except (KeyError, TypeError, IndexError, OverflowError, AttributeError) as exc:
         raise ValueError("Malformed next-view report") from exc
 
 

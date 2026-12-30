@@ -635,6 +635,14 @@ async function checkNextView(wait, url) {
     send("testPreparation");
     return false;
   });
+  const later = url + "still-asleep";
+  send("openBackground", {id:armed.reserved, url:later});
+  await wait("keep the same spare across a background insertion", () =>
+    state.active === armed.reserved && state.tabs.length === count + 4 &&
+    state.tabs.at(-1).url === later && state.tabs.at(-1).sleeping);
+  const queuedId = state.tabs.at(-1).id, retained = await status("keep spare without requesting a page", true);
+  if (retained.source !== "queued" || !retained.ready || retained.reserved !== queuedId)
+    throw Error("Lost the prepared view on background insertion");
   if (!state.tabs.find(t => t.id === sleeper)?.sleeping || db.history.some(link => link.url === queued))
     throw Error("Loaded a queued page before selection");
   wakingTab = spareWake = 0;
@@ -644,12 +652,12 @@ async function checkNextView(wait, url) {
   await wait("reuse a completed spare when selecting a sleeping tab", () =>
     spareWake === sleeper && wakingTab === sleeper && state.active === sleeper && !current().busy &&
     !current().sleeping && current().title === "Luma First" && current().url === queued &&
-    db.history[0]?.url === queued && state.tabs.length === count + 3);
+    db.history[0]?.url === queued && state.tabs.length === count + 4 && state.tabs.at(-1).sleeping);
   await toggle(false);
   const off = await status("disable next views", false);
   if (off.pending || off.reserved || off.source) throw Error("Kept spare after disabling");
   send("select", {id:original});
-  for (const id of [first, armed.reserved, sleeper]) send("close", {id});
+  for (const id of [first, armed.reserved, sleeper, queuedId]) send("close", {id});
   await wait("restore original after preparation", () => state.active === original && state.tabs.length === count);
 }
 async function checkWindowSize(wait, home) {

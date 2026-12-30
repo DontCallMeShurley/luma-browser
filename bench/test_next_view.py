@@ -44,8 +44,11 @@ def report(wake_test=False):
             row["queued_ids"] = list(range(1, 9))
             for stage in ("one", "eight", "after"):
                 row[stage]["private_working_set_bytes"] = [80, 75, 70]
+            for t in row["native_tab_phases_ms"]:
+                for phase in t:
+                    t[phase] += 2000
             if next_view:
-                row["next_view"].update(pending=0, ready=6)
+                row["next_view"].update(pending=0, ready=6, outcomes=["miss"] + ["ready"] * 6)
         return row
 
     with patch.dict(sys.modules, {"memory": SimpleNamespace(run=run)}), patch("builtins.print"):
@@ -101,7 +104,10 @@ class NextViewTest(unittest.TestCase):
             validate(self.data, self.digest, wake=True)
         for path, value in [(("queued_ids", 1), 1), (("queued_ids", 0), True),
                             (("next_view",), dict(enabled=True, pending=1, ready=5, miss=1)),
-                            (("next_view",), dict(enabled=True, pending=0, ready=7, miss=0)),
+                            (("next_view", "outcomes", 2), "pending"),
+                            (("next_view", "outcomes", 0), "ready"),
+                            (("native_tab_phases_ms", 0, "request"), 100),
+                            (("native_tab_phases_ms", 1, "navigate"), 2013),
                             (("eight", "private_working_set_bytes"), [555, 75, 70])]:
             data = deepcopy(wake)
             parent = data["samples"][1]
