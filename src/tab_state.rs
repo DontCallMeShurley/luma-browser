@@ -27,6 +27,11 @@ fn rows<S: Serializer, T: Describe>(tabs: &[T], out: S) -> Result<S::Ok, S::Erro
 pub enum SyncMode {
     Full,
     Selection,
+    /// An existing sleeper became the active loading row without a reorder.
+    Activate {
+        index: usize,
+        id: u64,
+    },
     /// One existing row changed. The active ID and tab order must be unchanged.
     Update(usize),
     /// One new unpinned tab in the final order.
@@ -50,7 +55,14 @@ pub enum SyncMode {
 
 impl SyncMode {
     /// Decide before a cold selection creates a view or changes the busy flag.
-    pub fn for_target(self, home: bool, loaded: bool, busy: bool) -> Self {
+    /// Only a different tab can supply a wake index and ID.
+    pub fn for_target(
+        self,
+        home: bool,
+        loaded: bool,
+        busy: bool,
+        wake: Option<(usize, u64)>,
+    ) -> Self {
         match self {
             // Insertion and navigation in the active tab send the resulting
             // row, including any change to Home, loading or sleeping state.
@@ -60,6 +72,10 @@ impl SyncMode {
                 background: false, ..
             } if !home && !loaded && !busy => self,
             Self::Selection | Self::Remove { .. } if home || (loaded && !busy) => self,
+            Self::Selection if !home && !loaded && !busy => match wake {
+                Some((index, id)) => Self::Activate { index, id },
+                None => Self::Full,
+            },
             _ => Self::Full,
         }
     }
@@ -79,6 +95,11 @@ pub enum Payload<'a, T> {
     },
     Selection {
         revision: u64,
+    },
+    TabActivated {
+        revision: u64,
+        index: usize,
+        tab: Summary<'a>,
     },
     TabInserted {
         revision: u64,
@@ -133,6 +154,28 @@ impl TabRevision {
         self.0.set(next);
         // The initial state and rollover must always establish a full base.
         match mode {
+            SyncMode::Activate { index, id }
+                if next != 1 && tabs.len() > 1 && index < tabs.len() =>
+            {
+                let tab = tabs[index].describe();
+                if (1..(1u64 << 53)).contains(&id)
+                    && tab.id == id
+                    && tab.busy
+                    && !tab.sleeping
+                    && !tab.url.is_empty()
+                {
+                    Payload::TabActivated {
+                        revision: next,
+                        index,
+                        tab,
+                    }
+                } else {
+                    Payload::State {
+                        revision: next,
+                        tabs,
+                    }
+                }
+            }
             SyncMode::Update(index) if next != 1 && index < tabs.len() => Payload::TabUpdated {
                 revision: next,
                 index,
@@ -428,17 +471,101 @@ mod tests {
     }
 
     #[test]
-    fn active_navigation_can_send_a_busy_row_while_switching_tabs_requires_a_snapshot() {
+    fn active_navigation_can_send_a_busy_row_without_a_wake_target() {
         for (loaded, busy) in [(false, false), (false, true), (true, true)] {
             assert!(matches!(
-                SyncMode::Update(3).for_target(false, loaded, busy),
+                SyncMode::Update(3).for_target(false, loaded, busy, None),
                 SyncMode::Update(3)
             ));
             assert!(matches!(
-                SyncMode::Selection.for_target(false, loaded, busy),
+                SyncMode::Selection.for_target(false, loaded, busy, None),
                 SyncMode::Full
             ));
         }
+    }
+
+    #[test]
+    fn waking_the_last_of_five_thousand_tabs_reads_exactly_one_row() {
+        struct Row {
+            item: Example,
+            waking: bool,
+            reads: Cell<usize>,
+        }
+        impl Describe for Row {
+            fn describe(&self) -> Summary<'_> {
+                self.reads.set(self.reads.get() + 1);
+                let mut row = self.item.describe();
+                if self.waking {
+                    row.sleeping = false;
+                    row.busy = true;
+                }
+                row
+            }
+        }
+        let mut tabs: Vec<_> = fixture(5000)
+            .into_iter()
+            .map(|item| Row {
+                item,
+                waking: false,
+                reads: Cell::new(0),
+            })
+            .collect();
+        let revision = TabRevision::default();
+        let full = serde_json::to_string(&revision.payload(SyncMode::Full, &tabs)).unwrap();
+        let index = tabs.len() - 1;
+        let mut tab = serde_json::to_value(tabs[index].describe()).unwrap();
+        assert_eq!(tab["sleeping"], true);
+        assert_eq!(tab["busy"], false);
+        let mode = SyncMode::Selection.for_target(false, false, false, Some((index, 5000)));
+        tabs[index].waking = true;
+        for row in &tabs {
+            row.reads.set(0);
+        }
+        let wire = serde_json::to_string(&revision.payload(mode, &tabs)).unwrap();
+        tab["sleeping"] = json!(false);
+        tab["busy"] = json!(true);
+        assert_eq!(
+            serde_json::from_str::<Value>(&wire).unwrap(),
+            json!({"kind":"tabActivated","revision":2,"index":index,"tab":tab})
+        );
+        assert!(wire.len() < 1024 && wire.len() * 100 < full.len());
+        assert_eq!(tabs[index].reads.get(), 1);
+        assert_eq!(tabs.iter().map(|row| row.reads.get()).sum::<usize>(), 1);
+        assert_eq!(
+            serde_json::to_value(revision.payload(SyncMode::Selection, &tabs)).unwrap(),
+            json!({"kind":"selection","revision":2})
+        );
+    }
+
+    #[test]
+    fn activation_needs_an_unchanged_slot_a_sleeping_target_and_a_valid_base() {
+        let mut tabs = fixture(3);
+        let revision = TabRevision::default();
+        let activate =
+            |index, id| SyncMode::Selection.for_target(false, false, false, Some((index, id)));
+        let send =
+            |mode, tabs: &[Example]| serde_json::to_value(revision.payload(mode, tabs)).unwrap();
+        let wake = activate(1, 2);
+        assert_eq!(send(wake, &tabs)["kind"], "state");
+        for mode in [
+            activate(1, 3),
+            activate(1, 0),
+            activate(0, 1),
+            activate(2, 3),
+            activate(usize::MAX, 2),
+            SyncMode::Selection.for_target(false, true, true, Some((1, 2))),
+            SyncMode::Selection.for_target(false, false, true, Some((1, 2))),
+            SyncMode::Full.for_target(false, false, false, Some((1, 2))),
+        ] {
+            assert_eq!(send(mode, &tabs)["kind"], "state");
+        }
+        assert_eq!(send(activate(0, 2), &tabs[1..2])["kind"], "state");
+        revision.0.set((1 << 53) - 1);
+        let reset = send(wake, &tabs);
+        assert_eq!(reset["kind"], "state");
+        assert_eq!(reset["revision"], 1);
+        tabs[1].url.clear();
+        assert_eq!(send(wake, &tabs)["kind"], "state");
     }
 
     #[test]
@@ -452,7 +579,7 @@ mod tests {
         let mut row = tabs.remove(1);
         for index in [1, 127, 128, 4999] {
             tabs.insert(index, row);
-            let inserted = SyncMode::Insert(index).for_target(false, false, false);
+            let inserted = SyncMode::Insert(index).for_target(false, false, false, None);
             let added = update(inserted, &tabs);
             assert_eq!(added["kind"], "tabInserted");
             assert_eq!(added["index"], index);
@@ -490,7 +617,10 @@ mod tests {
             (false, true, false, "tabRemoved"),
         ] {
             assert_eq!(
-                update(remove.for_target(home, loaded, busy), &tabs[1..])["kind"],
+                update(
+                    remove.for_target(home, loaded, busy, Some((0, 2))),
+                    &tabs[1..]
+                )["kind"],
                 kind
             );
         }

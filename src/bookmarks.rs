@@ -323,6 +323,44 @@ pub fn open_folder(
         .collect()
 }
 
+/// Send only after a successful open and its state update. The shell can
+/// identify the exact new rows even when the folder holds duplicate URLs.
+pub fn opened_group(message: &Value, first: u64, last: u64) -> Option<Value> {
+    if !message.get("groupTabs")?.as_bool()? || first == 0 {
+        return None;
+    }
+    let count = last.checked_sub(first)?.checked_add(1)?;
+    if message["count"].as_u64()? != count {
+        return None;
+    }
+    let name = message["folder"]["folders"].as_array()?.last()?.as_str()?;
+    let name: String = name
+        .trim()
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(40)
+        .collect();
+    Some(serde_json::json!({"kind":"folderGroup", "first":first, "count":count, "name":name}))
+}
+
+#[test]
+fn folder_group_identifies_only_the_accepted_batch() {
+    let mut req = serde_json::json!({"count":2,"folder":{"folders":["Work"," Notes & links "]}});
+    assert_eq!(opened_group(&req, 11, 12), None);
+    req["groupTabs"] = serde_json::json!(true);
+    assert_eq!(
+        opened_group(&req, 11, 12),
+        Some(serde_json::json!({
+            "kind":"folderGroup","first":11,"count":2,"name":"Notes & links"
+        }))
+    );
+    for (first, last) in [(1, 0), (0, 1), (11, 11), (11, 13)] {
+        assert_eq!(opened_group(&req, first, last), None);
+    }
+    req["folder"]["folders"][1] = Value::String("a\n".repeat(80));
+    assert_eq!(opened_group(&req, 11, 12).unwrap()["name"], "a".repeat(40));
+}
+
 fn destination(stars: &[Link], target: &Value) -> Result<Folder, &'static str> {
     if let Some(name) = target.as_str() {
         return Ok(Folder {

@@ -164,7 +164,7 @@ mod tab_tests {
         let revision = TabRevision::default();
         let update = |rows: &[Tab]| {
             let tab = &rows[1];
-            let mode = SyncMode::Update(1).for_target(tab.home, tab.view.is_some(), tab.busy);
+            let mode = SyncMode::Update(1).for_target(tab.home, tab.view.is_some(), tab.busy, None);
             serde_json::to_value(revision.payload(mode, rows)).unwrap()
         };
         assert_eq!(update(&tabs)["kind"], "state");
@@ -185,6 +185,39 @@ mod tab_tests {
         assert_eq!(tabs[1].url, address);
         tabs[1].home = false;
         assert_eq!(update(&tabs)["tab"], submitted["tab"]);
+    }
+
+    #[test]
+    fn waking_a_windows_tab_preserves_metadata_until_the_controller_reports_changes() {
+        let mut sleeper = Tab::opening(7, Some("https://example.org/saved".into())).unwrap();
+        sleeper.title = "Saved page".into();
+        sleeper.icon = "stored icon".into();
+        sleeper.muted = true;
+        sleeper.pinned = true;
+        let mut tabs = [sleeper, Tab::new(9)];
+        let revision = TabRevision::default();
+        let base = serde_json::to_value(revision.payload(SyncMode::Full, &tabs)).unwrap();
+        let row = &mut tabs[0];
+        assert!(row.suspended());
+        let mode = SyncMode::Selection.for_target(
+            row.home,
+            row.view.is_some(),
+            row.busy,
+            Some((0, row.id)),
+        );
+        row.busy = true;
+        let mut expected = base["tabs"][0].clone();
+        expected["busy"] = json!(true);
+        expected["sleeping"] = json!(false);
+        assert_eq!(
+            serde_json::to_value(revision.payload(mode, &tabs)).unwrap(),
+            json!({"kind":"tabActivated","revision":2,"index":0,"tab":expected})
+        );
+        assert!(tabs[0].restore_mute(|| false));
+        let corrected = serde_json::to_value(revision.payload(SyncMode::Update(0), &tabs)).unwrap();
+        assert_eq!(corrected["kind"], "tabUpdated");
+        assert_eq!(corrected["revision"], 3);
+        assert_eq!(corrected["tab"]["mute"], false);
     }
 
     #[test]
@@ -1042,7 +1075,8 @@ impl Browser {
         if !opening && !keep {
             self.blank = None;
         }
-        let mode = mode.for_target(target.home, target.view.is_some(), target.busy);
+        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
+        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
@@ -2087,6 +2121,9 @@ impl Browser {
                     self.sync_with(mode);
                 } else {
                     self.choose_with(first, true, mode);
+                }
+                if let Some(group) = crate::bookmarks::opened_group(&m, first, self.seq) {
+                    self.tell(group);
                 }
             }
             "chooseBookmarkFile"

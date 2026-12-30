@@ -4,7 +4,7 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
-let warmSelection = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
+let warmSelection = 0, wakingTab = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
 
 function receiveCheck(m) {
   if ((m.kind === "state" || m.kind === "tabInserted") && opening && state.tabs.length === opening.size && !opening.first)
@@ -15,6 +15,9 @@ function receiveCheck(m) {
       state.revision === m.revision && current().id === m.tab.id && current().title === m.tab.title &&
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === m.tab.url)
     completedRow = m.tab.id;
+  if (m.kind === "tabActivated" && state.revision === m.revision && state.active === m.active &&
+      current().id === m.tab.id && current().busy && !current().sleeping && addr.value === m.tab.url &&
+      tabNodes.get(m.active)?.getAttribute("aria-selected") === "true") wakingTab = m.active;
   if (m.kind === "selection" && state.active === m.active && state.revision === m.revision &&
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === current().url)
     warmSelection = m.active;
@@ -291,13 +294,18 @@ async function checkBookmarkEdits(wait, url) {
   $("#openFolder").click();
   if ($("#folderCount").textContent !== "2" || document.activeElement !== $("#panel .actions [data-action=hide]"))
     throw Error("Confirm opening the saved folder");
-  if ($("#folderBackground").checked) throw Error("Unexpected background default");
+  if ($("#folderBackground").checked || $("#folderGroup").checked) throw Error("Unexpected folder defaults");
+  $("#folderGroup").click();
   $("#folderBackground").click();
   $("#confirmFolder").click();
   await wait("open a folder without loading pages or switching tabs", () =>
     !panel && state.tabs.length === before + 2 && state.active === original && current().url === url &&
     state.tabs[before].url === url + "second" && state.tabs[before + 1].url === url &&
     state.tabs.slice(before).every(tab => tab.sleeping && !tab.busy && !tab.pinned));
+  await wait("open both pages in one named group", () =>
+    groupedTabs.get(state.tabs[before].id)?.name === "Reading list" &&
+    groupedTabs.get(state.tabs[before].id) === groupedTabs.get(state.tabs[before + 1].id) &&
+    groupedTabs.get(state.tabs[before].id).members.size === 2 && state.active === original);
   action("closeRight", priorIds.at(-1));
   $("#confirmTabs").click();
   await wait("close just the background folder", () => state.active === original &&
@@ -306,7 +314,7 @@ async function checkBookmarkEdits(wait, url) {
   $("#chooseFolder").click();
   $("#folderChoice").value = renamed.value;
   $("#openFolder").click();
-  if ($("#folderBackground").checked) throw Error("Background option did not reset");
+  if ($("#folderBackground").checked || $("#folderGroup").checked) throw Error("Folder options did not reset");
   $("#confirmFolder").click();
   await wait("open folder in order with the second page asleep", () => state.tabs.length === before + 2 &&
     state.tabs[before].id === state.active && current().url === url + "second" &&
@@ -488,7 +496,9 @@ async function checkBackgroundLink(wait, origin) {
     await wait("no added Windows page controller before selection", () =>
       sessionStatus?.views === count && unvisited());
   }
+  wakingTab = 0;
   send("select", {id:added});
+  await wait("activate only the selected sleeping row", () => wakingTab === added);
   await wait("load a background link on selection", () =>
     state.active === added && !current().busy && !current().sleeping && current().title === "Luma First" &&
     current().url === url && db.history[0]?.url === url);

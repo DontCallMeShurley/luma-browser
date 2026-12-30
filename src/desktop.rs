@@ -467,13 +467,14 @@ impl App {
     }
     fn select_with(&mut self, id: u64, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
+        let wake = (self.active != id).then_some((i, id));
         // Selection also dismisses menus after a restore, explicit load or Home.
         self.page_history.clear();
         self.active = id;
         self.panel = None;
         tell(json!({"kind":"dismiss"}));
         let tab = &mut self.tabs[i];
-        let mode = mode.for_target(tab.home, tab.loaded, tab.busy);
+        let mode = mode.for_target(tab.home, tab.loaded, tab.busy, wake);
         if !tab.home && !tab.loaded {
             tab.busy = true;
             tab.loaded = true;
@@ -964,11 +965,15 @@ impl App {
                     index: n,
                     background,
                 };
-                return if background {
+                if background {
                     self.sync_with(mode)
                 } else {
                     self.select_with(first, mode)
-                };
+                }
+                if let Some(group) = crate::bookmarks::opened_group(&m, first, self.seq) {
+                    tell(group);
+                }
+                return;
             }
             "chooseBookmarkFile"
             | "confirmBookmarkImport"
@@ -2079,8 +2084,24 @@ mod tests {
         assert_eq!(app.revision.get(), 0);
     }
 
+    fn assert_activation(update: &Value, previous: &Value, revision: u64, index: usize) {
+        assert_eq!(previous["sleeping"], true);
+        assert_eq!(previous["busy"], false);
+        let mut expected = previous.clone();
+        expected["sleeping"] = json!(false);
+        expected["busy"] = json!(true);
+        assert_eq!(update["kind"], "tabActivated");
+        assert_eq!(update["revision"], revision);
+        assert_eq!(update["index"], index);
+        assert_eq!(update["active"], previous["id"]);
+        assert_eq!(update["home"], false);
+        assert_eq!(update["back"], true);
+        assert_eq!(update["tab"], expected);
+        assert!(update.get("tabs").is_none());
+    }
+
     #[test]
-    fn startup_and_cold_selection_send_full_rows_once() {
+    fn startup_restores_full_rows_then_cold_selection_only_sends_the_activated_row() {
         let dir = crate::profile::tests::Temp::new();
         let mut app = App::new(dir.0.clone(), Library::default(), false);
         let ready = messages(|| app.command(json!({"cmd":"ready"})));
@@ -2103,10 +2124,7 @@ mod tests {
         let wake = messages(|| app.command(json!({"cmd":"next"})));
         assert_eq!(wake.len(), 2);
         assert_eq!(wake[0]["kind"], "dismiss");
-        assert_eq!(wake[1]["kind"], "state");
-        assert_eq!(wake[1]["revision"], 3);
-        assert_eq!(wake[1]["tabs"][1]["sleeping"], false);
-        assert_eq!(wake[1]["tabs"][1]["busy"], true);
+        assert_activation(&wake[1], &restored[1]["tabs"][1], 3, 1);
         let home = messages(|| app.command(json!({"cmd":"prev"})));
         assert_eq!(home[1]["kind"], "selection");
         assert_eq!(home[1]["revision"], 3);
@@ -2115,6 +2133,29 @@ mod tests {
         let pending = messages(|| app.command(json!({"cmd":"number","id":1})));
         assert_eq!(pending[1]["kind"], "state");
         assert_eq!(pending[1]["revision"], 4);
+    }
+
+    #[test]
+    fn waking_a_muted_pinned_tab_keeps_its_row_and_the_next_sync_is_authoritative() {
+        let mut app = background_tabs();
+        app.ready = true;
+        app.tabs[0].loaded = false;
+        app.tabs[0].muted = true;
+        app.tabs[0].forward = false;
+        app.tabs[0].resume_zoom = Some(1.25);
+        let base = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+        let activated = one_tab_update(&mut app, json!({"cmd":"number","id":0}));
+        assert_activation(&activated, &base["tabs"][0], 2, 0);
+        assert_eq!(activated["tab"]["mute"], true);
+        assert_eq!(activated["tab"]["pinned"], true);
+        assert_eq!(activated["forward"], false);
+        assert_eq!(activated["zoom"], 125);
+        let recovery = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+        assert_eq!(recovery["kind"], "state");
+        assert_eq!(recovery["revision"], 3);
+        assert_eq!(recovery["active"], 1);
+        assert_eq!(recovery["tabs"][0], activated["tab"]);
+        assert_eq!(recovery["tabs"][1], base["tabs"][1]);
     }
 
     #[test]
@@ -2543,9 +2584,7 @@ mod tests {
                     json!(["focus", 6, ""])
                 ]
             );
-            assert_eq!(wake[1]["kind"], "state");
-            assert_eq!(wake[1]["active"], 6);
-            assert_eq!(wake[1]["tabs"][5]["sleeping"], false);
+            assert_activation(&wake[1], &sent[0]["tab"], 3, 5);
             assert!(app.current().loaded && app.current().busy);
             assert!(app.db.history.is_empty());
         }
@@ -3160,9 +3199,7 @@ mod tests {
                     json!(["focus", 7, ""])
                 ]
             );
-            assert_eq!(wake[1]["kind"], "state");
-            assert_eq!(wake[1]["revision"], 3);
-            assert_eq!(wake[1]["active"], 7);
+            assert_activation(&wake[1], &delta["added"][1], 3, 6);
             assert!(!app.tabs[5].loaded && app.tabs[6].loaded && !app.tabs[7].loaded);
             assert!(app.db.history.is_empty());
         }

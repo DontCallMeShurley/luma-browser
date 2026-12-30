@@ -150,7 +150,7 @@ jobs:
   bookmarks:
     name: Check desktop controls and measure history and bookmark updates
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 22
     # Playwright Python 1.58.0 on Ubuntu 24.04 includes matching browser builds.
     container:
       image: mcr.microsoft.com/playwright/python@sha256:678457c4c323b981d8b4befc57b95366bb1bb6aa30057b1269f6b171e8d9975a
@@ -225,6 +225,8 @@ jobs:
         run: python -B bench/scope_edits.py --pairs 6 --output scope-edits.json
       - name: Compare maximize and restore button updates in the Windows shell
         run: python -B bench/window_mode.py --pairs 6 --output window-mode.json
+      - name: Compare six sleeping tab selections with full and compact messages
+        run: python -B bench/tab_wake.py --pairs 6 --output tab-wake.json
       - name: Compare opening bookmark folders in the background
         run: python -B bench/folder_batch.py --pairs 6 --output folder-batch.json
       - name: Compare switching tabs with nine groups open or collapsed
@@ -272,6 +274,7 @@ jobs:
             scope-edits.json
             window-mode.json
             folder-batch.json
+            tab-wake.json
             group-switch.json
             recent-filter.json
             large-tabs.json

@@ -865,15 +865,17 @@ function renderStrip(reveal = -1) {
 function refreshTabs(selection, change) {
   if (dragging) return;
   const active = state.active, append = change?.kind === "tabsAppended";
+  const activating = change?.kind === "tabActivated";
   let tabs = state.tabs, positions;
   if (collapsedGroups.size) {
     const group = groupedTabs.get(active);
     const expanded = group && (strip.active !== active || hiddenMember(active)) && collapsedGroups.delete(group.id);
-    if ((selection || append) && !expanded && strip.positions && strip.source === tabs) {
-      // Existing visible positions survive a selection or an append. Fresh
-      // IDs cannot belong to a collapsed group, so each new tab is visible.
+    if ((selection || activating || append) && !expanded && strip.positions && strip.source === tabs) {
+      // With other groups collapsed the visible rows are a separate array.
+      // Keep its positions and replace just the waking row, or append fresh IDs.
       tabs = strip.tabs;
       positions = strip.positions;
+      if (activating) tabs[positions.get(active)] = change.tab;
       if (append) for (const tab of change.added) {
         positions.set(tab.id, tabs.length);
         tabs.push(tab);
@@ -910,9 +912,9 @@ function refreshTabs(selection, change) {
     if (source.contains(focus)) focus.focus({preventScroll:true});
     return moved;
   }
-  // A warm switch preserves every row and its position on a short strip.
+  // Selecting or waking a tab preserves positions on a short strip.
   // Long strips also move the window of rendered tabs when selection changes.
-  if (selection && !windowed && strip?.tabs === tabs &&
+  if ((selection || activating) && !windowed && strip?.tabs === tabs &&
       tabNodes.has(active) && tabNodes.has(strip.active)) {
     const previous = strip.selected;
     strip.active = active;
@@ -2446,6 +2448,30 @@ function renameFolder(folder, count, revision) {
     submitBookmarks("renameFolder", {revision, folder, count, name});
   };
 }
+let appendedStart = 0;
+function groupOpenedFolder({first, count, name}, start) {
+  if (!hasState || start < 1 || start + count !== state.tabs.length || !Number.isSafeInteger(first) || first <= 0 ||
+      !Number.isSafeInteger(count) || count < 1 ||
+      typeof name !== "string" || name.length > 80 || [...name].length > 40 ||
+      /[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(name)) return;
+  // Host IDs are monotonic. Only group this batch if every page still
+  // occupies its original slot. Do not match on title or URL.
+  for (let i = start; i < state.tabs.length; i++) {
+    const tab = state.tabs[i];
+    if (tab.id !== first + (i - start) || tab.pinned || !tab.url || groupedTabs.has(tab.id)) return;
+  }
+  const base = name.trim() || tr("New group");
+  const taken = new Set([...tabGroups.values()].map(group => group.name.toLowerCase()));
+  let title = base;
+  for (let i = 2; taken.has(title.toLowerCase()); i++) {
+    const suffix = " (" + i + ")";
+    title = [...base].slice(0, 40 - suffix.length).join("").trimEnd() + suffix;
+  }
+  const group = {id:nextGroupId++, name:title, color:"blue", members:new Set()};
+  tabGroups.set(group.id, group);
+  for (let i = start; i < state.tabs.length; i++) assignTabGroup(state.tabs[i].id, group);
+  refreshGroups();
+}
 function confirmFolder(folder, count, revision) {
   if (!count) return;
   const title = tr("Open folder?"), id = state.active, tabsRevision = state.revision;
@@ -2455,6 +2481,7 @@ function confirmFolder(folder, count, revision) {
     heading(title) + `<p id="folderPath" dir="auto">${esc(pathOf(folder))}</p>` +
     `<p id="folderSummary">${esc(tr("Tabs to open"))} <strong id="folderCount">${count}</strong><br><span id="folderLoading" aria-live="polite">${esc(loading)}</span></p>` +
     `<label class="switch">${esc(tr("Open in background"))}<input id="folderBackground" type="checkbox"></label>` +
+    `<label class="switch">${esc(tr("Open as a new group"))}<input id="folderGroup" type="checkbox"></label>` +
     `<div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
     `<button class="primary" id="confirmFolder">${esc(tr("Open all"))}</button></div></div>`,
     { width: 402 });
@@ -2466,7 +2493,7 @@ function confirmFolder(folder, count, revision) {
   };
   button.onclick = () => {
     if (!button.isConnected) return;
-    const stay = background.checked;
+    const stay = background.checked, grouped = $("#folderGroup").checked;
     hide();
     if (!Number.isSafeInteger(revision) || revision <= 0) return notify(tr("This folder no longer exists"));
     if (stay && revision !== libraryRevision) return notify(tr("Bookmarks changed. Choose the folder again."));
@@ -2474,6 +2501,7 @@ function confirmFolder(folder, count, revision) {
       return notify(tr("Tabs changed. Choose the folder again."));
     const cmd = stay ? "openFolderBackground" : "openFolder";
     const payload = stay ? {id, revision, folder, count} : {revision, folder, count};
+    if (grouped) payload.groupTabs = true;
     if (new TextEncoder().encode(JSON.stringify({cmd, ...payload})).length >= 32768)
       return notify(tr("This folder path is too long to open"));
     send(cmd, payload);
@@ -4930,6 +4958,19 @@ function validCompactState(m) {
   }
   if (m.revision !== state.revision + (m.kind === "selection" ? 0 : 1)) return false;
   const tabs = state.tabs;
+  if (m.kind === "tabActivated") {
+    // Eleven shared fields plus index and tab. Only the two lifecycle flags
+    // may change on the row while switching to a sleeping page.
+    const {index, tab} = m;
+    if (Object.keys(m).length !== 13 || m.home || m.active === state.active ||
+        !Number.isSafeInteger(index) || index < 0 || index >= tabs.length ||
+        !validTabRow(tab) || Object.keys(tab).length !== 8) return false;
+    const old = tabs[index];
+    return old?.id === m.active && tab.id === m.active && (!tabPositions || tabPositions.get(tab.id) === index) &&
+      old.sleeping === true && old.busy === false && !tab.sleeping && tab.busy &&
+      !!tab.url && tab.url === old.url && tab.title === old.title && tab.pinned === old.pinned &&
+      tab.mute === old.mute && tab.icon === old.icon;
+  }
   let active = tabs[tabIndex(m.active)];
   if (m.kind === "tabsAppended") {
     if (!validTabAppend(m)) return false;
@@ -4972,6 +5013,10 @@ function validCompactState(m) {
   return active?.id === m.active && !active.sleeping && m.home === (active.url === "");
 }
 function receive(m) {
+  // A group reply can only describe the whole batch immediately before it.
+  const previousAppend = appendedStart;
+  appendedStart = 0;
+  if (m.kind === "folderGroup") return groupOpenedFolder(m, previousAppend);
   if (m.kind === "preparedHome") {
     const field = document.activeElement;
     if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active &&
@@ -4991,9 +5036,10 @@ function receive(m) {
   }
   const selection = m.kind === "selection", update = m.kind === "tabUpdated", move = m.kind === "tabMoved";
   const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved", append = m.kind === "tabsAppended";
-  const compact = selection || update || move || insert || remove || append;
+  const activate = m.kind === "tabActivated";
+  const compact = selection || update || move || insert || remove || append || activate;
   if (compact && !validCompactState(m)) {
-    if (panel === "sharePage" || panel === "site") hide();
+    if (!activate && (panel === "sharePage" || panel === "site")) hide();
     return send("syncTabs");
   }
   if (m.kind === "pageQr") {
@@ -5043,6 +5089,11 @@ function receive(m) {
     bounds();
   }
   if (m.kind === "state" || compact) {
+    if (append) appendedStart = m.index;
+    // A full state can replace a compact append when the revision wraps.
+    else if (!compact && hasState && m.revision === 1 && m.tabs.length > state.tabs.length &&
+             state.tabs.every((tab, i) => tab.id === m.tabs[i].id))
+      appendedStart = state.tabs.length;
     const old = update && state.tabs[m.index];
     const urlChanged = update && old.url !== m.tab.url;
     // A title or icon change alone needs neither an address rewrite nor a bookmark lookup.
@@ -5061,7 +5112,7 @@ function receive(m) {
       next.tabs = state.tabs;
       // Keep a dragged strip frozen even if scrolling renders more rows.
       if (!selection && dragging && strip?.tabs === next.tabs) strip.tabs = next.tabs.slice();
-      if (update) next.tabs[index] = tab;
+      if (update || activate) next.tabs[index] = tab;
       if (append || insert || remove) {
         if (append) {
           // Large folders can exceed the engine's argument limit for push(...added).

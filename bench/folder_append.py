@@ -146,6 +146,89 @@ CHECK_PACKETS = """async tabs => {
 }"""
 
 
+def check_folder_groups(page, tabs, confirm, folder, stars):
+    """A group attaches once, and only to the exact new rows, even for duplicate URLs."""
+    button = page.locator("#confirmFolder")
+    active, revision = page.evaluate("[state.active, state.revision]")
+    max_revision = 2**53 - 1
+    name = folder["folders"][-1]
+    size = len(stars)
+
+    def state_packet():
+        return dict(kind="state", revision=revision, tabs=tabs, active=active, home=False,
+                    back=True, forward=False, max=False, full=False, recovery=0, zoom=100, reopen=False)
+
+    def append(background=True):
+        nonlocal active, revision
+        first = 61100 + len(tabs)
+        added = [dict(id=first + i, title=star["title"], url=star["url"], mute=False, pinned=False,
+                      busy=not background and i == 0, sleeping=background or i > 0, icon="")
+                 for i, star in enumerate(stars)]
+        revision = 1 if revision == max_revision else revision + 1
+        if not background:
+            active = first
+        tabs.extend(added)
+        packet = state_packet()
+        if revision != 1:
+            del packet["tabs"]
+            packet.update(kind="tabsAppended", index=len(tabs) - size, added=added, count=len(tabs))
+        deliver(page, packet)
+        assert page.evaluate("state.tabs") == tabs
+        return dict(kind="folderGroup", first=first, count=size, name=name)
+
+    def groups():
+        assert page.evaluate("state.active") == active and not commands(page)
+        return page.evaluate("[...tabGroups.values()].map(g => [g.name, [...g.members]])")
+
+    expected = []
+    for background in (False, True):
+        confirm(manager=True, background=background, grouped=True)
+        button.press("Enter")
+        request = dict(cmd="openFolder", revision=13, folder=folder, count=size, groupTabs=True)
+        if background:
+            request.update(cmd="openFolderBackground", id=active)
+        assert commands(page) == [request]
+        message = append(background)
+        assert groups() == expected
+        deliver(page, message)
+        title = name + (" (2)" if background else "")
+        expected.append([title, [t["id"] for t in tabs[-size:]]])
+        assert groups() == expected
+        row = page.locator(f'#tabs [data-tab="{message["first"]}"]')
+        assert title in row.get_attribute("aria-label")
+        deliver(page, message, dict(message, name="Replay"))
+        assert groups() == expected
+        if not background:
+            toggle = row.locator("[data-group-toggle]")
+            toggle.press("Space")
+        expect(toggle).to_have_attribute("aria-expanded", "false")
+        expect(page.locator(f'#tabs [data-tab="{expected[0][1][1]}"]')).to_have_count(0)
+
+    # A matching tail is insufficient. An invalid reply also consumes the attachment.
+    for change in (dict(count=0), dict(name="\n"), dict(name="x" * 41), dict(name=None), dict(first=0)):
+        message = append()
+        deliver(page, dict(message, **change), message)
+        assert groups() == expected, change
+    message = append()
+    deliver(page, dict(message, first=message["first"] + 1, count=size - 1), message)
+    assert groups() == expected, "Grouped only a suffix of the folder"
+    stale, latest = append(), append()
+    deliver(page, stale, latest)
+    assert groups() == expected, "Accepted a delayed group reply"
+    message = append()
+    revision = max_revision
+    deliver(page, state_packet(), message)
+    assert groups() == expected, "An unrelated state update authorized grouping"
+
+    # Revision wrap sends a full state with the old prefix. Count code points, not UTF-16 units.
+    long_name = "\U0001f5fa" * 40
+    for title in (long_name, long_name[:36] + " (2)"):
+        message = append()
+        deliver(page, dict(message, name=long_name))
+        expected.append([title, [t["id"] for t in tabs[-size:]]])
+        assert groups() == expected
+
+
 def exercise(page):
     tabs = fixture(5)
     tabs[0]["pinned"] = True
@@ -155,6 +238,7 @@ def exercise(page):
         ("A", [root]), ("B", [root, nested]), ("C", [root, nested, "More"]))]
     folder = dict(group="bookmark_bar", folders=[root])
     button, box = page.locator("#confirmFolder"), page.locator("#folderBackground")
+    group = page.locator("#folderGroup")
 
     def publish(revision):
         snapshot = library(revision)
@@ -168,7 +252,7 @@ def exercise(page):
             packet.update(kind="state", tabs=tabs)
         deliver(page, packet)
 
-    def confirm(manager=False, background=True):
+    def confirm(manager=False, background=True, grouped=False):
         if manager:
             page.locator("#allstars").click()
             page.locator("#chooseFolder").click()
@@ -180,16 +264,22 @@ def exercise(page):
         expect(page.locator('#panel .actions [data-action="hide"]')).to_be_focused()
         expect(box).to_have_accessible_name("Open in background")
         expect(box).not_to_be_checked()
+        expect(group).to_have_accessible_name("Open as a new group")
+        expect(group).not_to_be_checked()
         expect(page.locator("#folderLoading")).to_contain_text("The first tab loads now.")
         if background:
             box.press("Space")
             expect(box).to_be_checked()
             expect(page.locator("#folderLoading")).to_have_text("Stay on this tab. Pages load when selected.")
+        if grouped:
+            group.press("Space")
+            expect(group).to_be_checked()
+            assert box.is_checked() == background
         assert not commands(page)
 
     publish(11)
     select(2, 1)
-    confirm()
+    confirm(grouped=True)
     page.keyboard.press("Escape")
     expect(page.locator("#panel")).to_be_hidden()
     assert not commands(page)
@@ -218,7 +308,21 @@ def exercise(page):
     publish(13)
     button.click()
     assert commands(page) == [dict(cmd="openFolder", revision=12, count=3, folder=folder)]
+    check_folder_groups(page, tabs.copy(), confirm, dict(folder, folders=[root, nested]), stars[1:])
     page.evaluate(CHECK_PACKETS, tabs)
+    page.set_viewport_size({"width": 480, "height": 360})
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    confirm(grouped=True)
+    for control in (box, group, button):
+        control.scroll_into_view_if_needed()
+        assert control.evaluate("""el => {
+            const panel = document.querySelector("#panel"), r = el.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width/2, r.top + r.height/2);
+            return panel.scrollWidth <= panel.clientWidth + 1 && el.contains(hit);
+        }"""), "Unreachable compact folder control"
+    button.click()
+    assert commands(page) == [dict(cmd="openFolderBackground", revision=13, folder=folder,
+                                   count=3, id=page.evaluate("state.active"), groupTabs=True)]
 
 
 def main():

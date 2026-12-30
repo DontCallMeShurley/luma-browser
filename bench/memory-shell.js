@@ -70,7 +70,7 @@
         if (data.typing === true) typed = { times: [], delays: [], ids: [], paste: data.paste === true };
       } else if (stage === "new tab" && data.kind === "action" && data.cmd === "address") {
         return typePage();
-      } else if (!["state", "tabUpdated", "tabInserted", "tabRemoved"].includes(data.kind)) return;
+      } else if (!["state", "tabUpdated", "tabActivated", "tabInserted", "tabRemoved"].includes(data.kind)) return;
       if (!origin || current().busy || state.home) return;
       const tabs = state.tabs, title = current().title;
       // The title and the end of loading can arrive in either order.
