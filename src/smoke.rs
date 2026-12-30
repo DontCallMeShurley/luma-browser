@@ -14,6 +14,8 @@ struct Probes {
     #[cfg(windows)]
     direct: AtomicUsize,
     #[cfg(windows)]
+    armed: AtomicUsize,
+    #[cfg(windows)]
     redirects: AtomicUsize,
     #[cfg(windows)]
     posts: AtomicUsize,
@@ -37,11 +39,17 @@ fn reset(stream: TcpStream) -> std::io::Result<()> {
 #[cfg(windows)]
 fn retry_probe(mut stream: TcpStream, request: &[u8], probes: &Probes) -> std::io::Result<()> {
     let body = if request.starts_with(b"GET /retry-direct HTTP/") {
-        let hits = probes.direct.fetch_add(1, Ordering::Relaxed) + 1;
-        if hits == 1 {
+        let hits = probes.direct.fetch_add(1, Ordering::SeqCst) + 1;
+        if probes.armed.load(Ordering::SeqCst) == 0 {
             return reset(stream);
         }
         format!("<title>Direct {hits}</title>")
+    } else if request.starts_with(b"GET /retry-arm HTTP/") {
+        // The network stack may reconnect before reporting a terminal error.
+        // The shell opens this separate tab only after seeing Retry.
+        let baseline = probes.direct.load(Ordering::SeqCst);
+        probes.armed.store(baseline, Ordering::SeqCst);
+        format!("<title>Ready {baseline}</title>")
     } else if request.starts_with(b"GET /retry-redirect HTTP/") {
         return write!(
             stream,

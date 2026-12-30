@@ -1003,28 +1003,36 @@ async function checkRetry(wait, url) {
     current().url === direct && !current().busy && canRetry(current()) && $("#reload").dataset.action === "retry");
   if (db.history.some(t => t.url === direct)) throw Error("Failed page became a visit");
   const id = state.active, token = state.retry;
-  send("select", {id:original});
-  await wait("retry belongs to its tab", () => state.active === original && !state.retry);
+  send("open", {url:url + "retry-arm"});
+  await wait("arm retry from a separate tab", () => state.active !== id && !state.retry &&
+    current().url === url + "retry-arm" && !current().busy && /^Ready [1-9]\d*$/.test(current().title));
+  const control = state.active, hits = Number(current().title.split(" ")[1]) + 1;
   send("retry", {id, token});
   send("select", {id});
+  send("close", {id:control});
   send("retry", {id, token:token + 1});
   send("retry", {id, token, url:submit});
   send("syncTabs");
-  await wait("reject background and altered retries", () => state.active === id && state.retry === token);
+  await wait("reject background and altered retries", () => state.active === id &&
+    state.tabs.length === count + 1 && state.retry === token);
   $("#reload").click();
   send("retry", {id, token});
   await wait("retry original address once", () => state.active === id && current().url === direct &&
-    !current().busy && !state.retry && current().title === "Direct 2" && db.history[0]?.url === direct);
+    !current().busy && !state.retry && current().title === "Direct " + hits && db.history[0]?.url === direct);
   go(url + "retry-redirect");
   await wait("no retry on redirected failure", () => state.active === id && current().url === target &&
     !current().busy && !state.retry && $("#reload").dataset.action === "reload");
+  go(url + "retry-counts");
+  await wait("record redirected GET attempts", () => state.active === id && !current().busy &&
+    current().url === url + "retry-counts" && /^Requests [1-9]\d* [1-9]\d* 0$/.test(current().title));
+  const redirects = Number(current().title.split(" ")[2]);
   go(url + "retry-form");
   await wait("no retry after POST", () => state.active === id && current().url === submit &&
     !current().busy && !state.retry && $("#reload").dataset.action === "reload");
   send("retry", {id, token});
   go(url + "retry-counts");
   await wait("one explicit GET retry, no redirected or POST replay", () =>
-    state.active === id && !current().busy && current().title === "Requests 2 1 1");
+    state.active === id && !current().busy && current().title === "Requests " + hits + " " + redirects + " 1");
   send("select", {id:original});
   send("close", {id});
   await wait("close retry probe", () => state.active === original && state.tabs.length === count);
