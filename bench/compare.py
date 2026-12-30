@@ -1,6 +1,7 @@
 """Compare isolated Windows launches of Luma and Chrome on a loopback page."""
 
 import argparse
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -22,6 +23,24 @@ FLAGS = [
     "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
 ]
 METRICS = ("startup_ms", "page_ms", "script_ms", "dom_ms", "private_mib")
+
+
+@contextmanager
+def isolated_profile(prefix):
+    # Windows can keep cache files open briefly after a clean browser exit.
+    # Retry only disposal of this run's directory, never the measurement.
+    profile = tempfile.TemporaryDirectory(prefix=prefix)
+    try:
+        yield profile.name
+    finally:
+        for attempt in range(21):
+            try:
+                profile.cleanup()
+                break
+            except OSError as error:
+                if attempt == 20 or getattr(error, "winerror", None) not in (5, 32, 33, 145):
+                    raise
+                time.sleep(0.25)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -136,7 +155,7 @@ def measure(server, root, name, folder):
 
 def run(name, exe):
     with (
-        tempfile.TemporaryDirectory(prefix="luma-bench-") as folder,
+        isolated_profile("luma-bench-") as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"

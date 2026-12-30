@@ -8,11 +8,10 @@ from pathlib import Path
 import secrets
 from statistics import median
 import subprocess
-import tempfile
 from threading import Event, Lock, Thread
 import time
 
-from compare import Handler as LocalHandler, command
+from compare import Handler as LocalHandler, command, isolated_profile
 
 
 HERE = Path(__file__).resolve().parent
@@ -142,7 +141,7 @@ def run(name, exe, sample):
     seq = Sequence()
     sample.update(navigation_ms=seq.timings, extra_wait_ms=seq.extra_waits)
     with (
-        tempfile.TemporaryDirectory(prefix="luma-navigation-") as folder,
+        isolated_profile("luma-navigation-") as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"
