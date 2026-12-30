@@ -5,6 +5,7 @@ import importlib.metadata
 import json
 import math
 import os
+import re
 from pathlib import Path
 from statistics import median
 
@@ -115,10 +116,12 @@ def instrument(html, diagnostic):
         # Never add counters to either timed variant.
         start = stop = ""
         for name in ("library", "refresh"):
-            signature = f"function {name}() {{"
-            if script.count(signature) != 1:
+            # Production refresh can take an optional selection flag.
+            declaration = rf"^function {name}\([^()\n]*\) \{{"
+            script, count = re.subn(declaration, rf"\g<0> window.layoutQA.calls.{name}++;",
+                                    script, flags=re.MULTILINE)
+            if count != 1:
                 raise ValueError(f"Cannot count calls to {name}")
-            script = script.replace(signature, signature + f" window.layoutQA.calls.{name}++;")
     return (before + "<script>" + PREPARE + start + "</script><script>" +
             script + "\n" + DELIVER + stop + CAPTURE + "</script>" + after)
 
