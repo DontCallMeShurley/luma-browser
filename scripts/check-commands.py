@@ -3,6 +3,8 @@
 import argparse
 from collections import Counter
 import hashlib
+import os
+import subprocess
 from pathlib import Path
 import re
 
@@ -14,7 +16,39 @@ WORKFLOWS_SHA = "bf381825aec8efaa4e8bd13f45777b1b083b809636925745c1d71cee0d28ca3
 WORKFLOW_STATES = {"Route", "Partial", "Gap", "Review", "Service"}
 PLATFORMS = ("Windows", "macOS", "Linux")
 LINK = re.compile(r'\[(\d+)\]\(' + re.escape(SOURCE) + r'#L\1 "(IDC_\w+)"\)')
-STATES = {"Mapped", "Partial", "Gap", "Review", "Platform", "External", "Internal", "Marker"}
+EVIDENCE = re.compile(
+    r"https://github\.com/DontCallMeShurley/luma-browser/blob/"
+    r"([a-f0-9]{40})/([A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*)(?:#L(\d+)-L(\d+))?"
+)
+COMMAND_STATES = ("Mapped", "Partial", "Gap", "Review", "Platform", "External", "Internal", "Marker")
+
+
+def check_references(parser, doc, verify_source):
+    refs = {}
+    lengths = {}
+    for key, link in re.findall(r"^\[([\w-]+)\]: (\S+)$", doc, re.M):
+        match = EVIDENCE.fullmatch(link)
+        if not match or key in refs:
+            parser.error(f"Duplicate or invalid source reference [{key}]")
+        refs[key] = link
+        commit, path, first, last = match.groups()
+        if ".." in path.split("/") or (first and not 1 <= int(first) <= int(last)):
+            parser.error(f"Invalid source range [{key}]")
+        if not verify_source:
+            continue
+        obj = f"{commit}:{path}"
+        if obj not in lengths:
+            blob = subprocess.run(["git", "cat-file", "blob", obj], cwd=DOC.parents[1],
+                                  env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+                                  stdout=subprocess.PIPE, check=False)
+            if blob.returncode:
+                parser.error(f"Missing source for [{key}]. Use a full checkout.")
+            lengths[obj] = len(blob.stdout.splitlines())
+        if last and int(last) > lengths[obj]:
+            parser.error(f"The range for [{key}] ends after line {lengths[obj]}")
+    if verify_source:
+        print(f"Verified {len(refs)} source references across {len(lengths)} file revisions.")
+    return set(refs)
 
 
 def digest(text):
@@ -44,9 +78,11 @@ def check_workflows(parser):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--header", type=Path, help="Optional local chrome_command_ids.h")
+    parser.add_argument("--evidence", action="store_true", help="Check pinned source files and line ranges in a full Git checkout")
     args = parser.parse_args()
     doc = DOC.read_text(encoding="utf-8")
-    refs = set(re.findall(r"^\[([\w-]+)\]: \S+", doc, re.M))
+    refs = check_references(parser, doc, args.evidence)
+    counts = [Counter() for _ in PLATFORMS]
     rows = []
     for index, line in enumerate(doc.splitlines(), 1):
         if not line.startswith("| ["):
@@ -57,12 +93,19 @@ def main():
         source, label, windows, mac, linux, note = map(str.strip, cells)
         link = LINK.fullmatch(source)
         states = {windows, mac, linux}
-        if not link or not label or not states <= STATES:
+        if not link or not label or not states <= set(COMMAND_STATES):
             parser.error(f"Invalid reference, label or status on Markdown line {index}")
         used = set(re.findall(r"\[[^\]]+\]\[([\w-]+)\]", note))
         if used - refs or (states & {"Mapped", "Partial"} and not used):
             parser.error(f"Missing evidence on Markdown line {index}")
         rows.append((int(link[1]), link[2]))
+        for column, status in zip(counts, (windows, mac, linux)):
+            column[status] += 1
+
+    for platform, column in zip(PLATFORMS, counts):
+        summary = " | ".join([platform, *(str(column[state]) for state in COMMAND_STATES)])
+        if doc.splitlines().count(f"| {summary} |") != 1:
+            parser.error(f"Command status totals must match | {summary} |")
 
     identity = "".join(f"{number} {name}\n" for number, name in rows)
     if len(rows) != 448 or digest(identity) != ROWS_SHA:

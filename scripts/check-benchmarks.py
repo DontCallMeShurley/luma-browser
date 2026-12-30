@@ -1,4 +1,4 @@
-"""Check the published Windows comparison against its raw paired observations."""
+"""Check published browser and tab comparisons against its raw paired observations."""
 import json
 import math
 from pathlib import Path
@@ -34,6 +34,32 @@ def paired(rows, pairs, metric):
     return [median(group) for group in values.values()]
 
 
+def check_tab_switches(readme, machine):
+    path = ROOT / "bench" / f"tab-switch-{machine['luma']}.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    require(report["revision"] == machine["revision"] and report["run"] == machine["run"],
+            "tab test revision")
+    require(report["pairs"] == 6 and report["warmup_pairs"] == 1 and report["tabs"] == 64
+            and report["switches_per_batch"] == len(report["selection_indices"]) == 24,
+            "tab switch workload")
+    for engine in ("Chromium", "WebKit"):
+        data = report["engines"][engine.lower()]
+        rows = data["samples"]
+        require(len(rows) == 12 and len({r["bytes"] for r in rows}) == 1, engine)
+        times = {"baseline": [], "candidate": []}
+        for i, row in enumerate(rows):
+            pair = i // 2 + 1
+            variant = "baseline" if (pair + i) % 2 else "candidate"
+            require(row["pair"] == pair and row["variant"] == variant, "tab test order")
+            value = row["batch_ms"]
+            require(math.isfinite(value) and value > 0, "tab timing")
+            times[variant].append(value)
+        for key, group in times.items():
+            require(data["summary"][key]["median_ms"] == median(group), "tab median")
+        before, after = (round(median(group), 1) for group in times.values())
+        require(f"from {before:g} to {after:g} ms in {engine}" in readme, engine)
+
+
 def main():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     heading = re.search(r"\| Windows Server 2025 \| Luma (\d+\.\d+\.\d+) \| Chrome (\d+) \|", readme)
@@ -59,6 +85,8 @@ def main():
         unit = "MiB" if metric == "private_mib" else "ms"
         cells = " | ".join(f"{value:.2f} {unit}" for value in numbers)
         require(readme.count(f"| {title} | {cells} |") == 1, title)
+    if "](docs/benchmarks.md#switching-between-loaded-tabs)" in readme:
+        check_tab_switches(readme, machine)
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
 
 

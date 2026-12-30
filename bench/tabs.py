@@ -176,6 +176,9 @@ def exercise(page, count, host):
 
     # Moving a background tab rebuilds the strip. Preserve keyboard focus
     # on that tab, then follow the active tab on a selection-only switch.
+    page.set_viewport_size({"width": 480, "height": 360})
+    page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    context(tabs[3], {"moveLeft", "moveRight"}, keyboard=True)
     anchor, active = tabs[2], tabs[3]
     context(anchor, {"moveRight"}, "moveRight", keyboard=True)
     tabs[2], tabs[3] = active, anchor

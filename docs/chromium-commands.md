@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. History filters arrived in 0.10.0. See also [features outside this header](feature-coverage.md).
+Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. History filters arrived in 0.10.0. Tab insertion and one-step moves cover 0.11.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -25,16 +25,26 @@ The [Windows dispatcher][w-dispatch], [WebKit dispatcher][k-dispatch] and [share
 Page context menus can also come from the embedded engine. Test those on each platform before changing a **Review** entry.
 The page-menu sections below refer to actions in that menu, even when similar commands exist elsewhere.
 
+## Command status by platform
+
+| Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Windows | 48 | 41 | 126 | 89 | 16 | 68 | 7 | 53 |
+| macOS | 49 | 30 | 138 | 87 | 16 | 68 | 7 | 53 |
+| Linux | 44 | 33 | 134 | 92 | 17 | 68 | 7 | 53 |
+
+Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
+
 ## Verify the inventory
 
 Run the [offline checker](../scripts/check-commands.py) from the repository root.
-The optional second command checks a local copy of the exact upstream header.
+With full Git history, the second command verifies each pinned source file and line range and compares the rows with your local copy of the upstream header.
 Neither command launches a browser. The checker validates row identities, status names and evidence references. It also checks the workflow baseline and prints counts for each platform.
 It cannot decide whether an implementation behaves like Chrome.
 
 ```sh
 python scripts/check-commands.py
-python scripts/check-commands.py --header chrome_command_ids.h
+python scripts/check-commands.py --evidence --header chrome_command_ids.h
 ```
 
 ## Sections
@@ -105,8 +115,8 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [57](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L57 "IDC_SHOW_AS_TAB") | Convert a window into a tab | Gap | Gap | Gap | No conversion between a popup and a tab. |
 | [58](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L58 "IDC_FULLSCREEN") | Switch full screen on or off | Mapped | Mapped | Mapped | [Windows][w-fs] · [macOS][m-view] · [Linux][l-full] |
 | [59](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L59 "IDC_EXIT") | Quit the browser | Mapped | Mapped | Mapped | [Menu][exit] · [Windows][w-win] · [WebKit][k-new] |
-| [60](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L60 "IDC_MOVE_TAB_NEXT") | Move the tab one place right | Partial | Partial | Partial | [Drag][drag] · [Windows][w-new] · [WebKit][k-new] Drag to reorder. |
-| [61](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L61 "IDC_MOVE_TAB_PREVIOUS") | Move the tab one place left | Partial | Partial | Partial | [Drag][drag] · [Windows][w-new] · [WebKit][k-new] Drag to reorder. |
+| [60](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L60 "IDC_MOVE_TAB_NEXT") | Move the tab one place right | Mapped | Mapped | Mapped | [Menu][tab-menu] · [Windows][tab-move-win] · [WebKit][tab-move-wk] · [Tests][tab-control-tests] Stops at the pinned boundary. |
+| [61](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L61 "IDC_MOVE_TAB_PREVIOUS") | Move the tab one place left | Mapped | Mapped | Mapped | [Menu][tab-menu] · [Windows][tab-move-win] · [WebKit][tab-move-wk] · [Tests][tab-control-tests] Stops at the pinned boundary. |
 | [62](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L62 "IDC_SEARCH") | Start a search | Mapped | Mapped | Mapped | [Input][search] · [Search][searchengine] · [Windows][w-go] · [WebKit][k-go] |
 | [63](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L63 "IDC_MINIMIZE_WINDOW") | Minimize the window | Mapped | Mapped | Review | [Windows][w-win] · [macOS][m-win] Linux window manager unverified. |
 | [64](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L64 "IDC_MAXIMIZE_WINDOW") | Maximize the window | Mapped | Partial | Review | [Frame][w-frame] · [macOS][m-win] macOS offers window zoom. |
@@ -186,7 +196,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [142](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L142 "IDC_QRCODE_GENERATOR") | Generate a QR code | Gap | Gap | Gap | — |
 | [143](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L143 "IDC_WINDOW_CLOSE_TABS_TO_RIGHT") | Close tabs to the right | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
 | [144](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L144 "IDC_WINDOW_CLOSE_OTHER_TABS") | Close all other tabs | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
-| [145](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L145 "IDC_NEW_TAB_TO_RIGHT") | Insert a tab on the right | Gap | Gap | Gap | — |
+| [145](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L145 "IDC_NEW_TAB_TO_RIGHT") | Insert a tab on the right | Mapped | Mapped | Mapped | [Menu][tab-menu] · [Windows][tab-add-win] · [WebKit][tab-add-wk] · [Tests][tab-native-tests] New tabs follow the pinned group. |
 
 ## Forms, payments and targeted tabs
 
@@ -632,7 +642,13 @@ python scripts/check-commands.py --header chrome_command_ids.h
 [clear]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L759-L766
 [context]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L1015-L1033
 [disabled]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/style.css#L1021-L1030
-[drag]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L992-L1014
+[tab-menu]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/ui/app.js#L1434-L1477
+[tab-move-win]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/src/browser.rs#L841-L850
+[tab-move-wk]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/src/desktop.rs#L487-L497
+[tab-add-win]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/src/browser.rs#L772-L778
+[tab-add-wk]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/src/desktop.rs#L420-L427
+[tab-control-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/bench/tabs.py#L167-L195
+[tab-native-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/dc710a03922cfa3af123907123caa531e7a2ec74/ui/app.js#L1684-L1712
 [escape]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L923-L931
 [exit]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L474-L481
 [faq]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L766-L774

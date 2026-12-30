@@ -49,7 +49,7 @@ bash scripts/package-linux.sh
 
 ## Feature comparison
 
-Check the [workflow checklist](docs/feature-coverage.md) and [command index](docs/chromium-commands.md) when adding features. Update platform cells and link relevant code or tests. Run `python scripts/check-commands.py` from the repository root to verify the baseline offline.
+Check the [workflow checklist](docs/feature-coverage.md) and [command index](docs/chromium-commands.md) when adding features. Update platform cells and link relevant code or tests. Run `python scripts/check-commands.py` from the repository root to verify the baseline offline. With full Git history, add `--evidence` to check the pinned files and line ranges.
 
 The optional offline tests use Python 3.11 or newer. The tab test checks pinned tabs, keyboard hints and whether the first and last tabs remain clickable in narrow windows. The downloads test checks progress, cancellation, reveal, localization and the list limit using synthetic events. The WebKit app self-test downloads a real loopback attachment to a temporary directory and verifies its contents without showing a dialog.
 
@@ -57,6 +57,7 @@ The optional offline tests use Python 3.11 or newer. The tab test checks pinned 
 python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
+python bench/tab_switch.py --pairs 6 --output tab-switch.json
 python bench/downloads.py
 python bench/history_filters.py
 python bench/history_delta.py --pairs 6 --output history-updates.json

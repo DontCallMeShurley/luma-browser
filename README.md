@@ -19,12 +19,14 @@ Experimental builds. Windows needs WebView2. Linux needs GTK 3 and WebKitGTK 4.1
 
 ## Benchmarks
 
-| Windows Server 2025 | Luma 0.10.0 | Chrome 159 |
+| Windows Server 2025 | Luma 0.11.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Launch to local page layout | 1320.35 ms | 1282.80 ms |
-| Same-tab link to layout | 14.30 ms | 17.90 ms |
-| JavaScript integer loop | 11.65 ms | 11.15 ms |
-| DOM creation and layout | 101.25 ms | 102.75 ms |
-| Private memory | 210.70 MiB | 277.20 MiB |
+| Launch to local page layout | 1548.05 ms | 1432.00 ms |
+| Same-tab link to layout | 12.18 ms | 15.38 ms |
+| JavaScript integer loop | 9.00 ms | 8.60 ms |
+| DOM creation and layout | 84.90 ms | 85.55 ms |
+| Private memory | 208.30 MiB | 273.85 MiB |
 
 Medians from 12 launch pairs and 6 navigation pairs on one Windows VM. Hidden Luma and headless Chrome used fresh profiles and local pages. [Method and raw data](docs/benchmarks.md)
+
+With 64 simulated tabs, 24 switches in Luma’s interface fell from 58.9 to 8.2 ms in Chromium and from 89 to 18 ms in WebKit. [Compared with Luma 0.10.0](docs/benchmarks.md#switching-between-loaded-tabs)

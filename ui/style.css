@@ -757,6 +757,9 @@ nav .icon svg {
   gap: 10px;
   padding-inline: 14px;
 }
+#panel:has(> #tabContext) {
+  max-height: calc(100vh - 16px);
+}
 #tabContext kbd:empty { display: none; }
 @media (max-height: 540px) {
   #panel #tabContext .row {

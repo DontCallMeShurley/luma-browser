@@ -2,8 +2,9 @@
 
 Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and the [Chromium command index](docs/chromium-commands.md) for individual actions. Track functionality alongside [performance](docs/benchmarks.md).
 
-## Available in 0.10.0
+## Available in 0.11.0
 
+- Open a tab beside another tab, move tabs one step and switch between loaded tabs without rebuilding the strip.
 - Search history by title or address and filter by site and local calendar dates.
 - Bookmark all open pages to a folder, edit individual bookmarks and search across the library.
 - Download progress, cancellation and reveal on Mac and Linux. Windows uses the WebView2 dialog.
@@ -23,7 +24,6 @@ Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and 
 - [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
 - [ ] Add a retry action to failed navigations.
 - [ ] Open all bookmarks in a folder on demand. Add folder renaming, reordering, import and export.
-- [ ] Open a tab next to the selected tab and move tabs with the keyboard.
 - [ ] Group related visits and allow clearing only the filtered history.
 - [ ] Verify native save dialogs and reveal actions on physical desktops. Add retry and resume support.
 - [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.
