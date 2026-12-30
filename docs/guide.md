@@ -50,6 +50,8 @@ Right-click any tab and choose **Pin tab** to keep it at the front. Drag within 
 
 Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Drag marked tabs together within the pinned or regular group. Right-click to move, pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
 
+Right-click an unpinned tab and choose **Tab group** to name and color it. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
+
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 
 **Close other tabs** and **Close tabs to the right** show how many tabs will close and ask for confirmation. Both keep pinned tabs. Luma cancels the action if the set of affected tabs changes before you confirm.
@@ -59,6 +61,8 @@ Right-click the active tab and choose **Unload background tabs**, or choose **Un
 **Print** opens the browser preview on Windows or a system dialog on macOS and Linux. Review the destination before confirming. Available PDF options depend on the platform.
 
 ## Bookmarks
+
+Use **Reading list** to save the current link for later. The local list holds up to 500 links. Opening a link still needs a connection.
 
 Open **Bookmarks** to search names, addresses and folder paths. **Show more bookmarks** reveals another 80 matches. Searches cover the entire library.
 

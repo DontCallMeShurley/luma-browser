@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Rows updated through 0.14.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
+Selected rows include later changes through 0.29.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 50 | 41 | 124 | 89 | 16 | 68 | 7 | 53 |
-| macOS | 50 | 31 | 136 | 87 | 16 | 68 | 7 | 53 |
-| Linux | 46 | 33 | 132 | 92 | 17 | 68 | 7 | 53 |
+| Windows | 53 | 45 | 117 | 89 | 16 | 68 | 7 | 53 |
+| macOS | 53 | 35 | 129 | 87 | 16 | 68 | 7 | 53 |
+| Linux | 49 | 37 | 125 | 92 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -164,13 +164,13 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 
 | Line | Command or entry | Windows | macOS | Linux | Evidence and limits |
 | ---: | --- | --- | --- | --- | --- |
-| [116](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L116 "IDC_ADD_NEW_TAB_TO_GROUP") | Open a new tab in a group | Gap | Gap | Gap | No tab groups in the tab model. |
-| [117](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L117 "IDC_CREATE_NEW_TAB_GROUP") | Create a tab group | Gap | Gap | Gap | No tab groups in the tab model. |
-| [118](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L118 "IDC_FOCUS_NEXT_TAB_GROUP") | Focus the next group | Gap | Gap | Gap | No tab groups in the tab model. |
-| [119](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L119 "IDC_FOCUS_PREV_TAB_GROUP") | Focus the previous group | Gap | Gap | Gap | No tab groups in the tab model. |
-| [120](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L120 "IDC_CLOSE_TAB_GROUP") | Close a tab group | Gap | Gap | Gap | No tab groups in the tab model. |
-| [121](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L121 "IDC_GROUP_UNGROUPED_TABS") | Group the ungrouped tabs | Gap | Gap | Gap | No tab groups in the tab model. |
-| [122](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L122 "IDC_ADD_NEW_TAB_RECENT_GROUP") | Add a new tab to a recent group | Gap | Gap | Gap | No tab groups in the tab model. |
+| [116](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L116 "IDC_ADD_NEW_TAB_TO_GROUP") | Open a new tab in a group | Partial | Partial | Partial | Create a tab, then [assign it to a group][groups29]. |
+| [117](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L117 "IDC_CREATE_NEW_TAB_GROUP") | Create a tab group | Mapped | Mapped | Mapped | [Create a group][groups29] from one or more unpinned tabs. |
+| [118](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L118 "IDC_FOCUS_NEXT_TAB_GROUP") | Focus the next group | Partial | Partial | Partial | [Cycle forward in Search tabs][groups29]. Press Enter to select a result. |
+| [119](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L119 "IDC_FOCUS_PREV_TAB_GROUP") | Focus the previous group | Partial | Partial | Partial | [Cycle backward in Search tabs][groups29]. Press Enter to select a result. |
+| [120](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L120 "IDC_CLOSE_TAB_GROUP") | Close a tab group | Partial | Partial | Partial | [Mark the group][groups29], then close marked tabs. One tab must remain. |
+| [121](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L121 "IDC_GROUP_UNGROUPED_TABS") | Group the ungrouped tabs | Gap | Gap | Gap | No command to group all ungrouped tabs at once. |
+| [122](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L122 "IDC_ADD_NEW_TAB_RECENT_GROUP") | Add a new tab to a recent group | Gap | Gap | Gap | No recent group picker when creating a tab. |
 
 ## Page tools and sharing
 
@@ -323,8 +323,8 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [254](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L254 "IDC_PERFORMANCE") | Open performance settings | Gap | Gap | Gap | — |
 | [255](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L255 "IDC_EXTENSIONS_SUBMENU_MANAGE_EXTENSIONS") | Manage extensions from the submenu | Gap | Gap | Gap | — |
 | [256](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L256 "IDC_EXTENSIONS_SUBMENU_VISIT_CHROME_WEB_STORE") | Visit the Chrome Web Store | External | External | External | Chrome service or product integration. |
-| [257](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L257 "IDC_READING_LIST_MENU_ADD_TAB") | Add this tab to the reading list | Gap | Gap | Gap | — |
-| [258](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L258 "IDC_READING_LIST_MENU_SHOW_UI") | Show the reading list | Gap | Gap | Gap | — |
+| [257](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L257 "IDC_READING_LIST_MENU_ADD_TAB") | Add this tab to the reading list | Mapped | Mapped | Mapped | [Save the active page][reading29]. |
+| [258](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L258 "IDC_READING_LIST_MENU_SHOW_UI") | Show the reading list | Mapped | Mapped | Mapped | [Open Reading list][reading29] from the menu. |
 | [259](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L259 "IDC_SHOW_READING_MODE") | Open reading mode | Gap | Gap | Gap | — |
 | [260](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L260 "IDC_SHOW_BOOKMARK_SIDE_PANEL") | Open bookmarks in a side panel | Gap | Gap | Gap | — |
 | [261](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L261 "IDC_SHOW_CHROME_LABS") | Open Chrome Labs | Gap | Gap | Gap | — |
@@ -384,7 +384,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [320](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L320 "IDC_CONTENT_CONTEXT_OPENLINKINPROFILE") | Open the link in another profile | Gap | Gap | Gap | No corresponding Luma window, profile, app or reading feature. |
 | [321](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L321 "IDC_CONTENT_CONTEXT_OPENLINKBOOKMARKAPP") | Open the link in a bookmark app | Gap | Gap | Gap | No corresponding Luma window, profile, app or reading feature. |
 | [322](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L322 "IDC_CONTENT_CONTEXT_OPENLINKSPLITVIEW") | Open the link beside this page | Gap | Gap | Gap | No corresponding Luma window, profile, app or reading feature. |
-| [323](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L323 "IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST") | Save the link to the reading list | Gap | Gap | Gap | No corresponding Luma window, profile, app or reading feature. |
+| [323](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L323 "IDC_CONTENT_CONTEXT_ADD_LINK_TO_READING_LIST") | Save the link to the reading list | Gap | Gap | Gap | Save the active page only. No link context menu action. |
 | [324](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L324 "IDC_CONTENT_CONTEXT_OPENLINK_ISOLATED") | Open the link in isolation | Gap | Gap | Gap | No corresponding Luma window, profile, app or reading feature. |
 
 ## Page menus for images and media
@@ -738,3 +738,5 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [folder-test]: https://github.com/DontCallMeShurley/luma-browser/blob/92ac21b01feae8610ffbcebc907b86a6bff1a0ef/bench/bookmark_folder.py#L91-L169
 [bm-form]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/ui/app.js#L514-L658
 [bm-edit]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/bench/bookmark_edit.py
+[groups29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/tab_groups.py
+[reading29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/reading_list.py

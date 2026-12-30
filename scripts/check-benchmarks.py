@@ -358,6 +358,7 @@ def check_launch_pair(report, populated=False):
             "0.26.0": "d5b9aa5c3942a3882017ab58f77ce2a05ccc6cbd0e34eb334103027a40a6b0ae",
             "0.27.0": "7bbe09e1255b84d629e522cb079df89c65cb87f7aa0ad6f362470e1899dc898e",
             "0.28.0": "da009e0c299be17b6b672d40177265357603e9774cf1831a1a300d104b358b00",
+            "0.29.0": "dd1738b701481afd2ba4c3d1f8be3efc40f2efd2b659cf72e5827e88123b33d5",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -828,6 +829,67 @@ def check_tab_move_claims(message, scenarios):
                     "tab move gain")
 
 
+def check_star_lookup(report):
+    require("star_lookup" in report, "missing bookmark lookup measurements")
+    data = report["star_lookup"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "ac993ab2da055646686b882bfc02ac2d0d5287a3"
+            and (data["pairs"], data["warmup_pairs"], data["tabs"], data["initial_index"],
+                 data["switches_per_batch"], data["bookmarks"]) == (6, 1, 8, 0, 24, [20, 5000])
+            and data["selection_indices"] == [1, 2, 3, 4, 5, 6, 7, 0, 3, 6, 1, 4, 7, 2, 5, 0, 5, 4, 7, 0, 3, 6, 1, 2],
+            "bookmark lookup source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "bookmark lookup platform")
+        for size in ("20", "5000"):
+            section = engine["scenarios"][size]
+            validate_pairs(section, ("selection_ms", "total_ms"))
+            for row in section["warmup"] + section["samples"]:
+                require(0 <= row["first_ms"] < row["total_ms"] and row["selection_ms"] > 0
+                        and math.isclose(row["first_ms"] + row["selection_ms"], row["total_ms"]),
+                        "bookmark lookup layout and selection time")
+            for variant in ("baseline", "candidate"):
+                times = [r["first_ms"] for r in section["samples"] if r["variant"] == variant]
+                require(section["summary"][variant]["first_ms"] ==
+                        dict(median=median(times), min=min(times), max=max(times)), "first layout summary")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_visit_claims(message, scenarios):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("5,000 bookmarks", "20 bookmarks", "eight history updates",
+                                          "after the first save", "full rewrite")), "history update scope")
+    for size in ("5000", "20"):
+        section = scenarios[size]["summary"]
+        before, after = (section[v]["subsequent_ms"] for v in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "history update time")
+        if size == "5000":
+            require(before["min"] > after["max"] and a / b > 1.05
+                    and f"**{a / b:.2f}× faster**" in intro, "history update gain")
+
+
+def check_visit_saves(report):
+    require("visit_saves" in report, "missing history write measurements")
+    data = report["visit_saves"]
+    require((data["pairs"], data["warmup_pairs"], data["history"], data["pins"],
+             data["show_bar"], data["subsequent_visits"]) == (6, 1, 400, 8, True, 8)
+            and data["visit_ids"] == [400, 401, 42, 402, 400, 403, 404, 97, 405],
+            "visit save fixture and timing scope")
+    for size in (20, 5000):
+        section = data["scenarios"][str(size)]
+        require(section["bookmarks"] == size, "visit library size")
+        validate_pairs(section, ("first_ms", "subsequent_ms", "batch_ms"))
+        for row in section["warmup"] + section["samples"]:
+            times = row["next_ms"]
+            require(len(times) == 8 and all(math.isfinite(t) and t > 0 for t in times)
+                    and math.isfinite(row["first_ms"]) and row["first_ms"] > 0
+                    and math.isclose(sum(times), row["subsequent_ms"])
+                    and math.isclose(row["first_ms"] + row["subsequent_ms"], row["batch_ms"]),
+                    "total visit save time")
+    return data["scenarios"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -844,7 +906,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -887,7 +949,14 @@ def main():
         check_folder_order(report)
         check_tab_filter(report)
         tab_moves = check_tab_moves(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0"):
+    if version == "0.29.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        check_startup_launch(report)
+        check_launch_pair(report, populated=True)
+        visit_saves = check_visit_saves(report)
+        check_star_lookup(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -981,6 +1050,8 @@ def main():
             check_memory_pair_claims(message, memory_pair, memory)
         if version == "0.28.0":
             check_tab_move_claims(message, tab_moves)
+        if version == "0.29.0":
+            check_visit_claims(message, visit_saves)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

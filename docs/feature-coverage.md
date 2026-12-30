@@ -27,7 +27,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Page translation | Gap | Gap | Gap | Interface language and page translation are distinct. |
 | PDF viewing and annotations | Review | Review | Review | Check built-in viewer controls and saving across the three engines. |
 | Reader mode and read aloud | Gap | Gap | Gap | Test documents, text size and keyboard access. |
-| Offline reading list | Gap | Gap | Gap | Keep saved pages separate from bookmarks. |
+| Offline reading list | Partial | Partial | Partial | [Save separate reading links](../bench/reading_list.py) and mark them read or unread. No offline page copies. |
 | Page source and developer tools | Partial | Gap | Gap | [Windows](../src/browser.rs) exposes WebView2 developer tools. |
 
 ## Tabs, windows and profiles
@@ -39,7 +39,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Reorder and search tabs | Route | Route | Route | [Move tabs](../bench/tabs.py), [scroll](../bench/tab_scrolling.py) and [search 5,000 tabs by keyboard](../bench/tab_search.py). |
 | Pin tabs in the strip | Route | Route | Route | [Tab order](../src/tab_order.rs) preserves the pinned prefix. Recovery applies the same URL filters to both groups. |
 | Multi-select tabs | Route | Route | Route | [Mark a range or individual tabs](../bench/marked_tabs.py) to move, pin, unpin, bookmark, close or unload. |
-| Tab groups | Gap | Gap | Gap | Create, rename, collapse, move, remove and save groups. |
+| Tab groups | Partial | Partial | Partial | [Name, color and filter groups](../bench/tab_groups.py) in the current window. Mark a group to move or close its tabs. No collapse or saved groups. |
 | Close other tabs and tabs to the right | Route | Route | Route | [Group close](../src/tab_order.rs) checks the confirmed targets and skips pins. Reopen eligible URLs one at a time. |
 | Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
