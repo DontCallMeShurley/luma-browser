@@ -343,7 +343,9 @@ def check_launch_pair(report):
     require(pair["mode"] == "relaunch" and pair["pairs"] == 12 and pair["warmup_pairs"] == 1,
             "paired relaunch protocol")
     require(pair["binary_sha256"] == {
-        "baseline": ("df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3"
+        "baseline": ("345032404e58c8b1cf34dd1cbe48a5099d5a2a4dea8dd9bd48bd2141547a754a"
+                     if machine["luma"] == "0.23.0" else
+                     "df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3"
                      if machine["luma"] == "0.22.0" else
                      "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3"),
         "candidate": machine["binary_sha256"].lower(),
@@ -506,6 +508,38 @@ def check_folder_claims(message, engine):
                 engine["summary"]["candidate"]["reach_ms"]["max"], "time to last bookmark gain")
 
 
+def check_history_push(report):
+    data = report["history_push"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "a3e34145015eaebf9a426f2825fe2be9e5eef80c"
+            and (data["pairs"], data["warmup_pairs"], data["visits_per_batch"], data["history"],
+                 data["bookmarks"], data["show_bar"]) == (6, 1, 160, 400, 5000, True),
+            "history push comparison")
+    for key, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][key]
+        require(engine["host"] == host, "history host")
+        validate_pairs(engine, ("history_ms", "visit_ms"))
+        sizes = engine["bytes"]
+        require(0 < sizes["candidate"]["history_bytes"] < sizes["baseline"]["history_bytes"]
+                and sizes["candidate"]["visit_bytes"] - sizes["candidate"]["history_bytes"] ==
+                sizes["baseline"]["visit_bytes"] - sizes["baseline"]["history_bytes"] > 0,
+                "history packet size and identical tab states")
+    return data["engines"]["chromium"]["summary"]
+
+
+def check_push_claims(message, section):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.22.0", "Chromium", "160", "history", "400")),
+            "history update scope")
+    for metric in ("history_ms", "visit_ms"):
+        before, after = (section[v][metric] for v in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "history update times")
+        if metric == "history_ms" and "× faster" in intro:
+            require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                    "history update gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -522,7 +556,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -536,7 +570,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         jump = check_folder_jump(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0"):
+    if version == "0.23.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        updates = check_history_push(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -618,6 +656,8 @@ def main():
             check_history_claims(message, history)
         if version == "0.22.0":
             check_folder_claims(message, jump)
+        if version == "0.23.0":
+            check_push_claims(message, updates)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

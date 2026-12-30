@@ -68,6 +68,8 @@ Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested
 
 ## History
 
+Open **Recently closed tabs** from the main menu to search up to 30 addresses from this session. Select a result to reopen its URL. Form contents and page history are lost when a tab closes.
+
 Choose **Group by site** to expand visits under each hostname. The first 32 visits or sites appear immediately. **Show all** reveals the rest. Search and **Delete matches** include results outside the first page and in collapsed groups.
 
 Open **Menu → History** with **Ctrl+H** on Windows and Linux or **⌘Y** on macOS. Search titles and URLs, then narrow the results by exact hostname and date. `example.com` and `www.example.com` are separate sites. **Today**, **Last 7 days** and **Last 30 days** count local calendar days, including today.
