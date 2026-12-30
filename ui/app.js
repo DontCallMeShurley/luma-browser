@@ -1753,6 +1753,7 @@ async function checkBookmarkEdits(wait, url) {
     db.stars[1].folders?.[0] === "Open pages" && db.stars[2].folders?.[0] === "Saved & edited");
 
   const original = state.active, before = state.tabs.length, path = pathOf(db.stars[1]);
+  const priorIds = state.tabs.map(tab => tab.id);
   function choose(picker) {
     const option = [...picker.options].find(o => o.textContent === path);
     if (!option) throw Error("Missing saved folder");
@@ -1776,9 +1777,15 @@ async function checkBookmarkEdits(wait, url) {
     state.tabs[before].id === state.active && current().url === url + "second" &&
     current().title === "Luma Second" && !current().busy &&
     state.tabs[before + 1].url === url && state.tabs[before + 1].sleeping);
-  action("closeRight", original);
+  // Pinning and unpinning can leave the original page before another tab.
+  // Close only the appended pages and preserve every pre-existing tab.
+  send("select", { id: original });
+  await wait("return to the page that opened the folder", () =>
+    state.active === original && current().url === url && state.tabs[before + 1].sleeping);
+  action("closeRight", priorIds.at(-1));
   $("#confirmTabs").click();
-  await wait("return from folder to original tab", () => state.tabs.length === before &&
+  await wait("keep original tabs in order after closing folder", () => state.tabs.length === before &&
+    state.tabs.every((tab, i) => tab.id === priorIds[i]) &&
     state.active === original && current().url === url);
 }
 async function checkTabGroups(wait) {
