@@ -46,7 +46,7 @@ Right-click a tab and choose **New tab to the right** to open a blank tab beside
 
 Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
 
-Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Right-click a marked tab to bookmark the selection or unload its eligible background pages. Escape in the strip clears the marks.
+Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Right-click to pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
 
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 

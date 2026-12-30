@@ -74,6 +74,7 @@ python bench/marked_tabs.py
 python bench/recent_tabs.py
 python bench/history_push.py --pairs 6 --output history-push.json
 python bench/folder_jump.py --pairs 6 --output folder-jump.json
+python bench/folder_search.py --pairs 6 --output folder-search.json
 python bench/history_list.py --pairs 6 --output history-list.json
 python bench/history_delta.py --pairs 6 --output history-updates.json
 python bench/bookmark_edit.py

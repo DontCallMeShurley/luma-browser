@@ -343,11 +343,13 @@ def check_launch_pair(report):
     require(pair["mode"] == "relaunch" and pair["pairs"] == 12 and pair["warmup_pairs"] == 1,
             "paired relaunch protocol")
     require(pair["binary_sha256"] == {
-        "baseline": ("345032404e58c8b1cf34dd1cbe48a5099d5a2a4dea8dd9bd48bd2141547a754a"
-                     if machine["luma"] == "0.23.0" else
-                     "df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3"
-                     if machine["luma"] == "0.22.0" else
-                     "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3"),
+        "baseline": {
+            "0.20.0": "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3",
+            "0.21.0": "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3",
+            "0.22.0": "df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3",
+            "0.23.0": "345032404e58c8b1cf34dd1cbe48a5099d5a2a4dea8dd9bd48bd2141547a754a",
+            "0.24.0": "23e829ca7d1bcb465e0d81b6a8df953017566725a9fbd43a9e3089aca1792984",
+        }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
     timings = {
@@ -540,6 +542,37 @@ def check_push_claims(message, section):
                     "history update gain")
 
 
+def check_folder_search(report):
+    data = report["folder_search"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "7d9939dbe7b3d5575066ed105cf239240f52eed6"
+            and (data["pairs"], data["warmup_pairs"], data["size"], data["batch"], data["query"])
+            == (6, 1, 5000, 80, "report 4827"), "folder search comparison")
+    for key, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][key]
+        require(engine["host"] == host, "folder search platform")
+        validate_pairs(engine, ("open_ms", "search_ms", "combined_ms"))
+        for row in engine["warmup"] + engine["samples"]:
+            inputs = row["input_ms"]
+            require(row["result_counts"] == [5000, 1999, 1000, 1000, 1000, 1000, 1000, 222, 22, 3, 1]
+                    and len(inputs) == len(data["query"]) and all(0 <= t < math.inf for t in inputs)
+                    and math.isclose(sum(inputs), row["search_ms"], rel_tol=1e-12)
+                    and row["combined_ms"] == row["open_ms"] + row["search_ms"], "folder input sequence")
+    return data["engines"]["chromium"]["summary"]
+
+
+def check_search_claims(message, section):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.23.0", "Chromium", "5,000", "report 4827", "search")),
+            "folder search scope")
+    before, after = (section[v]["search_ms"] for v in ("baseline", "candidate"))
+    a, b = before["median"], after["median"]
+    require(f"{a:.2f} → {b:.2f} ms" in intro, "search timing")
+    if "× faster" in intro:
+        require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                "search gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -556,7 +589,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -574,7 +607,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         updates = check_history_push(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0"):
+    if version == "0.24.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        search = check_folder_search(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -658,6 +695,8 @@ def main():
             check_folder_claims(message, jump)
         if version == "0.23.0":
             check_push_claims(message, updates)
+        if version == "0.24.0":
+            check_search_claims(message, search)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
