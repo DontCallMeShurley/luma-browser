@@ -78,7 +78,7 @@ fn sample(pair: usize, variant: &'static str, visits: [f64; VISITS.len()]) -> Sa
 
 fn run_pair(bookmarks: usize, pair: usize) -> [Sample; 2] {
     let (left, right) = (Temp::new(), Temp::new());
-    let mut baseline = fixture(bookmarks);
+    let mut baseline = LiveLibrary::from(fixture(bookmarks));
     let initial = fixture(bookmarks);
     baseline.save(&left.0).unwrap();
     initial.save(&right.0).unwrap();
@@ -92,7 +92,12 @@ fn run_pair(bookmarks: usize, pair: usize) -> [Sample; 2] {
         page.title = format!("Travel notes \"{step}\" & café");
         page.time = 1_700_001_000 + step as u64;
         let copy = page.clone();
-        let old = || (baseline.visit(page), baseline.save(&left.0));
+        let old = || {
+            (
+                baseline.visit(page),
+                baseline.save_contiguous_fixture(&left.0),
+            )
+        };
         let new = || (candidate.visit(copy), candidate.save_visit(&right.0));
         if baseline_first {
             a[step] = timed(old);
@@ -130,12 +135,17 @@ fn summary(samples: &[Sample], variant: &str) -> Value {
 }
 
 fn scenario(bookmarks: usize) -> Value {
+    let mut snapshot = fixture(bookmarks);
+    snapshot.history.clear();
+    let recovery_bytes = serde_json::to_vec(&snapshot).unwrap().len();
     let warmup = run_pair(bookmarks, 0);
     let samples: Vec<_> = (1..=PAIRS)
         .flat_map(|pair| run_pair(bookmarks, pair))
         .collect();
     json!({
         "bookmarks": bookmarks,
+        "recovery_bytes": recovery_bytes,
+        "verify_buffer_bytes": recovery_bytes.min(crate::profile::VERIFY_BUFFER),
         "warmup": warmup,
         "samples": samples,
         "summary": {
@@ -150,6 +160,8 @@ fn scenario(bookmarks: usize) -> Value {
 fn paired_visit_saves() {
     let report = json!({
         "pairs": PAIRS,
+        "reference": "contiguous writes and full backup reads",
+        "candidate": "split writes and bounded backup reads",
         "warmup_pairs": 1,
         "history": 400,
         "pins": 8,
@@ -157,7 +169,9 @@ fn paired_visit_saves() {
         "subsequent_visits": VISITS.len() - 1,
         "visit_ids": VISITS,
         "method": concat!(
-            "One temporary profile per variant per pair. Each step times visit plus save ",
+            "One temporary profile per variant per pair. Both variants use the same cache policy. ",
+            "Recovery bytes describe one serialized history-free file. Buffer bytes are the ",
+            "candidate's read capacity, not total memory. Each step times visit plus save ",
             "with atomic primary writes and normal recovery checks. An unchanged recovery ",
             "copy need not be rewritten. Order alternates by pair. First visit includes ",
             "any cache initialization. Subsequent and batch times sum eight and nine saves. ",

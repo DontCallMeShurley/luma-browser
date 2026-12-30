@@ -2,7 +2,7 @@
 use crate::library::Library;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -44,12 +44,19 @@ fn temporary(dir: &Path, ext: &str) -> PathBuf {
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_parts(path, &[bytes])
+}
+
+fn atomic_write_parts(path: &Path, parts: &[&[u8]]) -> io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("Profile path unavailable"))?;
     let tmp = temporary(dir, "tmp");
     let mut file = OpenOptions::new().write(true).create_new(true).open(&tmp)?;
-    let result = file.write_all(bytes).and_then(|_| file.sync_all());
+    let result = parts
+        .iter()
+        .try_for_each(|bytes| file.write_all(bytes))
+        .and_then(|_| file.sync_all());
     drop(file);
     let result = result.and_then(|_| fs::rename(&tmp, path));
     if result.is_err() {
@@ -97,19 +104,40 @@ fn snapshot(dir: &Path, library: &Library, primary: &[u8]) -> io::Result<()> {
     snapshot_from_tail(dir, library, recovery_tail(primary))
 }
 
+// Compare the actual file through EOF, even after a same-size replacement.
+// A damaged oversized backup must not determine the size of our allocation.
+pub(crate) const VERIFY_BUFFER: usize = 64 * 1024;
+
+fn matches_parts(path: &Path, parts: &[&[u8]]) -> io::Result<bool> {
+    let expected = parts.iter().map(|part| part.len()).sum::<usize>();
+    let mut reader = BufReader::with_capacity(expected.clamp(1, VERIFY_BUFFER), File::open(path)?);
+    for &part in parts {
+        let mut rest = part;
+        while !rest.is_empty() {
+            let chunk = reader.fill_buf()?;
+            let count = chunk.len().min(rest.len());
+            if count == 0 || chunk[..count] != rest[..count] {
+                return Ok(false);
+            }
+            reader.consume(count);
+            rest = &rest[count..];
+        }
+    }
+    Ok(reader.fill_buf()?.is_empty())
+}
+
 fn snapshot_from_tail(dir: &Path, library: &Library, tail: Option<&[u8]>) -> io::Result<()> {
     let path = dir.join(BACKUP);
     if let Some(tail) = tail {
-        // Match the actual bytes, even if a replacement kept the size and
-        // timestamp. On a visit, usually no new backup buffer is needed.
-        if fs::read(&path).is_ok_and(|s| s.strip_prefix(EMPTY_HISTORY) == Some(tail)) {
+        let parts = [EMPTY_HISTORY, tail];
+        if matches_parts(&path, &parts).unwrap_or(false) {
             return Ok(());
         }
-        return atomic_write(&path, &[EMPTY_HISTORY, tail].concat());
+        return atomic_write_parts(&path, &parts);
     }
     // A future schema or serializer may put history elsewhere.
     let bytes = structured_backup(library)?;
-    if fs::read(&path).is_ok_and(|s| s == bytes) {
+    if matches_parts(&path, &[&bytes]).unwrap_or(false) {
         return Ok(());
     }
     atomic_write(&path, &bytes)
@@ -233,15 +261,47 @@ impl LiveLibrary {
         self.pending_visit
     }
 
-    pub fn save_visit(&mut self, dir: &Path) -> io::Result<()> {
-        if !std::mem::take(&mut self.pending_visit) {
-            return save(dir, &self.inner);
+    // Reference for the paired benchmark. Its fixture pre-seeds the exact
+    // recovery copy, so a mismatch indicates a broken workload.
+    #[cfg(test)]
+    pub(crate) fn save_contiguous_fixture(&mut self, dir: &Path) -> io::Result<()> {
+        assert!(std::mem::take(&mut self.pending_visit));
+        fn verify(dir: &Path, expected: &[u8]) -> io::Result<()> {
+            let bytes = fs::read(dir.join(BACKUP))?;
+            if bytes.strip_prefix(EMPTY_HISTORY) != Some(expected) {
+                return Err(io::Error::other("Unexpected recovery copy"));
+            }
+            Ok(())
         }
         if let Some(tail) = self.tail.take() {
             let mut primary = HISTORY_PREFIX.to_vec();
             serde_json::to_writer(&mut primary, &self.inner.history)?;
             primary.extend_from_slice(&tail);
             atomic_write(&dir.join(PRIMARY), &primary)?;
+            verify(dir, &tail)?;
+            self.tail = Some(tail);
+        } else {
+            let primary = write_primary(dir, &self.inner)?;
+            let tail = recovery_tail(&primary).expect("Expected a serialized fixture");
+            verify(dir, tail)?;
+            if CACHE_BYTES.contains(&tail.len()) {
+                self.tail = Some(tail.into());
+            }
+        }
+        Ok(())
+    }
+
+    pub fn save_visit(&mut self, dir: &Path) -> io::Result<()> {
+        if !std::mem::take(&mut self.pending_visit) {
+            return save(dir, &self.inner);
+        }
+        if let Some(tail) = self.tail.take() {
+            // Write history and cached settings to the same temporary file.
+            // Release the history buffer before checking the recovery copy.
+            let mut history = HISTORY_PREFIX.to_vec();
+            serde_json::to_writer(&mut history, &self.inner.history)?;
+            atomic_write_parts(&dir.join(PRIMARY), &[&history, &tail])?;
+            drop(history);
             snapshot_from_tail(dir, &self.inner, Some(&tail))?;
             self.tail = Some(tail);
         } else {
@@ -1323,6 +1383,39 @@ pub(crate) mod tests {
         assert!(db.tail.is_none());
         assert_eq!(load(&tmp.0.join(PRIMARY)).unwrap().theme, "custom");
         assert_recovery(&tmp.0, &db);
+    }
+
+    #[test]
+    fn recovery_comparison_checks_chunk_edges_and_trailing_bytes() {
+        let tmp = Temp::new();
+        let path = tmp.0.join(BACKUP);
+        for size in [
+            0,
+            1,
+            VERIFY_BUFFER - 1,
+            VERIFY_BUFFER,
+            VERIFY_BUFFER + 1,
+            3 * VERIFY_BUFFER + 17,
+        ] {
+            let tail = vec![b'x'; size];
+            let parts = [EMPTY_HISTORY, &[], tail.as_slice()];
+            atomic_write_parts(&path, &parts).unwrap();
+            assert!(matches_parts(&path, &parts).unwrap());
+            let mut bytes = fs::read(&path).unwrap();
+            assert_eq!(bytes, parts.concat());
+            let last = bytes.len() - 1;
+            for i in [0, EMPTY_HISTORY.len() - 1, VERIFY_BUFFER.min(last), last] {
+                bytes[i] ^= 1;
+                fs::write(&path, &bytes).unwrap();
+                assert!(!matches_parts(&path, &parts).unwrap());
+                bytes[i] ^= 1;
+            }
+            fs::write(&path, &bytes[..last]).unwrap();
+            assert!(!matches_parts(&path, &parts).unwrap());
+            bytes.push(0);
+            fs::write(&path, &bytes).unwrap();
+            assert!(!matches_parts(&path, &parts).unwrap());
+        }
     }
 
     #[test]

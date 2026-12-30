@@ -154,6 +154,7 @@ jobs:
           python -B bench/group_collapse.py
           python -B bench/memory_settings.py
           python -B bench/startup_pages.py
+          python -B bench/home_control.py
           python -B bench/folder_rename.py
           python -B bench/downloads.py
           python -B bench/history_filters.py

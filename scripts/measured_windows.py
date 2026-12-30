@@ -15,7 +15,7 @@ def run(*args):
 
 def check_source(version, machine, parent, changes, run_info, repo):
     allowed = {"README.md", "docs/guide.md", "docs/benchmarks.md", "docs/feature-coverage.md",
-               "scripts/check-benchmarks.py", f".github/releases/v{version}.md",
+               "docs/chromium-commands.md", "scripts/check-benchmarks.py", f".github/releases/v{version}.md",
                f"bench/windows-{version}.json"}
     if changes - allowed or machine["revision"] != parent or machine["luma"] != version:
         raise ValueError("Release source changed after measurement")
