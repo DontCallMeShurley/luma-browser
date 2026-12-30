@@ -68,15 +68,121 @@ struct Tab {
 #[derive(Debug, PartialEq, Eq)]
 enum PageAction {
     Ignore,
+    Unchanged,
     Refresh,
     Defer,
     Visit,
+}
+
+// Read all five properties together, then check the navigation token before
+// installing them. An ignored callback must never swallow the next real change.
+struct PageRead {
+    url: String,
+    title: String,
+    back: bool,
+    forward: bool,
+    zoom: f64,
 }
 
 #[cfg(test)]
 mod tab_tests {
     use super::*;
     use std::rc::Rc;
+
+    fn page() -> PageRead {
+        PageRead {
+            url: "https://example.org/one".into(),
+            title: "Chapter".into(),
+            back: false,
+            forward: false,
+            zoom: 1.,
+        }
+    }
+
+    #[test]
+    fn only_identical_page_reads_can_skip_shell_work() {
+        let mut tab = Tab::opening(1, Some(page().url)).unwrap();
+        let mut update = |read| tab.refresh_page(&Event::Update(1), Some(read), true);
+        assert_eq!(update(page()), PageAction::Refresh);
+        for _ in 0..4 {
+            assert_eq!(update(page()), PageAction::Unchanged);
+        }
+        for change in [
+            PageRead {
+                title: "Changed".into(),
+                ..page()
+            },
+            PageRead {
+                url: "https://example.org/one#part".into(),
+                ..page()
+            },
+            PageRead {
+                back: true,
+                ..page()
+            },
+            PageRead {
+                forward: true,
+                ..page()
+            },
+            PageRead {
+                zoom: 1.25,
+                ..page()
+            },
+        ] {
+            assert_eq!(update(change), PageAction::Refresh);
+            assert_eq!(update(page()), PageAction::Refresh);
+            assert_eq!(update(page()), PageAction::Unchanged);
+        }
+    }
+
+    #[test]
+    fn identical_reads_still_show_loading_failure_and_success() {
+        let mut tab = Tab::opening(1, Some(page().url)).unwrap();
+        tab.install_page(page());
+        let view = Rc::new(Cell::new(Navigation::Pending(7)));
+        let token = NavigationToken::new(&Rc::downgrade(&view), 7);
+        let start = Event::Loading(1, true, token.clone());
+        assert_eq!(
+            tab.refresh_page(&start, Some(page()), true),
+            PageAction::Refresh
+        );
+        assert!(tab.busy);
+        assert_eq!(
+            tab.refresh_page(&start, Some(page()), true),
+            PageAction::Unchanged
+        );
+        view.set(Navigation::Failed(7));
+        let failed = Event::Loading(1, false, token);
+        assert_eq!(tab.refresh_page(&failed, None, true), PageAction::Refresh);
+        assert!(!tab.busy);
+        view.set(Navigation::Succeeded(8));
+        let visit = Event::Visit(1, NavigationToken::new(&Rc::downgrade(&view), 8));
+        assert_eq!(
+            tab.refresh_page(&visit, Some(page()), false),
+            PageAction::Defer
+        );
+        assert_eq!(
+            tab.refresh_page(&visit, Some(page()), true),
+            PageAction::Visit
+        );
+    }
+
+    #[test]
+    fn superseded_reads_never_hide_an_update_for_the_new_document() {
+        let mut tab = Tab::opening(1, Some("https://example.org/old".into())).unwrap();
+        let view = Rc::new(Cell::new(Navigation::Pending(9)));
+        let stale = Event::Visit(1, NavigationToken::new(&Rc::downgrade(&view), 8));
+        assert_eq!(
+            tab.refresh_page(&stale, Some(page()), true),
+            PageAction::Ignore
+        );
+        assert_eq!(tab.url, "https://example.org/old");
+        assert_eq!(
+            tab.refresh_page(&Event::Update(1), Some(page()), true),
+            PageAction::Refresh
+        );
+        assert_eq!(tab.url, page().url);
+    }
 
     #[test]
     fn page_updates_keep_busy_until_failure_or_success_even_for_invalid_sources() {
@@ -370,27 +476,68 @@ impl Tab {
         }
         PageAction::Refresh
     }
-    unsafe fn update(&mut self) -> bool {
-        let Some(v) = &self.view else { return false };
+    unsafe fn read_page(&mut self) -> Option<PageRead> {
+        let v = self.view.as_ref()?;
         let src = read_str(|s| v.web.Source(s));
-        if src != self.url {
+        let url = if src != self.url {
+            // Invalidate recovery even if a later read fails or is superseded.
             self.resumable = false;
-            let Some(url) = safe_url(&src) else {
-                return false;
-            };
+            let url = safe_url(&src)?;
             if self.url != url {
                 self.resume_zoom = None;
             }
-            self.url = url;
+            url
+        } else {
+            src
+        };
+        let mut title = read_str(|s| v.web.DocumentTitle(s));
+        if title.len() > 200 {
+            title = title.chars().take(200).collect();
         }
-        self.title = read_str(|s| v.web.DocumentTitle(s))
-            .chars()
-            .take(200)
-            .collect();
-        self.back = read_bit(|b| v.web.CanGoBack(b));
-        self.forward = read_bit(|b| v.web.CanGoForward(b));
-        let _ = v.ctl.ZoomFactor(&mut self.zoom);
-        !self.url.is_empty()
+        let back = read_bit(|b| v.web.CanGoBack(b));
+        let forward = read_bit(|b| v.web.CanGoForward(b));
+        let mut zoom = self.zoom;
+        let _ = v.ctl.ZoomFactor(&mut zoom);
+        Some(PageRead {
+            url,
+            title,
+            back,
+            forward,
+            zoom,
+        })
+    }
+    fn install_page(&mut self, page: PageRead) -> bool {
+        if self.url == page.url
+            && self.title == page.title
+            && self.back == page.back
+            && self.forward == page.forward
+            && self.zoom == page.zoom
+        {
+            return false;
+        }
+        self.url = page.url;
+        self.title = page.title;
+        self.back = page.back;
+        self.forward = page.forward;
+        self.zoom = page.zoom;
+        true
+    }
+    fn refresh_page(&mut self, event: &Event, page: Option<PageRead>, ready: bool) -> PageAction {
+        let busy = self.busy;
+        let valid = page.as_ref().is_some_and(|p| !p.url.is_empty());
+        let action = self.apply_page_event(event, valid, ready);
+        if action == PageAction::Ignore {
+            return action;
+        }
+        let changed = page.is_some_and(|p| self.install_page(p));
+        // Source, history, zoom and title callbacks often report the same row.
+        // Only trim a redundant shell refresh. Visits, idle tracking, recovery
+        // checks and the first startup snapshot still follow their usual path.
+        if action == PageAction::Refresh && !changed && busy == self.busy {
+            PageAction::Unchanged
+        } else {
+            action
+        }
     }
     fn name(&self) -> &str {
         if self.home {
@@ -2012,7 +2159,9 @@ impl Browser {
                     };
                     if name == "zoom" {
                         self.tabs[i].resume_zoom = None;
-                        self.tabs[i].update();
+                        if let Some(page) = self.tabs[i].read_page() {
+                            self.tabs[i].install_page(page);
+                        }
                         if let Some(host) = host_name(&self.tabs[i].url) {
                             let zoom = self.tabs[i].zoom;
                             if (zoom - 1.).abs() < 0.001 {
@@ -2548,8 +2697,8 @@ impl Browser {
                 }
                 if let Some(i) = self.index(id) {
                     let t = &mut self.tabs[i];
-                    let valid_page = t.update();
-                    let action = t.apply_page_event(&e, valid_page, self.ready);
+                    let page = t.read_page();
+                    let action = t.refresh_page(&e, page, self.ready);
                     if action == PageAction::Ignore {
                         return Ok(true);
                     }
@@ -2622,7 +2771,9 @@ impl Browser {
                         }
                         return Ok(true);
                     }
-                    self.sync_with(SyncMode::Update(i))
+                    if action == PageAction::Refresh {
+                        self.sync_with(SyncMode::Update(i));
+                    }
                 }
             }
             Event::FocusPage(id) if id == self.active && !self.find.on_tab(id) => {
