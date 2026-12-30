@@ -248,6 +248,8 @@ jobs:
         run: python -B bench/window_mode.py --pairs 6 --output window-mode.json
       - name: Compare six sleeping tab selections with full and compact messages
         run: python -B bench/tab_wake.py --pairs 6 --output tab-wake.json
+      - name: Compare six selections of tabs that are still loading
+        run: python -B bench/busy_tabs.py --pairs 6 --output busy-tabs.json
       - name: Compare opening bookmark folders in the background
         run: python -B bench/folder_batch.py --pairs 6 --output folder-batch.json
       - name: Compare switching tabs with nine groups open or collapsed
@@ -296,6 +298,7 @@ jobs:
             window-mode.json
             folder-batch.json
             tab-wake.json
+            busy-tabs.json
             group-switch.json
             recent-filter.json
             large-tabs.json

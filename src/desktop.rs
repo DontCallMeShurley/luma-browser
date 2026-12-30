@@ -2172,21 +2172,60 @@ mod tests {
     }
 
     #[test]
-    fn closing_into_a_cold_or_busy_neighbor_sends_one_full_snapshot() {
-        for loaded in [false, true] {
+    fn closing_into_a_cold_neighbor_publishes_the_wake_in_a_full_snapshot() {
+        let mut app = background_tabs();
+        app.tabs[3].loaded = false;
+        app.ready = true;
+        app.sync();
+        let next = one_tab_update(&mut app, json!({"cmd":"close","id":3}));
+        assert_eq!(next["kind"], "state");
+        assert_eq!(next["revision"], 2);
+        assert_eq!(next["active"], 4);
+        assert_eq!(next["tabs"][2]["id"], 4);
+        assert_eq!(next["tabs"][2]["sleeping"], false);
+        assert_eq!(next["tabs"][2]["busy"], true);
+        assert_eq!(next["tabs"].as_array().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn closing_onto_a_loading_neighbor_only_removes_the_closed_row() {
+        // The selected neighbor is to the right, or to the left at the end.
+        for active in [3, 5] {
             let mut app = background_tabs();
-            app.tabs[3].loaded = loaded;
-            app.tabs[3].busy = loaded;
+            app.active = active;
+            app.tabs[3].busy = true;
             app.ready = true;
-            app.sync();
-            let next = one_tab_update(&mut app, json!({"cmd":"close","id":3}));
-            assert_eq!(next["kind"], "state");
+            let mut base = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+            assert!(TEST_VIEWS
+                .with(|cell| cell.replace(Some(Vec::new())))
+                .is_none());
+            let next = one_tab_update(&mut app, json!({"cmd":"close","id":active}));
+            assert_eq!(
+                TEST_VIEWS.with(|cell| cell.take().unwrap()),
+                [
+                    json!(["close", active, ""]),
+                    json!(["select", 4, ""]),
+                    json!(["focus", 4, ""])
+                ]
+            );
+            assert_eq!(next["kind"], "tabRemoved");
             assert_eq!(next["revision"], 2);
             assert_eq!(next["active"], 4);
-            assert_eq!(next["tabs"][2]["id"], 4);
-            assert_eq!(next["tabs"][2]["sleeping"], false);
-            assert_eq!(next["tabs"][2]["busy"], true);
-            assert_eq!(next["tabs"].as_array().unwrap().len(), 4);
+            assert_eq!(next["count"], 4);
+            assert_eq!(next["id"], active);
+            assert!(next.get("tabs").is_none() && app.current().busy);
+            let index = next["index"].as_u64().unwrap() as usize;
+            assert_eq!(
+                base["tabs"].as_array_mut().unwrap().remove(index)["id"],
+                active
+            );
+            let full = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+            assert_eq!(full["tabs"], base["tabs"]);
+            for key in [
+                "active", "home", "back", "forward", "zoom", "reopen", "retry",
+            ] {
+                assert_eq!(full[key], next[key]);
+            }
         }
     }
 
@@ -2338,9 +2377,29 @@ mod tests {
         assert_eq!(home[1]["revision"], 3);
         assert_eq!(home[1]["home"], true);
         assert_eq!(home[2]["cmd"], "address");
+        assert!(TEST_VIEWS
+            .with(|cell| cell.replace(Some(Vec::new())))
+            .is_none());
         let pending = messages(|| app.command(json!({"cmd":"number","id":1})));
-        assert_eq!(pending[1]["kind"], "state");
-        assert_eq!(pending[1]["revision"], 4);
+        let id = app.active;
+        assert_eq!(
+            TEST_VIEWS.with(|cell| cell.take().unwrap()),
+            [json!(["select", id, ""]), json!(["focus", id, ""])]
+        );
+        assert_eq!(pending[0]["kind"], "dismiss");
+        assert_eq!(pending[1]["kind"], "selection");
+        assert_eq!(pending[1]["revision"], 3);
+        assert_eq!(pending[1]["active"], wake[1]["active"]);
+        assert!(app.current().busy && pending[1].get("tabs").is_none());
+        let url = app.current().url.clone();
+        let failed = messages(|| app.page(id, url, "".into(), false, false, false, false, 23));
+        assert_eq!(failed[0]["kind"], "tabUpdated");
+        assert_eq!(failed[0]["revision"], 4);
+        assert_eq!(failed[0]["retry"], 23);
+        assert_eq!(failed[0]["tab"]["busy"], false);
+        let full = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+        assert_eq!(full["tabs"][1], failed[0]["tab"]);
+        assert_eq!(full["retry"], failed[0]["retry"]);
     }
 
     #[test]

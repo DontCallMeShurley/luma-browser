@@ -94,11 +94,12 @@ pub enum SyncMode {
 
 impl SyncMode {
     /// Decide before a cold selection creates a view or changes the busy flag.
+    /// A started page already has an awake row, even while it is loading.
     /// Only a different tab can supply a wake index and ID.
     pub fn for_target(
         self,
         home: bool,
-        loaded: bool,
+        started: bool,
         busy: bool,
         wake: Option<(usize, u64)>,
     ) -> Self {
@@ -109,9 +110,11 @@ impl SyncMode {
             // Only a foreground folder selects a new, still-unloaded page.
             Self::Append {
                 background: false, ..
-            } if !home && !loaded && !busy => self,
-            Self::Selection | Self::Remove { .. } if home || (loaded && !busy) => self,
-            Self::Selection if !home && !loaded && !busy => match wake {
+            } if !home && !started && !busy => self,
+            // Selecting a page that is already loading does not change its
+            // row. The next page event will publish any changes separately.
+            Self::Selection | Self::Remove { .. } if home || started => self,
+            Self::Selection if !home && !started && !busy => match wake {
                 Some((index, id)) => Self::Activate { index, id },
                 None => Self::Full,
             },
@@ -612,9 +615,10 @@ mod tests {
                 SyncMode::Update(3).for_target(false, loaded, busy, None),
                 SyncMode::Update(3)
             ));
+            let selected = SyncMode::Selection.for_target(false, loaded, busy, None);
             assert!(matches!(
-                SyncMode::Selection.for_target(false, loaded, busy, None),
-                SyncMode::Full
+                (loaded, selected),
+                (true, SyncMode::Selection) | (false, SyncMode::Full)
             ));
         }
     }
@@ -666,10 +670,12 @@ mod tests {
         assert!(wire.len() < 1024 && wire.len() * 100 < full.len());
         assert_eq!(tabs[index].reads.get(), 1);
         assert_eq!(tabs.iter().map(|row| row.reads.get()).sum::<usize>(), 1);
+        let reselect = SyncMode::Selection.for_target(false, true, true, Some((index, 5000)));
         assert_eq!(
-            serde_json::to_value(revision.payload(SyncMode::Selection, &tabs)).unwrap(),
+            serde_json::to_value(revision.payload(reselect, &tabs)).unwrap(),
             json!({"kind":"selection","revision":2})
         );
+        assert_eq!(tabs.iter().map(|row| row.reads.get()).sum::<usize>(), 1);
     }
 
     #[test]
@@ -688,7 +694,6 @@ mod tests {
             activate(0, 1),
             activate(2, 3),
             activate(usize::MAX, 2),
-            SyncMode::Selection.for_target(false, true, true, Some((1, 2))),
             SyncMode::Selection.for_target(false, false, true, Some((1, 2))),
             SyncMode::Full.for_target(false, false, false, Some((1, 2))),
         ] {
@@ -747,7 +752,8 @@ mod tests {
         let remove = SyncMode::Remove { index: 0, id: 1 };
         for (home, loaded, busy, kind) in [
             (false, false, false, "state"),
-            (false, true, true, "state"),
+            (false, false, true, "state"),
+            (false, true, true, "tabRemoved"),
             (true, false, false, "tabRemoved"),
             (false, true, false, "tabRemoved"),
         ] {

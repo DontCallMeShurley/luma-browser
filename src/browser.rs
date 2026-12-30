@@ -282,8 +282,7 @@ mod tab_tests {
         let mut tabs = [Tab::new(2), Tab::new(7)];
         let revision = TabRevision::default();
         let update = |rows: &[Tab]| {
-            let tab = &rows[1];
-            let mode = SyncMode::Update(1).for_target(tab.home, tab.view.is_some(), tab.busy, None);
+            let mode = rows[1].sync_mode(SyncMode::Update(1), 1, 7);
             serde_json::to_value(revision.payload(mode, rows)).unwrap()
         };
         assert_eq!(update(&tabs)["kind"], "state");
@@ -318,12 +317,7 @@ mod tab_tests {
         let base = serde_json::to_value(revision.payload(SyncMode::Full, &tabs)).unwrap();
         let row = &mut tabs[0];
         assert!(row.suspended());
-        let mode = SyncMode::Selection.for_target(
-            row.home,
-            row.view.is_some(),
-            row.busy,
-            Some((0, row.id)),
-        );
+        let mode = row.sync_mode(SyncMode::Selection, 0, 9);
         row.busy = true;
         let mut expected = base["tabs"][0].clone();
         expected["busy"] = json!(true);
@@ -332,11 +326,46 @@ mod tab_tests {
             serde_json::to_value(revision.payload(mode, &tabs)).unwrap(),
             json!({"kind":"tabActivated","revision":2,"index":0,"tab":expected})
         );
+        // Switch away and back before WebView2 returns the controller. The
+        // page is already awake and cannot create or claim a second view.
+        for index in [1, 0] {
+            let mode = tabs[index].sync_mode(SyncMode::Selection, index, tabs[1 - index].id);
+            assert!(!tabs[index].suspended());
+            assert_eq!(
+                serde_json::to_value(revision.payload(mode, &tabs)).unwrap(),
+                json!({"kind":"selection","revision":2})
+            );
+        }
+        assert!(tabs[0].view.is_none() && tabs[0].busy);
         assert!(tabs[0].restore_mute(|| false));
         let corrected = serde_json::to_value(revision.payload(SyncMode::Update(0), &tabs)).unwrap();
         assert_eq!(corrected["kind"], "tabUpdated");
         assert_eq!(corrected["revision"], 3);
-        assert_eq!(corrected["tab"]["mute"], false);
+        expected["mute"] = json!(false);
+        assert_eq!(corrected["tab"], expected);
+    }
+
+    #[test]
+    fn closing_onto_a_pending_controller_keeps_the_published_row() {
+        let mut page = Tab::opening(7, Some("https://example.org/".into())).unwrap();
+        page.busy = true;
+        let mut tabs = vec![page, Tab::new(9)];
+        let revision = TabRevision::default();
+        let send = |mode, rows: &[Tab]| serde_json::to_value(revision.payload(mode, rows)).unwrap();
+        let base = send(SyncMode::Full, &tabs);
+        tabs.pop();
+        let close = SyncMode::Remove { index: 1, id: 9 };
+        let mode = tabs[0].sync_mode(close, 0, 9);
+        assert!(!tabs[0].suspended());
+        assert_eq!(
+            send(mode, &tabs),
+            json!({"kind":"tabRemoved","revision":2,"index":1,"id":9,"count":1})
+        );
+        assert_eq!(send(SyncMode::Full, &tabs)["tabs"][0], base["tabs"][0]);
+        tabs[0].url.clear();
+        assert!(matches!(tabs[0].sync_mode(close, 0, 9), SyncMode::Full));
+        tabs[0].busy = false;
+        assert!(matches!(tabs[0].sync_mode(close, 0, 9), SyncMode::Full));
     }
 
     #[test]
@@ -457,6 +486,14 @@ impl Tab {
     }
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
+    }
+    fn sync_mode(&self, mode: SyncMode, index: usize, active: u64) -> SyncMode {
+        // The loading row is published as soon as creation starts, before
+        // WebView2 delivers its controller. Only a sleeper needs activation.
+        let started = self.view.is_some() || (self.busy && !self.url.is_empty());
+        let wake =
+            (active != self.id && self.pending_controller.is_none()).then_some((index, self.id));
+        mode.for_target(self.home, started, self.busy, wake)
     }
     fn retry_token(&self) -> Option<u64> {
         if self.home || self.busy {
@@ -1343,8 +1380,7 @@ impl Browser {
         let target = &self.tabs[i];
         let inserted = matches!(mode, SyncMode::Insert(at) if at == i);
         let opening = self.db.prepare_next_view && Reservation::opening(target, i, mode);
-        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
-        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
+        let mode = target.sync_mode(mode, i, self.active);
         let waking = self
             .blank
             .as_ref()
