@@ -1,6 +1,7 @@
 //! The native hosts expose the same small set of fields to the local shell.
 //! Borrow titles, addresses and icons until the JSON message has been written.
 use serde::{Serialize, Serializer};
+use std::cell::Cell;
 
 #[derive(Serialize)]
 pub struct Summary<'a> {
@@ -22,11 +23,70 @@ fn rows<S: Serializer, T: Describe>(tabs: &[T], out: S) -> Result<S::Ok, S::Erro
     out.collect_seq(tabs.iter().map(Describe::describe))
 }
 
+#[derive(Clone, Copy)]
+pub enum SyncMode {
+    Full,
+    Selection,
+}
+
+impl SyncMode {
+    /// Decide before a cold selection creates a view or changes the busy flag.
+    pub fn for_target(self, home: bool, loaded: bool, busy: bool) -> Self {
+        if home || (loaded && !busy) {
+            self
+        } else {
+            Self::Full
+        }
+    }
+}
+
 #[derive(Serialize)]
-#[serde(tag = "kind", rename = "state", bound(serialize = "T: Describe"))]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    bound(serialize = "T: Describe")
+)]
+pub enum Payload<'a, T> {
+    State {
+        revision: u64,
+        #[serde(serialize_with = "rows")]
+        tabs: &'a [T],
+    },
+    Selection {
+        revision: u64,
+    },
+}
+
+/// Independent of the bookmark revision. Only a full snapshot establishes a
+/// new set of rows, including a response to a syncTabs recovery request.
+#[derive(Default)]
+pub struct TabRevision(Cell<u64>);
+
+impl TabRevision {
+    pub fn payload<'a, T>(&self, mode: SyncMode, tabs: &'a [T]) -> Payload<'a, T> {
+        let revision = self.0.get();
+        if matches!(mode, SyncMode::Selection) && revision != 0 {
+            return Payload::Selection { revision };
+        }
+        // Keep the wire value positive and exactly representable in JavaScript.
+        let next = if revision == (1 << 53) - 1 {
+            1
+        } else {
+            revision + 1
+        };
+        self.0.set(next);
+        Payload::State {
+            revision: next,
+            tabs,
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(bound(serialize = "T: Describe"))]
 pub struct State<'a, T> {
-    #[serde(serialize_with = "rows")]
-    pub tabs: &'a [T],
+    #[serde(flatten)]
+    pub payload: Payload<'a, T>,
     pub active: u64,
     pub home: bool,
     pub back: bool,
@@ -95,8 +155,26 @@ mod tests {
         serde_json::to_string(&msg).unwrap()
     }
 
+    // Preserve both historical encoders and the exact byte counts used by
+    // measure_tab_state. Production messages now also include a revision.
+    #[derive(Serialize)]
+    #[serde(tag = "kind", rename = "state", bound(serialize = "T: Describe"))]
+    struct HistoricalState<'a, T> {
+        #[serde(serialize_with = "rows")]
+        tabs: &'a [T],
+        active: u64,
+        home: bool,
+        back: bool,
+        forward: bool,
+        max: bool,
+        full: bool,
+        recovery: usize,
+        zoom: i32,
+        reopen: bool,
+    }
+
     fn current(tabs: &[Example]) -> String {
-        serde_json::to_string(&State {
+        serde_json::to_string(&HistoricalState {
             tabs,
             active: 1,
             home: false,
@@ -125,6 +203,68 @@ mod tests {
         for count in [0, 1, 2, 64, 5000] {
             equivalent(&fixture(count));
         }
+    }
+
+    fn encode<T: Describe>(payload: Payload<'_, T>) -> String {
+        serde_json::to_string(&State {
+            payload,
+            active: 1,
+            home: false,
+            back: true,
+            forward: false,
+            max: true,
+            full: false,
+            recovery: 3,
+            zoom: 125,
+            reopen: true,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn full_state_adds_only_a_revision_and_selection_reuses_it() {
+        let revision = TabRevision::default();
+        for (n, count) in [1, 64, 5000].into_iter().enumerate() {
+            let tabs = fixture(count);
+            // Even an initial selection must establish a full snapshot.
+            let mode = if n == 0 {
+                SyncMode::Selection
+            } else {
+                SyncMode::Full
+            };
+            let full = encode(revision.payload(mode, &tabs));
+            let expected = current(&tabs).replacen(
+                r#""kind":"state""#,
+                &format!(r#""kind":"state","revision":{}"#, n + 1),
+                1,
+            );
+            assert!(full == expected, "Unexpected full state for {count} rows");
+            let mut header: Value = serde_json::from_str(&full).unwrap();
+            header["kind"] = json!("selection");
+            header.as_object_mut().unwrap().remove("tabs");
+            for _ in 0..2 {
+                let selection = encode(revision.payload(SyncMode::Selection, &tabs));
+                assert_eq!(serde_json::from_str::<Value>(&selection).unwrap(), header);
+            }
+        }
+    }
+
+    #[test]
+    fn compact_messages_never_read_tab_rows_and_revisions_stay_js_safe() {
+        struct Unreadable;
+        impl Describe for Unreadable {
+            fn describe(&self) -> Summary<'_> {
+                panic!("A compact selection serialized a row");
+            }
+        }
+        let revision = TabRevision(Cell::new((1 << 53) - 1));
+        let full = encode(revision.payload(SyncMode::Full, &fixture(1)));
+        assert_eq!(serde_json::from_str::<Value>(&full).unwrap()["revision"], 1);
+        let selection = encode(revision.payload(SyncMode::Selection, &[Unreadable]));
+        assert_eq!(
+            serde_json::from_str::<Value>(&selection).unwrap()["revision"],
+            1
+        );
     }
 
     #[test]

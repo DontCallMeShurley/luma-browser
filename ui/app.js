@@ -160,7 +160,14 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
   lastLib = "",
   priorAddress = "",
   stamp = "";
-const current = () => state.tabs.find((t) => t.id === state.active) || state.tabs[0];
+// A versioned snapshot can serve many selections. Index long strips once,
+// keeping the small and legacy snapshots on the allocation-free path.
+let tabPositions = null;
+function tabIndex(id, tabs = state.tabs) {
+  if (tabPositions && tabs === state.tabs) return tabPositions.get(id) ?? -1;
+  return tabs.findIndex(t => t.id === id);
+}
+const current = () => state.tabs[tabIndex(state.active)] || state.tabs[0];
 const addr = $("#address"),
   query = $("#query"),
   pop = $("#panel"),
@@ -465,8 +472,8 @@ function renderStrip(reveal = -1) {
     start = Math.max(0, tabAt(scroll) - 5);
     end = Math.min(count, tabAt(scroll + width) + 6);
     // Keyboard focus, selection and a drag can each be outside the viewport.
-    for (const i of [selected, focused && tabs.findIndex(t => t.id === focused),
-      dragging ? tabs.findIndex(t => t.id === dragging) : -1]) {
+    for (const i of [selected, focused && tabIndex(focused, tabs),
+      dragging ? tabIndex(dragging, tabs) : -1]) {
       if (Number.isInteger(i) && i >= 0 && (i < start || i >= end) && !indices.includes(i)) indices.push(i);
     }
   }
@@ -487,17 +494,32 @@ function renderStrip(reveal = -1) {
     next = node.nextElementSibling;
   }
 }
-function refreshTabs() {
+function refreshTabs(selection) {
   if (dragging) return;
   const { tabs, active } = state;
   const count = tabs.length, windowed = count > 128;
-  const selected = tabs.findIndex(t => t.id === active);
-  let pinned = 0;
+  const selected = tabIndex(active);
+  let pinned = selection && strip?.tabs === tabs ? strip.pinned : 0;
   while (pinned < count && tabs[pinned].pinned) pinned++;
   const switched = strip?.active !== active;
   const moved = switched || selected !== strip.selected || pinned !== strip.pinned;
   const resize = moved || strip.count !== count;
   const focused = +document.activeElement?.dataset.tab;
+  // A warm switch preserves every row and its position on a short strip.
+  // Long strips also move the window of rendered tabs when selection changes.
+  if (selection && !windowed && strip?.tabs === tabs &&
+      tabNodes.has(active) && tabNodes.has(strip.active)) {
+    const previous = strip.selected;
+    strip.active = active;
+    strip.selected = selected;
+    if (switched) {
+      updateTab(tabs[previous], previous);
+      const next = updateTab(tabs[selected], selected);
+      if (focused) next.focus({ preventScroll: true });
+      tabSize();
+    }
+    return;
+  }
   strip = { tabs, active, count, selected, pinned, windowed };
   if (resize) {
     tablist.classList.toggle("windowed", windowed);
@@ -510,24 +532,25 @@ function refreshTabs() {
   if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
   if (resize && !windowed) tabSize();
 }
-function refresh() {
+function toolbarIcon(button, name) {
+  if (button.currentIcon === name) return;
+  button.currentIcon = name;
+  button.innerHTML = name === "google" ? img("g") : icon(name);
+}
+function refresh(selection = false) {
   const t = current();
-  refreshTabs();
-  $("#max").innerHTML = icon(state.max ? "restore" : "max");
+  refreshTabs(selection);
+  toolbarIcon($("#max"), state.max ? "restore" : "max");
   $("#max").title = state.max ? tr("Restore") : tr("Maximize");
   $("#home").hidden = !state.home;
   document.body.classList.toggle("browsing", !state.home);
   $("#back").disabled = !state.back;
   $("#forward").disabled = !state.forward;
   $("#reload").dataset.action = t.busy ? "stop" : "reload";
-  $("#reload").innerHTML = icon(t.busy ? "cross" : "reload");
+  toolbarIcon($("#reload"), t.busy ? "cross" : "reload");
   $("#reload").title = t.busy ? tr("Stop") : tr("Reload (Ctrl+R)");
   for (const el of [$("#reload"), $("#max"), $("#star")]) el.setAttribute("aria-label", el.title);
-  $("#site").innerHTML = state.home
-    ? db.engine === "Google"
-      ? img("g")
-      : icon("search")
-    : icon("sliders");
+  toolbarIcon($("#site"), state.home ? (db.engine === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
   if (!editing || priorAddress !== state.active) {
     addr.value = t.url || "";
@@ -539,7 +562,7 @@ function refresh() {
     $("#qclear").hidden = true;
   }
   updateStar();
-  if (panel === "tabs") refreshTabSearch();
+  if (panel === "tabs" && !selection) refreshTabSearch();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function tabSize() {
@@ -2037,6 +2060,18 @@ tablist.onkeydown = (e) => {
     }
   }
 };
+function validSelection(m) {
+  if (!hasState || !Number.isSafeInteger(m.revision) || m.revision <= 0 ||
+      m.revision !== state.revision || "tabs" in m ||
+      !Number.isSafeInteger(m.active) || m.active <= 0 ||
+      !Number.isSafeInteger(m.recovery) || m.recovery < 0 ||
+      !Number.isSafeInteger(m.zoom) || m.zoom <= 0) return false;
+  for (const key of ["home", "back", "forward", "max", "full", "reopen"]) {
+    if (typeof m[key] !== "boolean") return false;
+  }
+  const tab = state.tabs[tabIndex(m.active)];
+  return tab?.id === m.active && !tab.sleeping && m.home === (tab.url === "");
+}
 function receive(m) {
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
@@ -2059,14 +2094,25 @@ function receive(m) {
     el.textContent = tr("Added {added}, skipped {skipped}, already saved {duplicate}. Check your entries and delete the CSV.", r);
     bounds();
   }
-  if (m.kind === "state") {
+  if (m.kind === "state" || m.kind === "selection") {
+    const selection = m.kind === "selection";
+    if (selection && !validSelection(m)) return send("syncTabs");
     if (panel === "find" && (m.active !== findTab || m.home ||
-        m.tabs.some(t => t.id === findTab && t.busy && !current().busy))) hide();
+        (!selection && m.tabs.some(t => t.id === findTab && t.busy && !current().busy)))) hide();
     if (panel === "suggest" && m.active !== state.active) hide();
-    state = m;
-    hasState = true;
+    if (selection) {
+      state = { ...m, kind: "state", tabs: state.tabs };
+    } else {
+      state = m;
+      hasState = true;
+      tabPositions = null;
+      if (m.tabs.length > 128 && Number.isSafeInteger(m.revision) && m.revision > 0) {
+        tabPositions = new Map();
+        for (let i = 0; i < m.tabs.length; i++) tabPositions.set(m.tabs[i].id, i);
+      }
+    }
     if (panel === "recovery" && !state.recovery) hide();
-    refresh();
+    refresh(selection);
     if (scopeView) refreshSuggestions("state");
   }
   if (m.kind === "historyUpdated") {

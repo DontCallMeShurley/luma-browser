@@ -112,6 +112,8 @@ jobs:
         run: python -B bench/large_tabs.py --pairs 6 --output large-tabs.json
       - name: Compare tab switching with 0.10.0
         run: python -B bench/tab_switch.py --pairs 6 --output tab-switch.json
+      - name: Compare 24 warm switches with 64 and 5,000 tabs
+        run: python -B bench/selection.py --pairs 6 --output selection.json
       - name: Compare history updates with 0.9.0
         run: python -B bench/history_delta.py --pairs 6 --output history-updates.json
       - name: Compare list rendering with 0.8.0
@@ -124,6 +126,7 @@ jobs:
             bookmark-list.json
             history-updates.json
             tab-switch.json
+            selection.json
             large-tabs.json
             first-layout.json
             omnibox.json

@@ -1,6 +1,7 @@
 use super::*;
 
 use crate::shell::interface_html;
+use crate::tab_state::{SyncMode, TabRevision};
 
 fn public_page(input: &str) -> Option<String> {
     let mut u = url::Url::parse(&safe_url(input)?).ok()?;
@@ -62,6 +63,19 @@ struct Tab {
     zoom: f64,
     resume_zoom: Option<f64>,
 }
+#[cfg(test)]
+mod tab_tests {
+    #[test]
+    fn only_a_failed_mute_restore_changes_the_row() {
+        let mut tab = super::Tab::new(1);
+        assert!(!tab.restore_mute(|| panic!("Unexpected native mute request")));
+        tab.muted = true;
+        assert!(!tab.restore_mute(|| true));
+        assert!(tab.muted);
+        assert!(tab.restore_mute(|| false));
+        assert!(!tab.muted);
+    }
+}
 impl crate::tab_state::Describe for Tab {
     fn describe(&self) -> crate::tab_state::Summary<'_> {
         crate::tab_state::Summary {
@@ -97,6 +111,12 @@ impl Tab {
     }
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
+    }
+    /// Returns whether the row sent when the tab woke needs a correction.
+    fn restore_mute(&mut self, apply: impl FnOnce() -> bool) -> bool {
+        let was_muted = self.muted;
+        self.muted = was_muted && apply();
+        was_muted != self.muted
     }
     unsafe fn update(&mut self) -> bool {
         let Some(v) = &self.view else { return false };
@@ -144,6 +164,7 @@ pub struct Browser {
     closed: Vec<String>,
     db: Library,
     revision: Cell<u64>,
+    tab_revision: TabRevision,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
     ready: bool,
@@ -204,6 +225,7 @@ impl Browser {
             },
             db: loaded.library,
             revision: Cell::new(0),
+            tab_revision: TabRevision::default(),
             dir: dir.to_path_buf(),
             rect: None,
             ready: false,
@@ -387,6 +409,9 @@ impl Browser {
         saved
     }
     unsafe fn sync(&self) {
+        self.sync_with(SyncMode::Full);
+    }
+    unsafe fn sync_with(&self, mode: SyncMode) {
         if !self.ready {
             return;
         }
@@ -396,7 +421,7 @@ impl Browser {
             &HSTRING::from(format!("{} — Luma", t.name())),
         );
         self.tell(crate::tab_state::State {
-            tabs: &self.tabs,
+            payload: self.tab_revision.payload(mode, &self.tabs),
             active: self.active,
             home: t.home,
             back: !t.home,
@@ -429,7 +454,12 @@ impl Browser {
         }
     }
     unsafe fn choose(&mut self, id: u64, focus: bool) {
+        self.choose_with(id, focus, SyncMode::Full);
+    }
+    unsafe fn choose_with(&mut self, id: u64, focus: bool, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
+        let target = &self.tabs[i];
+        let mode = mode.for_target(target.home, target.view.is_some(), target.busy);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
@@ -445,7 +475,7 @@ impl Browser {
         self.rect = None;
         self.tell(json!({"kind":"dismiss"}));
         self.resize();
-        self.sync();
+        self.sync_with(mode);
         if focus {
             if self.active().home {
                 self.ui_cmd("address")
@@ -868,7 +898,8 @@ impl Browser {
                     self.open(Some(s))?
                 }
             }
-            "select" => self.choose(id, true),
+            "syncTabs" => self.sync(),
+            "select" => self.choose_with(id, true, SyncMode::Selection),
             "next" | "prev" | "number" => {
                 let len = self.tabs.len();
                 let j = match name {
@@ -883,7 +914,7 @@ impl Browser {
                     }
                 };
                 if j < len {
-                    self.choose(self.tabs[j].id, true);
+                    self.choose_with(self.tabs[j].id, true, SyncMode::Selection);
                 }
             }
             "closeOthers" | "closeRight" => {
@@ -1297,14 +1328,16 @@ impl Browser {
                 if let Some(zoom) = self.tabs[i].resume_zoom {
                     let _ = v.ctl.SetZoomFactor(zoom);
                 }
-                if self.tabs[i].muted {
-                    self.tabs[i].muted = v
-                        .web
+                let mute_changed = self.tabs[i].restore_mute(|| {
+                    v.web
                         .cast::<ICoreWebView2_8>()
                         .and_then(|w| w.SetIsMuted(true))
-                        .is_ok();
-                }
+                        .is_ok()
+                });
                 self.tabs[i].view = Some(v);
+                if mute_changed {
+                    self.sync();
+                }
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
                 startup::mark("page_nav");

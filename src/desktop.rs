@@ -5,6 +5,7 @@ use crate::{
     library::*,
     session::{self, Snapshot, Startup},
     smoke,
+    tab_state::{SyncMode, TabRevision},
 };
 #[cfg(not(test))]
 use crate::{profile, shell};
@@ -41,7 +42,24 @@ fn native(action: &str, id: u64, value: &str) {
     }
 }
 #[cfg(test)]
-fn native(_: &str, _: u64, _: &str) {}
+thread_local! {
+    static TEST_MESSAGES: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+}
+#[cfg(test)]
+fn native(action: &str, _: u64, value: &str) {
+    if action == "eval" {
+        TEST_MESSAGES.with(|cell| {
+            if let Some(messages) = cell.borrow_mut().as_mut() {
+                let json = value
+                    .strip_prefix("receive(")
+                    .unwrap()
+                    .strip_suffix(')')
+                    .unwrap();
+                messages.push(serde_json::from_str(json).unwrap());
+            }
+        });
+    }
+}
 
 fn tell(msg: impl serde::Serialize) {
     let mut script = b"receive(".to_vec();
@@ -138,6 +156,7 @@ struct App {
     dir: PathBuf,
     db: Library,
     revision: Cell<u64>,
+    tab_revision: TabRevision,
     tabs: Vec<Tab>,
     active: u64,
     seq: u64,
@@ -154,6 +173,7 @@ impl App {
             dir,
             db,
             revision: Cell::new(0),
+            tab_revision: TabRevision::default(),
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
@@ -213,10 +233,15 @@ impl App {
         });
     }
     fn sync(&self) {
+        self.sync_with(SyncMode::Full);
+    }
+    fn sync_with(&self, mode: SyncMode) {
+        // Platform accelerators can precede the first ready message.
+        let mode = if self.ready { mode } else { SyncMode::Full };
         let t = self.current();
         native("title", 0, &format!("{} — Luma", t.label()));
         tell(crate::tab_state::State {
-            tabs: &self.tabs,
+            payload: self.tab_revision.payload(mode, &self.tabs),
             active: self.active,
             home: t.home,
             back: !t.home,
@@ -321,11 +346,15 @@ impl App {
         tell(json!({"kind":"action","cmd":cmd}));
     }
     fn select(&mut self, id: u64) {
+        self.select_with(id, SyncMode::Full);
+    }
+    fn select_with(&mut self, id: u64, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
         self.active = id;
         self.panel = None;
         tell(json!({"kind":"dismiss"}));
         let tab = &mut self.tabs[i];
+        let mode = mode.for_target(tab.home, tab.loaded, tab.busy);
         if !tab.home && !tab.loaded {
             tab.busy = true;
             tab.loaded = true;
@@ -340,7 +369,7 @@ impl App {
         let display = if tab.home { 0 } else { id };
         native("select", display, "");
         self.size();
-        self.sync();
+        self.sync_with(mode);
         if display == 0 {
             self.action("address")
         } else {
@@ -467,7 +496,8 @@ impl App {
         let i = self.index(self.active).unwrap();
         let n = self.tabs.len();
         match cmd {
-            "ready" if !self.ready => self.start(),
+            "ready" if !self.ready => return self.start(),
+            "syncTabs" => return self.sync(),
             "interfaceError" if self.test => {
                 eprintln!("Shell test error: {} at {}", m["message"], m["line"]);
                 native("finish", 0, "failed");
@@ -503,7 +533,7 @@ impl App {
                 }
                 return;
             }
-            "select" => self.select(id),
+            "select" => return self.select_with(id, SyncMode::Selection),
             "close" => self.close(id),
             "closeWindow" => native("quit", 0, ""),
             "next" | "prev" | "number" => {
@@ -514,8 +544,9 @@ impl App {
                     _ => id as usize,
                 };
                 if target < n {
-                    self.select(self.tabs[target].id)
+                    self.select_with(self.tabs[target].id, SyncMode::Selection);
                 }
+                return;
             }
             "duplicate" => {
                 if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
@@ -985,6 +1016,159 @@ mod tests {
         app.active = 3;
         app.seq = 5;
         app
+    }
+
+    fn messages(run: impl FnOnce()) -> Vec<Value> {
+        assert!(TEST_MESSAGES
+            .with(|cell| cell.replace(Some(Vec::new())))
+            .is_none());
+        run();
+        TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn accelerators_before_ready_and_structural_choices_use_full_rows() {
+        let mut app = background_tabs();
+        app.sync();
+        let early = messages(|| app.command(json!({"cmd":"next"})));
+        assert_eq!(early[1]["kind"], "state");
+        assert_eq!(early[1]["revision"], 2);
+        app.ready = true;
+        for cmd in [
+            json!({"cmd":"new"}),
+            json!({"cmd":"close","id":6}),
+            json!({"cmd":"moveLeft","id":5}),
+            json!({"cmd":"togglePinned","id":3}),
+            json!({"cmd":"go","url":"https://example.org/new"}),
+        ] {
+            let sent = messages(|| app.command(cmd));
+            assert!(sent.iter().any(|m| m["kind"] == "state"));
+            assert!(!sent.iter().any(|m| m["kind"] == "selection"));
+        }
+    }
+
+    #[test]
+    fn explicit_warm_switches_dismiss_and_send_one_selection() {
+        let mut app = background_tabs();
+        app.ready = true;
+        let first = messages(|| app.command(json!({"cmd":"syncTabs"})));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0]["kind"], "state");
+        assert_eq!(first[0]["revision"], 1);
+        assert_eq!(first[0]["tabs"].as_array().unwrap().len(), 5);
+        for (cmd, active) in [
+            (json!({"cmd":"select","id":4}), 4),
+            (json!({"cmd":"next"}), 5),
+            (json!({"cmd":"next"}), 1),
+            (json!({"cmd":"prev"}), 5),
+            (json!({"cmd":"number","id":1}), 2),
+            (json!({"cmd":"number","id":8}), 5),
+        ] {
+            let sent = messages(|| app.command(cmd));
+            assert_eq!(
+                sent,
+                [
+                    json!({"kind":"dismiss"}),
+                    json!({"kind":"selection","revision":1,"active":active,"home":false,
+                        "back":true,"forward":true,"max":false,"full":false,"recovery":0,
+                        "zoom":125,"reopen":false})
+                ]
+            );
+        }
+        let refreshed = messages(|| app.command(json!({"cmd":"syncTabs"})));
+        assert_eq!(refreshed.len(), 1);
+        assert_eq!(refreshed[0]["revision"], 2);
+        assert_eq!(refreshed[0]["active"], 5);
+        assert_eq!(refreshed[0]["tabs"], first[0]["tabs"]);
+        assert_eq!(app.revision.get(), 0);
+    }
+
+    #[test]
+    fn startup_and_cold_selection_send_full_rows_once() {
+        let dir = crate::profile::tests::Temp::new();
+        let mut app = App::new(dir.0.clone(), Library::default(), false);
+        let ready = messages(|| app.command(json!({"cmd":"ready"})));
+        assert_eq!(ready.iter().filter(|m| m["kind"] == "state").count(), 1);
+        assert!(!ready.iter().any(|m| m["kind"] == "selection"));
+        let restored = messages(|| {
+            app.restore(Snapshot {
+                clean: true,
+                active: None,
+                pinned: 0,
+                urls: vec![
+                    "https://example.org/one".into(),
+                    "https://example.org/two".into(),
+                ],
+            })
+        });
+        assert_eq!(restored[1]["kind"], "state");
+        assert_eq!(restored[1]["revision"], 2);
+        assert_eq!(restored[1]["tabs"][1]["sleeping"], true);
+        let wake = messages(|| app.command(json!({"cmd":"next"})));
+        assert_eq!(wake.len(), 2);
+        assert_eq!(wake[0]["kind"], "dismiss");
+        assert_eq!(wake[1]["kind"], "state");
+        assert_eq!(wake[1]["revision"], 3);
+        assert_eq!(wake[1]["tabs"][1]["sleeping"], false);
+        assert_eq!(wake[1]["tabs"][1]["busy"], true);
+        let home = messages(|| app.command(json!({"cmd":"prev"})));
+        assert_eq!(home[1]["kind"], "selection");
+        assert_eq!(home[1]["revision"], 3);
+        assert_eq!(home[1]["home"], true);
+        assert_eq!(home[2]["cmd"], "address");
+        let pending = messages(|| app.command(json!({"cmd":"number","id":1})));
+        assert_eq!(pending[1]["kind"], "state");
+        assert_eq!(pending[1]["revision"], 4);
+    }
+
+    #[test]
+    fn queued_page_updates_and_mutations_replace_the_selection_base() {
+        let dir = crate::profile::tests::Temp::new();
+        let mut app = background_tabs();
+        app.dir = dir.0.clone();
+        app.db.startup = Startup::Continue;
+        app.ready = true;
+        app.sync();
+        assert!(APP.with(|a| a.replace(Some(app))).is_none());
+        // Simulate callbacks deferred by the native reentrancy guard.
+        QUEUE.with(|q| {
+            q.borrow_mut().extend([
+                Event::Command(json!({"cmd":"select","id":2})),
+                Event::Page(
+                    2,
+                    "https://example.org/0".into(),
+                    "Updated".into(),
+                    false,
+                    true,
+                    false,
+                    false,
+                ),
+                Event::Command(json!({"cmd":"next"})),
+                Event::Command(json!({"cmd":"mute","id":2})),
+            ]);
+        });
+        let sent = messages(|| dispatch(Event::Command(json!({"cmd":"prev"}))));
+        drop(APP.with(|a| a.take()));
+        let updates: Vec<_> = sent.iter().filter(|m| m["kind"] != "dismiss").collect();
+        assert_eq!(updates.len(), 5);
+        for (message, (kind, revision)) in updates.iter().zip([
+            ("selection", 1),
+            ("state", 2),
+            ("selection", 2),
+            ("state", 3),
+            ("selection", 3),
+        ]) {
+            assert_eq!(message["kind"], kind);
+            assert_eq!(message["revision"], revision);
+        }
+        assert_eq!(updates[1]["tabs"][1]["title"], "Updated");
+        assert_eq!(updates[3]["tabs"][1]["mute"], false);
+        assert_eq!(updates[4]["forward"], false);
+        let saved = Snapshot::load(&dir.0, Startup::Continue, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.active, Some(1));
+        assert_eq!(saved.urls.len(), 5);
     }
 
     fn unload_request(app: &App, ids: &[u64]) -> Value {

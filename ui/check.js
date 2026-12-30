@@ -4,8 +4,12 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
+let warmSelection = 0;
 
 function receiveCheck(m) {
+  if (m.kind === "selection" && state.active === m.active && state.revision === m.revision &&
+      tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === current().url)
+    warmSelection = m.active;
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
@@ -211,8 +215,10 @@ async function checkUnloadBackground(wait, url) {
   const [first, second, pinned] = opened;
   send("togglePinned", { id: pinned });
   await wait("pin background test page", () => tab(pinned)?.pinned);
+  // Check the compact message itself even if a later page event sends a full snapshot.
+  warmSelection = 0;
   send("select", { id: original });
-  await wait("select original before unloading", () => state.active === original &&
+  await wait("warm switch before unloading", () => warmSelection === original && state.active === original &&
     canUnload(tab(first)) && canUnload(tab(second)));
   const order = state.tabs.map(t => t.id);
   tabNodes.get(original).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
