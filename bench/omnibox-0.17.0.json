@@ -1,0 +1,1382 @@
+{
+  "revision": "0d21c68ea6ef1cc4751d095b96c80593fddf0dc7",
+  "run": "52688703945",
+  "baseline": "985e31d49d8d9b12057958e3013fc5cf7b311e8d",
+  "candidate": "workspace",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "pairs": 6,
+  "warmup_pairs": 1,
+  "bookmarks": 5000,
+  "history": 400,
+  "queries": {
+    "early": "Reading 1",
+    "late": "Visit 399",
+    "absent": "NoMatch42"
+  },
+  "inputs_per_case": 9,
+  "expected_counts": {
+    "early": [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6
+    ],
+    "late": [
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      6,
+      1
+    ],
+    "absent": [
+      6,
+      6,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "playwright": "1.58.0",
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "html_sha256": {
+        "baseline": "01ae1e419cfea340e0336535f0915f9ee2758a60c1b145f8e8bd5be404502c62",
+        "candidate": "67d228e6d58976245d2666b98fd3c93c2599aeeaabee66d4ba4afbc8b07c94bf"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              2,
+              0.1,
+              0.2,
+              0.2,
+              0.2,
+              0.2,
+              0.1,
+              0,
+              0.5
+            ],
+            "late": [
+              1.5,
+              1.9,
+              0.4,
+              0.5,
+              0.2,
+              0.2,
+              0.5,
+              0.7,
+              0.5
+            ],
+            "absent": [
+              1.5,
+              0.2,
+              1.5,
+              0.4,
+              0.4,
+              0.2,
+              0.2,
+              0.3,
+              0.2
+            ]
+          },
+          "early_ms": 3.5,
+          "late_ms": 6.4,
+          "absent_ms": 4.9,
+          "total_ms": 14.8
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.3,
+              0.5,
+              0.4,
+              0.4,
+              0.4,
+              0.3,
+              0.3,
+              0.5,
+              0.5
+            ],
+            "late": [
+              1.7,
+              2,
+              4.7,
+              1.4,
+              1.8,
+              1.3,
+              1.4,
+              1.3,
+              1.3
+            ],
+            "absent": [
+              1.3,
+              0.6,
+              1.9,
+              4.6,
+              1.1,
+              0.9,
+              0.8,
+              0.8,
+              0.6
+            ]
+          },
+          "early_ms": 4.6,
+          "late_ms": 16.9,
+          "absent_ms": 12.6,
+          "total_ms": 34.1
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.7,
+              0.5,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.5,
+              0.5
+            ],
+            "late": [
+              1.3,
+              2.1,
+              1.8,
+              1.5,
+              5,
+              1.2,
+              1.4,
+              1.4,
+              0.8
+            ],
+            "absent": [
+              1.6,
+              0.5,
+              2.1,
+              1.4,
+              1.3,
+              1.4,
+              0.9,
+              1,
+              1
+            ]
+          },
+          "early_ms": 5.2,
+          "late_ms": 16.5,
+          "absent_ms": 11.2,
+          "total_ms": 32.9
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.6,
+              0.1,
+              0.2,
+              0.1,
+              0.2,
+              0.1,
+              0,
+              0.1,
+              0.5
+            ],
+            "late": [
+              1.8,
+              1.8,
+              0.4,
+              0.3,
+              0.2,
+              0.3,
+              0.5,
+              0.6,
+              0.7
+            ],
+            "absent": [
+              1.4,
+              0.2,
+              1.8,
+              0.3,
+              0.4,
+              0.2,
+              0.2,
+              0.2,
+              0.2
+            ]
+          },
+          "early_ms": 2.9,
+          "late_ms": 6.6,
+          "absent_ms": 4.9,
+          "total_ms": 14.4
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.6,
+              0.2,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0.1,
+              0.5
+            ],
+            "late": [
+              2,
+              1.8,
+              0.3,
+              0.4,
+              0.3,
+              0.2,
+              0.5,
+              0.7,
+              0.5
+            ],
+            "absent": [
+              1.5,
+              0.2,
+              1.9,
+              0.3,
+              0.5,
+              0.3,
+              0.5,
+              0.3,
+              0.4
+            ]
+          },
+          "early_ms": 2.9,
+          "late_ms": 6.7,
+          "absent_ms": 5.9,
+          "total_ms": 15.5
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.2,
+              0.5,
+              0.3,
+              0.4,
+              0.3,
+              0.4,
+              0.4,
+              0.6,
+              0.8
+            ],
+            "late": [
+              1.4,
+              2.1,
+              4.8,
+              1.5,
+              1.9,
+              1.2,
+              1,
+              0.9,
+              0.9
+            ],
+            "absent": [
+              1.6,
+              0.4,
+              2,
+              1.5,
+              1.3,
+              1.1,
+              0.9,
+              1,
+              1.2
+            ]
+          },
+          "early_ms": 4.9,
+          "late_ms": 15.7,
+          "absent_ms": 11,
+          "total_ms": 31.6
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.3,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.3,
+              0.3,
+              0.4,
+              0.5
+            ],
+            "late": [
+              1.4,
+              2.4,
+              1.7,
+              1.3,
+              1.4,
+              1.1,
+              1.2,
+              1.2,
+              1.2
+            ],
+            "absent": [
+              1.5,
+              0.4,
+              1.8,
+              1.5,
+              1.1,
+              0.8,
+              0.6,
+              0.9,
+              0.6
+            ]
+          },
+          "early_ms": 4.4,
+          "late_ms": 12.9,
+          "absent_ms": 9.2,
+          "total_ms": 26.5
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.6,
+              0.2,
+              0.1,
+              0.1,
+              0.1,
+              0.2,
+              0.1,
+              0.2,
+              0.6
+            ],
+            "late": [
+              1.4,
+              1.9,
+              0.4,
+              0.4,
+              0.3,
+              0.2,
+              0.7,
+              0.6,
+              0.5
+            ],
+            "absent": [
+              1.6,
+              0.2,
+              1.7,
+              0.4,
+              0.4,
+              0.4,
+              0.5,
+              0.3,
+              0.4
+            ]
+          },
+          "early_ms": 3.2,
+          "late_ms": 6.4,
+          "absent_ms": 5.9,
+          "total_ms": 15.5
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.8,
+              0.1,
+              0.2,
+              0.1,
+              0,
+              0.1,
+              0.1,
+              0.1,
+              0.6
+            ],
+            "late": [
+              1.9,
+              1.9,
+              0.4,
+              0.3,
+              0.3,
+              0.3,
+              0.5,
+              0.6,
+              0.5
+            ],
+            "absent": [
+              1.5,
+              0.1,
+              1.6,
+              0.2,
+              0.4,
+              0.1,
+              0.3,
+              0.2,
+              0.3
+            ]
+          },
+          "early_ms": 3.1,
+          "late_ms": 6.7,
+          "absent_ms": 4.7,
+          "total_ms": 14.5
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.4,
+              0.4,
+              0.5,
+              0.4,
+              0.5,
+              0.4,
+              0.4,
+              0.4,
+              0.5
+            ],
+            "late": [
+              1.5,
+              2,
+              1.5,
+              1.5,
+              1.4,
+              0.9,
+              0.9,
+              0.8,
+              0.8
+            ],
+            "absent": [
+              1.5,
+              0.3,
+              2,
+              4.7,
+              1.1,
+              0.9,
+              0.9,
+              0.7,
+              0.6
+            ]
+          },
+          "early_ms": 4.9,
+          "late_ms": 11.3,
+          "absent_ms": 12.7,
+          "total_ms": 28.9
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.2,
+              0.4,
+              0.5,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.4
+            ],
+            "late": [
+              1.4,
+              2.3,
+              1.7,
+              1.2,
+              1.4,
+              0.9,
+              1.3,
+              0.9,
+              1
+            ],
+            "absent": [
+              1.3,
+              0.5,
+              2.1,
+              1.8,
+              1.1,
+              0.8,
+              0.6,
+              0.7,
+              0.7
+            ]
+          },
+          "early_ms": 4.5,
+          "late_ms": 12.1,
+          "absent_ms": 9.6,
+          "total_ms": 26.2
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.7,
+              0.2,
+              0.1,
+              0.2,
+              0.1,
+              0,
+              0.2,
+              0.1,
+              0.5
+            ],
+            "late": [
+              1.3,
+              5,
+              0.3,
+              0.5,
+              0.4,
+              0.3,
+              0.6,
+              0.9,
+              0.6
+            ],
+            "absent": [
+              1.9,
+              0.2,
+              1.7,
+              0.3,
+              0.5,
+              0.4,
+              0.4,
+              0.4,
+              0.5
+            ]
+          },
+          "early_ms": 3.1,
+          "late_ms": 9.9,
+          "absent_ms": 6.3,
+          "total_ms": 19.3
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              1.6,
+              0.2,
+              0.2,
+              0.1,
+              0.2,
+              0.1,
+              0.1,
+              0,
+              0.5
+            ],
+            "late": [
+              1.6,
+              1.8,
+              0.3,
+              0.3,
+              0.2,
+              0.3,
+              0.6,
+              0.6,
+              0.5
+            ],
+            "absent": [
+              1.5,
+              0.2,
+              1.6,
+              0.4,
+              0.4,
+              0.3,
+              0.2,
+              0.2,
+              0.3
+            ]
+          },
+          "early_ms": 3,
+          "late_ms": 6.2,
+          "absent_ms": 5.1,
+          "total_ms": 14.3
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              1.4,
+              0.5,
+              0.4,
+              0.3,
+              0.4,
+              0.4,
+              0.4,
+              0.4,
+              0.4
+            ],
+            "late": [
+              1.3,
+              2.1,
+              1.5,
+              1.3,
+              1.4,
+              1.2,
+              1,
+              0.8,
+              1
+            ],
+            "absent": [
+              1.5,
+              0.4,
+              2.1,
+              4.6,
+              1,
+              0.9,
+              0.6,
+              0.6,
+              0.6
+            ]
+          },
+          "early_ms": 4.6,
+          "late_ms": 11.6,
+          "absent_ms": 12.3,
+          "total_ms": 28.5
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "early_ms": {
+            "median": 4.75,
+            "min": 4.4,
+            "max": 5.2
+          },
+          "late_ms": {
+            "median": 12.5,
+            "min": 11.3,
+            "max": 16.5
+          },
+          "absent_ms": {
+            "median": 11.1,
+            "min": 9.2,
+            "max": 12.7
+          },
+          "total_ms": {
+            "median": 28.7,
+            "min": 26.2,
+            "max": 32.9
+          }
+        },
+        "candidate": {
+          "early_ms": {
+            "median": 3.05,
+            "min": 2.9,
+            "max": 3.2
+          },
+          "late_ms": {
+            "median": 6.65,
+            "min": 6.2,
+            "max": 9.9
+          },
+          "absent_ms": {
+            "median": 5.5,
+            "min": 4.7,
+            "max": 6.3
+          },
+          "total_ms": {
+            "median": 15,
+            "min": 14.3,
+            "max": 19.3
+          }
+        }
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "html_sha256": {
+        "baseline": "6971c94e85706b28e2ac94ba1cd9ae68044c079240e86f834ead9e6ef17f66d5",
+        "candidate": "8e7067560575a6ec62bdd8b5c47f24c6804aaf0b81aadc9e7116723b4ef22b21"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              6,
+              0,
+              1,
+              0,
+              1,
+              0,
+              0,
+              1,
+              2
+            ],
+            "late": [
+              6,
+              3,
+              1,
+              1,
+              1,
+              0,
+              1,
+              1,
+              1
+            ],
+            "absent": [
+              5,
+              0,
+              2,
+              1,
+              0,
+              1,
+              0,
+              0,
+              1
+            ]
+          },
+          "early_ms": 11,
+          "late_ms": 15,
+          "absent_ms": 10,
+          "total_ms": 36
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              1,
+              0,
+              1,
+              1,
+              1,
+              0,
+              0
+            ],
+            "late": [
+              5,
+              2,
+              4,
+              2,
+              2,
+              2,
+              3,
+              2,
+              1
+            ],
+            "absent": [
+              6,
+              1,
+              1,
+              1,
+              2,
+              1,
+              1,
+              1,
+              2
+            ]
+          },
+          "early_ms": 10,
+          "late_ms": 23,
+          "absent_ms": 16,
+          "total_ms": 49
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              6,
+              1,
+              1,
+              1,
+              0,
+              1,
+              1,
+              1,
+              1
+            ],
+            "late": [
+              5,
+              2,
+              2,
+              2,
+              2,
+              2,
+              3,
+              2,
+              1
+            ],
+            "absent": [
+              5,
+              1,
+              2,
+              1,
+              2,
+              2,
+              2,
+              1,
+              1
+            ]
+          },
+          "early_ms": 13,
+          "late_ms": 21,
+          "absent_ms": 17,
+          "total_ms": 51
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              5,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ],
+            "late": [
+              5,
+              3,
+              1,
+              1,
+              1,
+              0,
+              1,
+              1,
+              2
+            ],
+            "absent": [
+              5,
+              0,
+              2,
+              1,
+              1,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          "early_ms": 7,
+          "late_ms": 15,
+          "absent_ms": 10,
+          "total_ms": 32
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              2
+            ],
+            "late": [
+              5,
+              3,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "absent": [
+              5,
+              0,
+              4,
+              1,
+              1,
+              0,
+              1,
+              2,
+              0
+            ]
+          },
+          "early_ms": 9,
+          "late_ms": 15,
+          "absent_ms": 14,
+          "total_ms": 38
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              2,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0
+            ],
+            "late": [
+              5,
+              2,
+              4,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2
+            ],
+            "absent": [
+              6,
+              1,
+              2,
+              1,
+              1,
+              2,
+              2,
+              1,
+              1
+            ]
+          },
+          "early_ms": 13,
+          "late_ms": 23,
+          "absent_ms": 17,
+          "total_ms": 53
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              6,
+              1,
+              1,
+              1,
+              1,
+              1,
+              0,
+              1,
+              1
+            ],
+            "late": [
+              5,
+              4,
+              3,
+              3,
+              2,
+              1,
+              2,
+              1,
+              2
+            ],
+            "absent": [
+              5,
+              1,
+              2,
+              2,
+              2,
+              1,
+              1,
+              1,
+              1
+            ]
+          },
+          "early_ms": 13,
+          "late_ms": 23,
+          "absent_ms": 16,
+          "total_ms": 52
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              6,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1
+            ],
+            "late": [
+              6,
+              3,
+              1,
+              0,
+              0,
+              0,
+              1,
+              1,
+              1
+            ],
+            "absent": [
+              5,
+              0,
+              4,
+              0,
+              1,
+              0,
+              1,
+              1,
+              0
+            ]
+          },
+          "early_ms": 8,
+          "late_ms": 13,
+          "absent_ms": 12,
+          "total_ms": 33
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              1
+            ],
+            "late": [
+              5,
+              2,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "absent": [
+              5,
+              1,
+              3,
+              0,
+              0,
+              1,
+              0,
+              0,
+              1
+            ]
+          },
+          "early_ms": 8,
+          "late_ms": 14,
+          "absent_ms": 11,
+          "total_ms": 33
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              7,
+              1,
+              1,
+              1,
+              2,
+              1,
+              1,
+              1,
+              1
+            ],
+            "late": [
+              5,
+              4,
+              2,
+              3,
+              2,
+              2,
+              3,
+              2,
+              1
+            ],
+            "absent": [
+              5,
+              1,
+              2,
+              2,
+              2,
+              2,
+              1,
+              1,
+              2
+            ]
+          },
+          "early_ms": 16,
+          "late_ms": 24,
+          "absent_ms": 18,
+          "total_ms": 58
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              1,
+              1,
+              1,
+              2,
+              1,
+              1,
+              1
+            ],
+            "late": [
+              5,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              1
+            ],
+            "absent": [
+              6,
+              1,
+              2,
+              1,
+              2,
+              2,
+              1,
+              1,
+              2
+            ]
+          },
+          "early_ms": 14,
+          "late_ms": 20,
+          "absent_ms": 18,
+          "total_ms": 52
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              1
+            ],
+            "late": [
+              6,
+              4,
+              2,
+              0,
+              0,
+              0,
+              1,
+              1,
+              1
+            ],
+            "absent": [
+              5,
+              0,
+              3,
+              1,
+              1,
+              1,
+              1,
+              0,
+              1
+            ]
+          },
+          "early_ms": 8,
+          "late_ms": 15,
+          "absent_ms": 13,
+          "total_ms": 36
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "inputs_ms": {
+            "early": [
+              6,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              1
+            ],
+            "late": [
+              5,
+              3,
+              0,
+              1,
+              0,
+              1,
+              2,
+              1,
+              1
+            ],
+            "absent": [
+              6,
+              0,
+              3,
+              0,
+              1,
+              0,
+              0,
+              1,
+              1
+            ]
+          },
+          "early_ms": 8,
+          "late_ms": 14,
+          "absent_ms": 12,
+          "total_ms": 34
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "inputs_ms": {
+            "early": [
+              5,
+              1,
+              1,
+              0,
+              1,
+              1,
+              1,
+              1,
+              1
+            ],
+            "late": [
+              6,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              2,
+              1
+            ],
+            "absent": [
+              5,
+              0,
+              2,
+              1,
+              2,
+              1,
+              1,
+              2,
+              1
+            ]
+          },
+          "early_ms": 12,
+          "late_ms": 21,
+          "absent_ms": 15,
+          "total_ms": 48
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "early_ms": {
+            "median": 13,
+            "min": 12,
+            "max": 16
+          },
+          "late_ms": {
+            "median": 22,
+            "min": 20,
+            "max": 24
+          },
+          "absent_ms": {
+            "median": 17,
+            "min": 15,
+            "max": 18
+          },
+          "total_ms": {
+            "median": 52,
+            "min": 48,
+            "max": 58
+          }
+        },
+        "candidate": {
+          "early_ms": {
+            "median": 8,
+            "min": 7,
+            "max": 9
+          },
+          "late_ms": {
+            "median": 14.5,
+            "min": 13,
+            "max": 15
+          },
+          "absent_ms": {
+            "median": 12,
+            "min": 10,
+            "max": 14
+          },
+          "total_ms": {
+            "median": 33.5,
+            "min": 32,
+            "max": 38
+          }
+        }
+      }
+    }
+  },
+  "method": "Each query starts on a fresh page in its own offline context, with no previous input. Playwright types one character at a time. The page clock measures input event capture through the synchronous suggestion handler and a forced panel layout. Each case sums nine intervals. Each total sums all three cases for that variant in that pair. Individual intervals can round to zero at the engine's timer resolution.",
+  "excludes": "Startup and library delivery, keyboard handling before input, time between inputs, result checks, Playwright round trips, native IPC and paint.",
+  "payload_sha256": "6bc8262d694459051b77abf74ddeb1a82559791612b8bcfe6cbb3c6a6e8c2165",
+  "fixture_sha256": "a5f53393e4883539c9bf2b3a3ac5b0887c5d7e7355215f6ae79aa78da0ab349e"
+}

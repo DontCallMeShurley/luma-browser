@@ -10,17 +10,17 @@
 
 ## Benchmarks
 
-| Windows Server 2025 | Luma 0.16.0 | Chrome 159 |
+| Windows Server 2025 | Luma 0.17.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Private memory · 1 tab | 153.90 MiB | 219.96 MiB |
-| Private memory · 8 tabs | 465.95 MiB | 525.04 MiB |
-| Launch to local page layout | 1848.05 ms | 1906.75 ms |
-| Relaunch to local page layout | 374.55 ms | 282.55 ms |
-| Same-tab link to layout | 12.35 ms | 15.40 ms |
-| JavaScript integer loop | 8.75 ms | 8.70 ms |
-| DOM creation and layout | 83.50 ms | 85.00 ms |
+| Private memory · 1 tab | 153.57 MiB | 214.52 MiB |
+| Private memory · 8 tabs | 481.83 MiB | 524.48 MiB |
+| Launch to local page layout | 1417.05 ms | 1351.70 ms |
+| Relaunch to local page layout | 469.70 ms | 360.85 ms |
+| Same-tab link to layout | 15.85 ms | 20.50 ms |
+| JavaScript integer loop | 11.90 ms | 11.40 ms |
+| DOM creation and layout | 103.75 ms | 106.85 ms |
 
-After unloading 7 of 8 tabs, Luma’s private memory fell by **62.5%** (465.95 → 174.73 MiB).
+After unloading 7 of 8 tabs, Luma’s private memory fell by **63.2%** (481.83 → 177.27 MiB).
 
 Medians on one Windows VM with local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
 

@@ -14,8 +14,8 @@ Google account integration has separate [access requirements](https://www.chromi
 | --- | --- | --- | --- | --- |
 | Open a URL or search from the address bar | Route | Route | Route | Check domains, ports and encoded queries in [address handling](../src/library.rs). |
 | Search engine choice | Partial | Partial | Partial | Three providers. Custom search templates and site shortcuts remain open. |
-| Local address suggestions | Partial | Partial | Partial | [Shell](../ui/app.js) suggests six distinct local matches. No synced suggestions. |
-| Address-bar actions | Gap | Gap | Gap | Test action keywords separately from ordinary web searches. |
+| Local address suggestions | Partial | Partial | Partial | [Six distinct matches](../bench/omnibox.py). No synced suggestions. |
+| Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks and history](../bench/scoped_search.py) with `@`. No settings shortcuts. |
 | Back, forward, reload and stop | Route | Route | Route | Follow two local links in both directions. [Verify an updated script](../src/smoke.rs) after a forced reload. |
 | Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
 | Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |

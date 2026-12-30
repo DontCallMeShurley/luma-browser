@@ -227,6 +227,33 @@ def check_savings(text, memory):
             f"({before:.2f} → {after:.2f} MiB)" in text, "Luma unload savings")
 
 
+def check_omnibox(message, machine):
+    report = json.loads((ROOT / "bench" / "omnibox-0.17.0.json").read_text(encoding="utf-8"))
+    require(report["run"] == machine["run"] and report["revision"] == machine["revision"]
+            and report["baseline"] == "985e31d49d8d9b12057958e3013fc5cf7b311e8d", "address benchmark source")
+    queries = {"early": "Reading 1", "late": "Visit 399", "absent": "NoMatch42"}
+    require(report["pairs"] == 6 and report["warmup_pairs"] == 1 and report["bookmarks"] == 5000
+            and report["history"] == 400 and report["queries"] == queries and report["inputs_per_case"] == 9
+            and report["expected_counts"] == {"early": [6] * 9, "late": [6] * 8 + [1],
+                                              "absent": [6, 6] + [0] * 7}, "address benchmark workload")
+    for engine, host in [("chromium", "windows"), ("webkit", "linux")]:
+        section = report["engines"][engine]
+        require(section["host"] == host, "address benchmark platform")
+        validate_pairs(section, ["early_ms", "late_ms", "absent_ms", "total_ms"])
+        for row in section["samples"] + section["warmup"]:
+            require(set(row["inputs_ms"]) == set(queries), "address queries")
+            for case, times in row["inputs_ms"].items():
+                require(len(times) == 9 and all(math.isfinite(t) and t >= 0 for t in times)
+                        and round(sum(times), 3) == row[case + "_ms"] > 0, "input intervals")
+            require(round(sum(row[q + "_ms"] for q in queries), 3) == row["total_ms"], "input total")
+    summary = report["engines"]["chromium"]["summary"]
+    before, after = (summary[v]["total_ms"]["median"] for v in ("baseline", "candidate"))
+    intro = message.splitlines()[0]
+    require(before > after and f"**{before / after:.2f}× faster**" in intro
+            and f"({before:.2f} → {after:.2f} ms" in intro and "0.16.0" in intro
+            and "27 keystrokes" in intro and "Chromium" in intro, "address speedup in release notes")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -243,7 +270,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version == "0.16.0":
+    if version in ("0.16.0", "0.17.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -288,8 +315,10 @@ def main():
         check_first_layout(message, machine)
         if version == "0.15.0":
             check_profile_load(report, message)
-        if memory:
+        if version == "0.16.0":
             check_savings(message.splitlines()[0], memory)
+        if version == "0.17.0":
+            check_omnibox(message, machine)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

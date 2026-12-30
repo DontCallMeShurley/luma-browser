@@ -38,7 +38,9 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
 | Print | Ctrl+P | ⌘P |
 
-Use the arrow on the left of the tab strip to search by title or address. Enter opens the first match. Use the arrow keys to choose another. Scroll the tab strip with the mouse wheel.
+Type `@tabs`, `@bookmarks` or `@history` and a search term in the address bar or on a new tab. The search stays local. Use the arrow keys and Enter to pick a match. Alt+Enter opens a link in a new tab.
+
+The arrow at the left of the tab strip searches all tabs. Use the mouse wheel to scroll the strip.
 
 Right-click a tab and choose **New tab to the right** to open a blank tab beside it. From a pinned tab the new tab opens after the last pin. **Move tab left** and **Move tab right** move the clicked tab one position within its group without selecting a background page.
 
