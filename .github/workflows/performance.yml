@@ -12,7 +12,7 @@ jobs:
   launch:
     name: Compare Windows launches, navigation and memory
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v6
         with:
@@ -33,6 +33,8 @@ jobs:
           if ($LASTEXITCODE) { throw "History traversal harness tests failed" }
           python -B bench/test_memory.py
           if ($LASTEXITCODE) { throw "Memory harness tests failed" }
+          python -B bench/test_next_view.py
+          if ($LASTEXITCODE) { throw "Next view measurements failed" }
           python -B bench/test_typed_tabs.py
           if ($LASTEXITCODE) { throw "Typed navigation tests failed" }
           python -B scripts/test_typed_report.py
@@ -77,6 +79,12 @@ jobs:
       - name: Measure seven paused tabs and their first selection
         shell: pwsh
         run: python -B bench/memory_pair.py --luma dist/Luma.exe --idle --pairs 6 --output idle-pair.json
+      - name: Measure opening seven more tabs with one blank view ready
+        shell: pwsh
+        run: |
+          python -B bench/next_view.py --luma dist/Luma.exe --pairs 6 --output next-view.json
+          if ($LASTEXITCODE) { throw "Next view comparison failed" }
+          python -B -c "import hashlib, json, pathlib, runpy; runpy.run_path('bench/next_view.py')['validate'](json.load(open('next-view.json')), hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest())"
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
@@ -128,6 +136,7 @@ jobs:
             memory.json
             memory-pair.json
             idle-pair.json
+            next-view.json
             traversal.json
             cache-trial.json
             typed-tabs.json

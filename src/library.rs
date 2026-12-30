@@ -86,6 +86,12 @@ pub struct Library {
     pub pause_idle_tabs: bool,
     #[serde(default, deserialize_with = "optional_setting")]
     pub prepare_new_tabs: bool,
+    #[serde(
+        default,
+        deserialize_with = "optional_setting",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub prepare_next_view: bool,
     pub startup: crate::session::Startup,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub startup_pages: Vec<String>,
@@ -121,6 +127,7 @@ impl Default for Library {
             reduce_background_memory: false,
             pause_idle_tabs: false,
             prepare_new_tabs: false,
+            prepare_next_view: false,
             startup: crate::session::Startup::default(),
             startup_pages: vec![],
             accent: String::new(),
@@ -690,6 +697,37 @@ mod tests {
             assert_eq!(db.prepare_new_tabs, data["prepare_new_tabs"] == true);
             assert_eq!(db.history[0].title, "Keep");
             assert!(!db.reduce_background_memory);
+        }
+    }
+
+    #[test]
+    fn next_view_is_opt_in_and_independent_of_typing_preparation() {
+        use serde_json::json;
+        let mut data = json!({"history":[{"title":"Keep"}],"stars":[],"pins":[]});
+        let old = Library::from_profile(&data.to_string()).unwrap();
+        assert!(!old.prepare_next_view);
+        assert!(json!(old).get("prepare_next_view").is_none());
+        for typing in [false, true] {
+            data["prepare_new_tabs"] = json!(typing);
+            for value in [
+                json!(null),
+                json!(1),
+                json!("true"),
+                json!([]),
+                json!({}),
+                json!(false),
+                json!(true),
+            ] {
+                let enabled = value == true;
+                data["prepare_next_view"] = value;
+                let db = Library::from_profile(&data.to_string()).unwrap();
+                assert_eq!(db.history[0].title, "Keep");
+                assert_eq!(db.prepare_next_view, enabled);
+                let saved = serde_json::to_string(&db).unwrap();
+                let restored = Library::from_profile(&saved).unwrap();
+                assert_eq!(restored.prepare_next_view, enabled);
+                assert_eq!(restored.prepare_new_tabs, typing);
+            }
         }
     }
 

@@ -306,6 +306,14 @@ impl<T> BlankRequest<T> {
         Rc::new(Self(Cell::new(BlankState::Waiting)))
     }
 
+    fn finished(&self) -> bool {
+        // Inspect the state without cloning a ready COM controller.
+        let state = self.0.replace(BlankState::Finished);
+        let done = matches!(state, BlankState::Finished);
+        self.0.set(state);
+        done
+    }
+
     fn claim(self: Rc<Self>) -> Option<BlankClaim<T>> {
         match self.0.replace(BlankState::Finished) {
             BlankState::Waiting => {
@@ -365,6 +373,7 @@ impl BlankController {
 
     pub fn expired(&self) -> bool {
         self.since.elapsed() >= std::time::Duration::from_millis(Self::TTL_MS.into())
+            || self.idle.as_ref().is_some_and(|slot| slot.finished())
     }
     // A queued timer can belong to a previous draft. An early tick must
     // neither drop the new view nor leave it alive for another full interval.
@@ -372,6 +381,7 @@ impl BlankController {
         let remaining = std::time::Duration::from_millis(Self::TTL_MS.into())
             .saturating_sub(self.since.elapsed());
         remaining.is_zero()
+            || self.idle.as_ref().is_some_and(|slot| slot.finished())
             || SetTimer(
                 Some(self.timer_hwnd),
                 Self::TIMER,
@@ -400,6 +410,7 @@ impl BlankController {
                         let _ = c.Close();
                         None
                     });
+                    let failed = controller.is_none();
                     BlankRequest::complete(
                         &weak,
                         controller,
@@ -411,6 +422,11 @@ impl BlankController {
                             let _ = c.Close();
                         },
                     );
+                    // If the request is still idle, release the failed slot
+                    // promptly. The UI checks its current owner before dropping.
+                    if failed && weak.strong_count() != 0 {
+                        post(Event::ExpireBlank);
+                    }
                     Ok(())
                 },
             )),
@@ -1035,8 +1051,10 @@ mod test {
     #[test]
     fn a_ready_blank_is_claimed_once_or_closed_on_expiry() {
         let draft = BlankRequest::new();
+        assert!(!draft.finished());
         let callback = Rc::downgrade(&draft);
         assert_eq!(finish_blank(&callback, Some(1)), (vec![], vec![]));
+        assert!(!draft.finished());
         assert_eq!(finish_blank(&callback, Some(2)), (vec![], vec![2]));
         assert!(matches!(draft.clone().claim(), Some(BlankClaim::Ready(1))));
         assert!(draft.claim().is_none());
@@ -1081,6 +1099,7 @@ mod test {
     fn failed_preparation_falls_back_on_claim_or_reports_one_failure_after_claim() {
         let draft = BlankRequest::new();
         assert_eq!(finish_blank(&Rc::downgrade(&draft), None), (vec![], vec![]));
+        assert!(draft.finished());
         assert!(draft.claim().is_none());
 
         let draft = BlankRequest::new();

@@ -857,7 +857,7 @@ nav .icon svg {
   gap: 10px;
   padding-inline: 14px;
 }
-#panel:has(> #tabContext, > #tabGroupEditor, > [role="alertdialog"]) {
+#panel:has(> #tabContext, > #tabGroupEditor, > #bookmarkGroupEditor, > [role="alertdialog"]) {
   max-height: calc(100vh - 16px);
 }
 #unloadPage {
@@ -922,9 +922,21 @@ nav .icon svg {
   #tabGroupDetails input[type="radio"] { appearance: auto; }
 }
 #panel #tabGroupError { border-inline-start: 3px solid #ef8264; padding-inline-start: 9px; }
-#groupManage, #tabGroupForm .actions { flex-wrap: wrap; }
-#groupManage { display: flex; margin: 0 12px; justify-content: space-between; }
-#groupManage button { padding: 7px 9px; color: var(--accent); border-radius: 15px; }
+#tabGroupForm .actions { flex-wrap: wrap; }
+#groupManage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  margin: 0 12px;
+}
+#groupManage button {
+  padding: 7px 5px;
+  color: var(--accent);
+  border-radius: 15px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
 #groupManage #deleteGroup { color: var(--dim); }
 #removeFromGroup { margin-inline-end: auto; }
 @media (max-height: 390px) {

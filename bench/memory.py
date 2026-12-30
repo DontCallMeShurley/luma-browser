@@ -321,7 +321,10 @@ def measure(seq, root, folder, children, *, typing=None):
     return result
 
 
-def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None):
+    if next_view is not None and (type(next_view) is not bool or browser != "luma" or
+                                  reduce_background or switch_test or idle or typing is not None):
+        raise ValueError("Next-view comparison requires the ordinary Luma memory workload")
     if idle and (browser != "luma" or not switch_test or reduce_background or typing is not None):
         raise ValueError("Idle pause requires the Luma switch test without memory reduction or typing")
     if typing is not None:
@@ -338,6 +341,8 @@ def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, id
         flags.append("--benchmark-memory-low")
     if idle:
         flags.append("--benchmark-memory-idle")
+    if next_view:
+        flags.append("--benchmark-next-view")
     return flags
 
 
@@ -382,8 +387,9 @@ def typed_tab_times(profile, ids, mode):
                 typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False):
-    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle)
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
+    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
+                       next_view=next_view)
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser, switch_test)
@@ -430,6 +436,12 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
                 result.update(typed_tab_times(profile, seq.ids, typing))
             elif seq.luma and trace.is_file():
                 result["native_tab_phases_ms"] = native_tab_phases(json.loads(trace.read_bytes()), seq.ids)
+            # Only the local paired trial checks for a receipt in either arm.
+            if next_view is not None:
+                receipt = profile / "benchmark-next-view.json"
+                require(receipt.is_file() == next_view, "Unexpected next-view activation")
+                if next_view:
+                    result["next_view"] = json.loads(receipt.read_bytes())
             return result
 
 

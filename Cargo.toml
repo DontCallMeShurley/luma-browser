@@ -1,6 +1,6 @@
 [package]
 name = "luma"
-version = "0.34.0"
+version = "0.35.0"
 edition = "2021"
 description = "A desktop browser built with Rust, WebView2 and WebKit"
 license = "MIT"

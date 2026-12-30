@@ -551,6 +551,58 @@ async function checkPreparation(wait, testExpiry) {
   type("");
   hide();
 }
+async function checkNextView(wait, url) {
+  const original = state.active, count = state.tabs.length;
+  const status = async (label, enabled, home = false) => {
+    blankStatus = null;
+    send("testPreparation");
+    await wait(label, () => blankStatus?.nextEnabled === enabled && !blankStatus.busy &&
+      blankStatus.view !== home && state.home === home && !current().busy);
+    return blankStatus;
+  };
+  const toggle = async enabled => {
+    action("settings");
+    const input = $('#nextViewSetting input[data-switch="prepareNextView"]');
+    if (!input || input.checked === enabled || !$("#nextViewNote")?.textContent)
+      throw Error("Next tab preference");
+    input.click();
+    await wait("save next tab setting " + enabled, () =>
+      (db.prepare_next_view === true) === enabled && !db.prepare_new_tabs && input.checked === enabled);
+    hide();
+  };
+  const empty = await status("no initial next view", false);
+  if (empty.pending || empty.source || empty.reserved) throw Error("Prepared by default");
+  await toggle(true);
+  const live = await status("prepare on the current page", true);
+  if (!live.pending || live.source !== "next" || !(live.reserved > Math.max(...state.tabs.map(t => t.id))))
+    throw Error("Missing reservation");
+  send("new");
+  await wait("inherit the reservation on Home", () => state.home && state.active === live.reserved &&
+    state.tabs.length === count + 1 && !current().url && document.activeElement === addr);
+  const home = await status("keep Home empty", true, true);
+  if (!home.pending || home.reserved !== live.reserved || home.source !== "next") throw Error("Wrong Home reservation");
+  addr.blur();
+  addr.dispatchEvent(new FocusEvent("blur"));
+  const released = await status("cancel inherited view on blur", true, true);
+  if (released.pending || released.reserved || released.source) throw Error("Kept inherited view");
+  send("close", {id:live.reserved});
+  await wait("back to original after cancelling", () => state.active === original && !state.home);
+  send("open", {url});
+  await wait("navigate with preparation enabled", () => current().url === url &&
+    current().title === "Luma First" && !current().busy && state.tabs.length === count + 1);
+  const first = state.active, armed = await status("prepare just one more view", true);
+  if (armed.source !== "next" || !armed.pending || armed.reserved !== first + 1) throw Error("New reservation");
+  send("open", {url:url + "second"});
+  await wait("open the reserved tab without a duplicate", () => state.active === armed.reserved &&
+    state.tabs.length === count + 2 && current().url === url + "second" &&
+    current().title === "Luma Second" && !current().busy);
+  await toggle(false);
+  const off = await status("disable next views", false);
+  if (off.pending || off.reserved || off.source) throw Error("Kept spare after disabling");
+  send("select", {id:original});
+  for (const id of [first, armed.reserved]) send("close", {id});
+  await wait("restore original after preparation", () => state.active === original && state.tabs.length === count);
+}
 async function checkWindowSize(wait, home) {
   const width = innerWidth, active = state.active, revision = state.revision;
   const page = current().url, label = home ? "home" : "page";
@@ -819,6 +871,32 @@ async function checkUnloadBackground(wait, url) {
     !panel && !markedTabs.size && db.stars.length === saved + 2 &&
     db.stars.slice(0, 2).every(b => b.url === url && b.folders?.[0] === "Marked pages") &&
     state.active === original && tab(first).sleeping && tab(pinned).pinned && !tab(second).sleeping);
+  for (const id of [second, first]) {
+    tabNodes.get(id).dispatchEvent(new MouseEvent("mousedown", {
+      bubbles:true, cancelable:true, button:0, metaKey:isMac, ctrlKey:!isMac,
+    }));
+  }
+  const editGroup = () => {
+    tabNodes.get(first).dispatchEvent(new MouseEvent("contextmenu", { bubbles:true, cancelable:true }));
+    $('#tabContext [data-action="tabGroup"]').click();
+  };
+  editGroup();
+  $("#tabGroupName").value = "Saved & sleeping";
+  $("#saveTabGroup").click();
+  await wait("group a sleeping tab with a live copy", () => !panel &&
+    groupedTabs.get(first)?.name === "Saved & sleeping" && groupedTabs.get(second) === groupedTabs.get(first));
+  editGroup();
+  $("#bookmarkGroup").click();
+  if (document.activeElement !== $("#newFolder") || $("#newFolder").value !== "Saved & sleeping" ||
+      $("#bookmarkGroupCount").textContent !== tr("Open pages to save: {count}", {count:2})) throw Error("Group bookmark preview");
+  $("#newFolder").value = "Saved group";
+  $("#saveBookmark").click();
+  await wait("bookmark both copies without waking or renaming the group", () =>
+    !panel && markedTabs.size === 2 && markedTabs.has(first) && markedTabs.has(second) &&
+    db.stars.length === saved + 4 && db.stars.slice(0, 2).every(b => b.url === url && b.folders?.[0] === "Saved group") &&
+    groupedTabs.get(first)?.name === "Saved & sleeping" && groupedTabs.get(second) === groupedTabs.get(first) &&
+    state.active === original && tab(first).sleeping && !tab(second).sleeping && tab(pinned).pinned);
+  clearMarks();
   for (const id of opened) send("close", { id });
   await wait("restore tabs after background unload", () => state.active === original &&
     state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
@@ -1298,6 +1376,7 @@ async function check(url, online) {
     await startupMode("new");
     await wait("clear saved startup sites", () => !db.startup_pages?.length);
     await checkBackgroundLink(wait, url);
+    await checkNextView(wait, url);
     if (online) {
       go("https://example.com/");
       await wait(

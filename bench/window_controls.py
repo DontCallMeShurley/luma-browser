@@ -12,9 +12,73 @@ from downloads import commands, deliver
 from memory_settings import library
 from page_history import CONTROLS, TAB
 from settings_search import settle
+from tabs import GEOMETRY
 
 
 MODE = dict(kind="windowMode", max=True, full=True)
+
+
+def warm_switches(page, host):
+    tabs = [dict(TAB, id=200 + i, url=f"https://tab.invalid/{i}", pinned=i == 0) for i in range(8)]
+    revision = 3
+    deliver(page, dict(CONTROLS, kind="state", tabs=tabs, revision=revision, active=tabs[1]["id"]))
+    selected = page.locator('#tabs [aria-selected="true"]')
+
+    def choose(index, zoom=100):
+        tab = tabs[index]
+        packet = dict(CONTROLS, kind="selection", revision=revision, active=tab["id"], zoom=zoom)
+        # Count only synchronous reads by the shell. Geometry assertions follow dispatch.
+        reads = page.evaluate("""packet => {
+            const width = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth").get;
+            let count = 0;
+            Object.defineProperty(tablist, "clientWidth", {configurable:true,
+                get() { count++; return width.call(this); }});
+            try { deliver(packet); } finally { delete tablist.clientWidth; }
+            return count;
+        }""", packet)
+        assert selected.get_attribute("data-tab") == str(tab["id"])
+        assert selected.evaluate(GEOMETRY)["ok"], (host, index)
+        assert page.locator("#address").input_value() == tab["url"]
+        assert page.evaluate("state.zoom") == zoom
+        return reads
+
+    def resize(width, height, tiny):
+        page.set_viewport_size(dict(width=width, height=height))
+        settle(page)
+        assert page.evaluate("tablist.classList.contains('tiny')") is tiny
+        assert selected.evaluate(GEOMETRY)["ok"]
+
+    resize(1280, 720, False)
+    assert choose(7) == 0
+    # Zoom is per page. Deliver the same action and resulting state as a native shortcut.
+    deliver(page, dict(kind="action", cmd="in"))
+    assert commands(page) == [dict(cmd="zoom", value=1.1)]
+    revision += 1
+    deliver(page, dict(CONTROLS, kind="state", tabs=tabs, revision=revision, active=tabs[7]["id"], zoom=110))
+    minimum = {"windows": (560, 375), "linux": (480, 360), "macos": (640, 400)}
+    resize(*minimum[host], True)
+    assert page.evaluate("tablist.scrollLeft > 0")
+    choose(0)
+    assert page.evaluate("tablist.scrollLeft === 0")
+    choose(7, 110)
+    resize(1280, 720, False)
+    assert choose(1) == 0
+
+    # Adding group controls changes the compact threshold even at a fixed viewport.
+    page.evaluate("""() => {
+        const group = {id:nextGroupId++, name:"Notes", color:"blue", members:new Set()};
+        tabGroups.set(group.id, group);
+        for (const i of [2, 7]) assignTabGroup(state.tabs[i].id, group);
+        refreshGroups();
+    }""")
+    assert page.evaluate("tablist.classList.contains('tiny')")
+    resize(1920, 720, False)
+    assert choose(2) == 0
+    page.evaluate("toggleGroup(state.active)")
+    assert page.evaluate("strip.count") == 7
+    choose(7, 110)
+    assert page.evaluate("strip.count") == 8
+    assert not commands(page)
 
 
 def exercise(page, host):
@@ -87,6 +151,7 @@ def exercise(page, host):
         counts.append(page.locator("#tabs [data-tab]").count())
     # Overscan at a scroll boundary can differ by one row after resizing.
     assert min(counts[0], counts[2]) > counts[1] > 0, counts
+    warm_switches(page, host)
 
 
 def main():

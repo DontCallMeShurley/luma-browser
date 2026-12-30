@@ -25,6 +25,7 @@ fn launch_options(
     let mut memory = false;
     let mut low = false;
     let mut idle = false;
+    let mut next_view = false;
     let mut typing = None;
     let mut port = false;
     let mut count = 0;
@@ -38,6 +39,13 @@ fn launch_options(
             memory = true;
         } else if arg == "--benchmark-memory-low" {
             low = true;
+        } else if arg == "--benchmark-next-view" {
+            next_view = true;
+        } else if arg
+            .as_encoded_bytes()
+            .starts_with(b"--benchmark-next-view=")
+        {
+            return Err("Next view measurement takes no argument");
         } else if arg == "--benchmark-memory-idle" {
             idle = true;
         } else if arg
@@ -79,6 +87,9 @@ fn launch_options(
     }
     if idle && !(test && port && memory && count == 4) {
         return Err("Idle memory measurement requires an isolated memory test");
+    }
+    if next_view && !(test && port && memory && count == 4) {
+        return Err("Next view measurement requires an isolated memory test");
     }
     if typing.is_some() && !(test && port && memory && count == 4) {
         return Err("Typing measurement requires an isolated memory test");
@@ -220,7 +231,7 @@ mod tests {
     }
 
     #[test]
-    fn typing_and_idle_require_exactly_one_mode_and_an_isolated_memory_test() {
+    fn extra_tab_modes_require_exactly_one_mode_and_an_isolated_memory_test() {
         let launch = |args: &[&str]| launch_options(args.iter().copied().map(OsString::from));
         let test = "--self-test";
         let port = "--benchmark-port=45678";
@@ -235,6 +246,7 @@ mod tests {
             ("--benchmark-paste", Some(false)),
             ("--benchmark-paste-warm", Some(true)),
             ("--benchmark-memory-idle", None),
+            ("--benchmark-next-view", None),
         ] {
             assert_eq!(launch(&[test, port, memory, mode]), Ok((true, expected)));
             for valid in [port, "--benchmark-port=1024", "--benchmark-port=65535"] {
@@ -263,6 +275,7 @@ mod tests {
                 "--benchmark-paste-warm",
                 "--benchmark-memory-low",
                 "--benchmark-memory-idle",
+                "--benchmark-next-view",
                 "--benchmark-traversal",
                 "--benchmark-visits",
                 "--benchmark-slot=0123456789abcdef",

@@ -1,4 +1,4 @@
-"""Offline checks for the opt-in Windows setting that pauses inactive tabs."""
+"""Offline checks for Windows idle tabs and blank view preferences."""
 import argparse
 import json
 import os
@@ -16,6 +16,7 @@ from settings_search import reachable, settle
 
 IDLE = dict(kind="idleControl", available=True)
 TITLE = "Pause inactive tabs"
+NEXT = "Keep a new tab ready"
 
 
 def exercise(page, host):
@@ -23,6 +24,7 @@ def exercise(page, host):
     search, empty = find("#settingsSearch"), find("#settingsEmpty")
     switch = find('#idleSetting[data-setting="pauseIdleTabs"] input[data-switch="pauseIdleTabs"]')
     memory, prepare = find('[data-switch="toggleMemory"]'), find('[data-switch="prepareNewTabs"]')
+    ready = find('#nextViewSetting[data-setting="prepareNextView"] input[data-switch="prepareNextView"]')
 
     def unavailable():
         expect(find("#idleSetting, #idleNote, [data-switch=pauseIdleTabs]")).to_have_count(0)
@@ -53,9 +55,14 @@ def exercise(page, host):
     deliver(page, IDLE)
     if host != "windows":
         unavailable()
+        deliver(page, library(2, prepare_next_view=True))
+        search.fill(NEXT)
+        expect(find("#nextViewSetting, #nextViewNote, [data-switch=prepareNextView]")).to_have_count(0)
+        expect(empty).to_be_visible()
         return
     expect(switch).to_be_checked()
     deliver(page, library(2, startup="new", prepare_new_tabs=True))
+    expect(ready).not_to_be_checked()
     confirmed()
     deliver(page, dict(MEMORY, available=False))
     expect(memory).to_have_count(0)
@@ -113,8 +120,30 @@ def exercise(page, host):
     confirmed(prepared=False)
     deliver(page, dict(IDLE, available=False))
     unavailable()
-    deliver(page, IDLE, library(8, pause_idle_tabs="true"))
+    deliver(page, IDLE, library(8, pause_idle_tabs="true", prepare_next_view="true"))
     expect(switch).not_to_be_checked()
+    search.fill(NEXT)
+    expect(ready).not_to_be_checked()
+    expect(ready).to_have_accessible_name(NEXT)
+    next_note = find("#nextViewNote").inner_text()
+    assert "10 seconds" in next_note and "extra memory" in next_note and "No page is prefetched" in next_note
+    expect(ready).to_have_accessible_description(next_note)
+    reachable(ready)
+    reachable(find("#nextViewNote"))
+    press("Enter")
+    expect(ready).to_be_focused()
+    press("Space")
+    assert commands(page) == [dict(cmd="prepareNextView", enabled=True)]
+    deliver(page, library(9, prepare_next_view=True))
+    expect(ready).to_be_focused()
+    expect(ready).to_be_checked()
+    expect(prepare).not_to_be_checked()
+    deliver(page, library(10, prepare_next_view=True, prepare_new_tabs=True))
+    ready.click()
+    assert commands(page) == [dict(cmd="prepareNextView", enabled=False)]
+    deliver(page, library(11, prepare_new_tabs=True))
+    expect(ready).not_to_be_checked()
+    expect(prepare).to_be_checked()
     press("Escape")
     expect(pages).to_have_value(draft + "start")
     expect(home).to_have_value(draft + "home")
@@ -125,7 +154,50 @@ def exercise(page, host):
         expect(switch).to_have_accessible_name(labels[TITLE])
         expect(switch).to_have_accessible_description(labels[note])
         reachable(switch)
+        search.fill(labels[NEXT])
+        expect(ready).to_have_accessible_name(labels[NEXT])
+        expect(ready).to_have_accessible_description(labels[next_note])
+        reachable(ready)
     assert not commands(page)
+
+
+def inherited_view(page, host):
+    address, press = page.locator("#address"), page.keyboard.press
+    tab = dict(id=87, title="New tab", url="", busy=False, sleeping=False)
+    home = dict(STATE, active=tab["id"], home=True, back=False, forward=False, tabs=[tab])
+    focus = dict(kind="action", cmd="address")
+    prepared = dict(kind="preparedHome", id=tab["id"])
+    cancel = dict(cmd="cancelPrepare", id=tab["id"])
+    url = "https://draft.invalid/"
+    deliver(page, dict(kind="dismiss"), library(12, prepare_next_view=True), home, focus, prepared)
+    address.blur()
+    assert commands(page) == ([cancel] if host == "windows" else [])
+    if host != "windows":
+        return
+
+    deliver(page, focus, dict(prepared, id=99))
+    address.blur()
+    assert not commands(page)
+    for clear in ("erase", "Escape"):
+        deliver(page, focus, prepared)
+        address.fill(url)
+        assert not commands(page)
+        if clear == "erase":
+            address.fill("")
+        else:
+            press(clear)
+        assert commands(page) == [cancel]
+    deliver(page, focus, prepared, STATE)
+    address.blur()
+    assert not commands(page), "Stale Home cancellation"
+
+    for typing in (False, True):
+        deliver(page, library(13 + typing, prepare_next_view=True, prepare_new_tabs=typing), home, focus, prepared)
+        address.fill("https")
+        address.fill(url)
+        assert commands(page) == ([dict(cmd="preparePage", id=tab["id"])] if typing else [])
+        press("Enter")
+        assert commands(page) == [dict(cmd="go", url=url)], "Submission cancelled the shared view"
 
 
 def main():
@@ -146,6 +218,7 @@ def main():
                 for host in hosts:
                     with offline(browser, document(html, host), host) as page:
                         exercise(page, host)
+                        inherited_view(page, host)
                     print(engine.name, host, "idle settings PASS", flush=True)
             finally:
                 browser.close()

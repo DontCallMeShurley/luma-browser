@@ -499,6 +499,11 @@ function prepareSetting() {
     optionSwitch("prepareNewTabs", tr("Prepare new tabs while typing"), db.prepare_new_tabs === true) +
     '<p class="note" id="prepareNote">' +
     esc(tr("Uses extra memory. Luma waits for Enter or a click before requesting a page.")) +
+    '</p></div>' +
+    '<div id="nextViewSetting" data-setting="prepareNextView">' +
+    optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true) +
+    '<p class="note" id="nextViewNote">' +
+    esc(tr("After you open a page, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
     '</p></div>';
 }
 document.addEventListener("change", (e) => {
@@ -508,7 +513,7 @@ document.addEventListener("change", (e) => {
     const enabled = e.target.checked;
     e.target.checked = db.pause_idle_tabs === true;
     send(key, {enabled});
-  } else if (key === "prepareNewTabs") {
+  } else if (key === "prepareNewTabs" || key === "prepareNextView") {
     if (isWindows) send(key, { enabled: e.target.checked });
   } else if (key) send(key);
 });
@@ -917,7 +922,9 @@ function refreshTabs(selection, change) {
       const next = updateTab(tabs[selected], selected);
       if (focused) next.focus({ preventScroll: true });
     }
-    return switched;
+    // Only compact tabs change width with selection and may need scrolling.
+    // Resizing and changes to the visible tab set still recompute the mode.
+    return switched && tablist.classList.contains("tiny");
   }
   const edit = (append || change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
     !windowed && !strip?.windowed && strip?.tabs === tabs;
@@ -994,7 +1001,8 @@ function refresh(selection = false, change = null, toolbar = true) {
 }
 // Replacing a draft in code doesn't fire the input event that clears its shortcut.
 function resetSearchField(field, value = "") {
-  cancelPreparation(field);
+  // Refreshing an already empty Home address doesn't abandon a reserved view.
+  if (!preparation?.inherited || field.value) cancelPreparation(field);
   field.value = value;
   field.shortcut = null;
 }
@@ -1081,8 +1089,8 @@ function hide() {
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
-  if (panel === "confirmMarked" || panel === "tabGroup") {
-    const origin = +$(panel === "tabGroup" ? "#tabGroupEditor" : "#confirmMarked").dataset.origin;
+  if (panel === "confirmMarked" || panel === "tabGroup" || panel === "bookmarkGroup") {
+    const origin = +pop.querySelector("[data-origin]")?.dataset.origin;
     (tabNodes.get(origin) || tabNodes.get(state.active))?.focus({preventScroll:true});
   }
   if (panel === "find") {
@@ -2474,20 +2482,32 @@ function confirmFolder(folder, count, revision) {
 function markedPage(tab) {
   return markedTabs.has(tab.id) && /^https?:\/\//i.test(tab.url);
 }
-function markedPages() {
-  return state.tabs.filter(markedPage).map(({id, url}) => ({id, url}));
+function bookmarkMembers(group) {
+  if (group && tabGroups.get(group.id) !== group) return null;
+  // Group membership includes Home and collapsed rows. Snapshot them in
+  // strip order so a change cannot silently turn a save into a subset.
+  const members = [];
+  for (const tab of state.tabs) {
+    if (group ? !group.members.has(tab.id) : !markedPage(tab)) continue;
+    if (group && (tab.pinned || groupedTabs.get(tab.id) !== group)) return null;
+    members.push({id:tab.id, url:tab.url});
+  }
+  return group && members.length !== group.members.size ? null : members;
 }
-function bookmarkForm(cmd, index) {
+function bookmarkForm(cmd, index, group = null) {
   const marked = cmd === "bookmarkMarked";
-  const batch = marked || cmd === "bookmarkAll";
+  const batch = marked || !!group || cmd === "bookmarkAll";
   const original = cmd === "editBookmark" ? db.stars[index] : null;
   if (cmd === "editBookmark" && !original) return;
-  const targets = marked ? markedPages() : null;
+  const name = group?.name || "";
+  const members = marked || group ? bookmarkMembers(group) : null;
+  if (group && !members) return notify(tr("Open tabs changed. Try again."));
+  const targets = group ? members.filter(t => /^https?:\/\//i.test(t.url)) : members;
   const urls = cmd === "bookmarkAll" ? state.tabs.map(tab => tab.url).filter(Boolean) : [];
-  const count = marked ? targets.length : urls.length;
+  const count = targets ? targets.length : urls.length;
   if (batch && !count) return notify(tr("No open pages to bookmark"));
   const folders = batch ? [] : bookmarkFolders();
-  const title = tr(marked ? "Bookmark marked tabs" : batch ? "Bookmark all tabs" :
+  const title = tr(group ? "Bookmark group" : marked ? "Bookmark marked tabs" : batch ? "Bookmark all tabs" :
     original ? "Edit bookmark" : "Add bookmark");
   const option = (value, text) => `<option value="${value}">${esc(text)}</option>`;
   const options = [
@@ -2498,17 +2518,21 @@ function bookmarkForm(cmd, index) {
   ].join("");
   const input = (id, label, value = "") =>
     `<label for="${id}">${esc(tr(label))}</label><input id="${id}" class="input" value="${esc(value)}" autocomplete="off">`;
-  const fields = batch ? `<p>${esc(tr("Open pages to save: {count}", {count}))}</p>` :
+  const fields = batch ? `<p${group ? ' id="bookmarkGroupCount"' : ""}>${esc(tr("Open pages to save: {count}", {count}))}</p>` :
     input("bookmarkTitle", "Name", original?.title || "") +
     input("bookmarkUrl", "URL", original?.url || "") +
     `<label for="bookmarkFolder">${esc(tr("Folder"))}</label><select id="bookmarkFolder">${options}</select>`;
-  show("bookmarkEditor", heading(title) +
+  const html = heading(title) +
     `<form id="bookmarkForm">${fields}<div id="folderFields" ${batch ? "" : "hidden"}>` +
-    input("newFolder", "Folder name") +
+    input("newFolder", "Folder name", name) +
     `</div><p role="alert" id="bookmarkError" hidden></p><div class="actions">` +
     `<button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
-    `<button type="submit" id="saveBookmark" class="primary">${esc(tr("Save"))}</button></div></form>`,
-    { width: 406 });
+    `<button type="submit" id="saveBookmark" class="primary">${esc(tr("Save"))}</button></div></form>`;
+  if (group) {
+    show("bookmarkGroup", `<div id="bookmarkGroupEditor" role="dialog" data-origin="${index}"` +
+      ` aria-label="${esc(title)}" aria-describedby="bookmarkGroupCount">${html}</div>`, {width:406, top:45});
+    wrapGroupFocus($("#bookmarkGroupEditor"), $("#saveBookmark"));
+  } else show("bookmarkEditor", html, {width:406});
   const picker = $("#bookmarkFolder"), save = $("#saveBookmark");
   if (picker) picker.onchange = () => {
     $("#folderFields").hidden = picker.value !== "new";
@@ -2517,12 +2541,12 @@ function bookmarkForm(cmd, index) {
   $("#bookmarkForm").onsubmit = event => {
     event.preventDefault();
     if (!save.isConnected || save.disabled) return;
-    if (marked) {
-      const live = markedPages();
-      if (live.length !== targets.length ||
-          live.some((tab, i) => tab.id !== targets[i].id || tab.url !== targets[i].url))
+    if (targets) {
+      const live = bookmarkMembers(group);
+      if (!live || (group && group.name !== name) || live.length !== members.length ||
+          live.some((tab, i) => tab.id !== members[i].id || tab.url !== members[i].url))
         return bookmarkError(tr("Open tabs changed. Try again."));
-      return submitBookmarks("saveMarkedBookmarks", {folder: $("#newFolder").value, targets});
+      return submitBookmarks("saveMarkedBookmarks", {folder: $("#newFolder").value, targets}, marked);
     }
     if (batch) return submitBookmarks("saveAllBookmarks", {folder: $("#newFolder").value, urls});
     const fields = {title: $("#bookmarkTitle").value, url: $("#bookmarkUrl").value};
@@ -2543,23 +2567,24 @@ function bookmarkError(message) {
   const error = $("#bookmarkError");
   error.textContent = message;
   error.hidden = false;
-  if (panel === "renameFolder") $("#newFolder").focus();
+  if (panel === "renameFolder" || panel === "bookmarkGroup") $("#newFolder").focus();
   if (panel === "folderChoice") $("#folderChoice").focus();
   bounds();
 }
 // Bookmark edits receive the same untagged reply. Keep one in flight and
 // associate it with the actual form, even if a new editor replaces that form.
 let pendingBookmark = null;
-function submitBookmarks(cmd, fields) {
+function submitBookmarks(cmd, fields, marked = false) {
   if (pendingBookmark) return notify(tr("Saving bookmarks…"));
   const rename = cmd === "renameFolder";
   if (new TextEncoder().encode(JSON.stringify({cmd, ...fields})).length >= 32768)
     return bookmarkError(rename ? tr("This folder path is too long to rename") :
       tr("This bookmark request is too large"));
   const form = $("#bookmarkForm");
-  pendingBookmark = {form, rename, marked:cmd === "saveMarkedBookmarks", move:cmd === "moveFolder" && fields};
+  pendingBookmark = {form, rename, marked, move:cmd === "moveFolder" && fields};
   $("#bookmarkError").hidden = true;
   form.setAttribute("aria-busy", "true");
+  if (panel === "bookmarkGroup") $("#bookmarkGroupEditor h3 [data-action=hide]").focus({preventScroll:true});
   for (const field of form.elements) field.disabled = true;
   send(cmd, fields);
 }
@@ -3123,6 +3148,7 @@ function prefs() {
   $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
   $("#idleSetting input")?.setAttribute("aria-describedby", "idleNote");
   $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
+  $("#nextViewSetting input")?.setAttribute("aria-describedby", "nextViewNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   syncEngine();
@@ -3422,6 +3448,16 @@ function groupTargets(origin) {
   } else if (!state.tabs[tabIndex(origin)].pinned) ids.add(origin);
   return ids;
 }
+function wrapGroupFocus(editor, save) {
+  const close = editor.querySelector("h3 [data-action=hide]");
+  editor.onkeydown = event => {
+    if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+    const last = save.disabled ? close : save;
+    if (event.target !== (event.shiftKey ? close : last)) return;
+    event.preventDefault();
+    (event.shiftKey ? last : close).focus();
+  };
+}
 function editTabGroup(origin, targets = groupTargets(origin)) {
   if (!targets.size || dragging) return;
   const unchanged = () => {
@@ -3451,6 +3487,7 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     `<span id="tabGroupColorLabel">${esc(tr("Color"))}</span><div role="radiogroup" aria-labelledby="tabGroupColorLabel">${swatches}</div></div>` +
     '<p role="alert" id="tabGroupError" hidden></p><div id="groupManage">' +
     `<button type="button" id="markGroup">${esc(tr("Mark group tabs"))}</button>` +
+    `<button type="button" id="bookmarkGroup" aria-haspopup="dialog">${esc(tr("Bookmark group"))}</button>` +
     `<button type="button" id="deleteGroup">${esc(tr("Delete group"))}</button></div>` +
     '<div class="actions">' +
     `<button type="button" id="removeFromGroup">${esc(tr("Ungroup"))}</button>` +
@@ -3465,13 +3502,7 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     if (packet && packet.kind !== "state") return packet.kind !== "tabRemoved" || !targets.has(packet.id);
     return unchanged();
   };
-  const close = editor.querySelector("h3 [data-action=hide]");
-  editor.onkeydown = event => {
-    if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
-    if (event.target !== (event.shiftKey ? close : save)) return;
-    event.preventDefault();
-    (event.shiftKey ? save : close).focus();
-  };
+  wrapGroupFocus(editor, save);
   function valid() {
     if (!editor.isConnected) return false;
     if (editor.isCurrent()) return true;
@@ -3506,6 +3537,12 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     for (const id of common.members) assignTabGroup(id, null);
     refreshGroups();
     hide();
+  };
+  const bookmark = $("#bookmarkGroup");
+  bookmark.onclick = () => {
+    if (!bookmark.isConnected || !common || selected() !== common || !valid()) return;
+    if ([...targets].some(id => groupedTabs.get(id) !== common)) return notify(tr("Open tabs changed. Try again."));
+    bookmarkForm("bookmarkGroup", origin, common);
   };
   $("#markGroup").onclick = () => {
     if (!common || selected() !== common || !valid()) return;
@@ -4472,9 +4509,9 @@ function suggestions(input) {
 let preparation = null;
 function cancelPreparation(field) {
   if (!preparation || (field && field !== preparation.field)) return;
-  const {id} = preparation;
+  const {id, inherited} = preparation;
   preparation = null;
-  send("cancelPrepare", {id});
+  if (!inherited || (id === state.active && blankTab())) send("cancelPrepare", {id});
 }
 function blankTab() {
   // Home can also cover a live page reachable with Forward.
@@ -4483,10 +4520,12 @@ function blankTab() {
   return tab.id === state.active && tab.url === "" && !tab.busy && !tab.sleeping;
 }
 function prepareInput(field, composing) {
-  if (!isWindows || db.prepare_new_tabs !== true || document.activeElement !== field) return;
+  if (!isWindows || (db.prepare_new_tabs !== true && !preparation?.inherited) || document.activeElement !== field) return;
   const text = field.value.trimStart();
   if (!text || text.startsWith("@") || panelAddress(text) || !blankTab()) return cancelPreparation(field);
-  if (preparation || composing || composingField === field) return;
+  // With both options enabled the host reuses the same view, or prepares
+  // one for this draft if the earlier reservation has already expired.
+  if (db.prepare_new_tabs !== true || (preparation && !preparation.inherited) || composing || composingField === field) return;
   preparation = { id: state.active, field };
   send("preparePage", { id: state.active });
 }
@@ -4933,6 +4972,13 @@ function validCompactState(m) {
   return active?.id === m.active && !active.sleeping && m.home === (active.url === "");
 }
 function receive(m) {
+  if (m.kind === "preparedHome") {
+    const field = document.activeElement;
+    if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active &&
+        (field === addr || field === query) && blankTab())
+      preparation = {id:m.id, field, inherited:true};
+    return;
+  }
   if (m.kind === "windowMode") {
     // Window geometry never changes the tab list, its revision or the address draft.
     if (!isWindows || !hasState || typeof m.max !== "boolean" || typeof m.full !== "boolean") return;
@@ -5093,7 +5139,7 @@ function receive(m) {
     libraryRevision = m.revision;
     historyRevision = m.historyRevision;
     db = m.data;
-    if (db.prepare_new_tabs !== true) cancelPreparation();
+    if ((preparation?.inherited ? db.prepare_next_view : db.prepare_new_tabs) !== true) cancelPreparation();
     syncStartupMode();
     $("#homeEditor")?.sync();
     library();
@@ -5103,6 +5149,7 @@ function receive(m) {
       toggleMemory: db.reduce_background_memory === true,
       pauseIdleTabs: db.pause_idle_tabs === true,
       prepareNewTabs: db.prepare_new_tabs === true,
+      prepareNextView: db.prepare_next_view === true,
       togglePins: db.show_pins,
       toggleBar: db.show_bar,
     })) {

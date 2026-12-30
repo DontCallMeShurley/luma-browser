@@ -396,6 +396,111 @@ def exercise(page, host):
     expect(following).to_be_hidden()
     press("Escape")
 
+    # Create the last member first. The saved folder must still follow strip order.
+    tabs = fixture(6)
+    for row in tabs:
+        row["id"] += 100000
+    active, a, other, home, sleeper, copy = tabs
+    home.update(url="", title="New tab")
+    sleeper.update(sleeping=True, url="http://reading.invalid/a?b=1&c=2")
+    copy["url"] = a["url"]
+    publish()
+    edit(copy)
+    save_as(copy, NAME, "rose")
+    group = tab(copy).get_attribute("data-group")
+    for row in (sleeper, home, a):
+        mark(row)
+    edit(a)
+    choice.select_option(group)
+    save.click()
+    clear(a)
+    edit(other)
+    save_as(other, "Separate", "blue")
+    tab(a).locator("[data-group-toggle]").click()
+    mark(other)
+    resize(480, 360)
+    bookmark = editor.locator("#bookmarkGroup")
+    form = panel.locator("#bookmarkForm")
+    folder = form.locator("#newFolder")
+
+    def bookmark_group(keyboard=False):
+        edit(a, keyboard=keyboard)
+        expect(bookmark).to_have_accessible_name("Bookmark group")
+        if keyboard:
+            name.fill("Unsaved rename")
+            for _ in range(8):
+                press("Tab")
+                if bookmark.evaluate("el => el === document.activeElement"):
+                    break
+            expect(bookmark).to_be_focused()
+            press("Enter")
+        else:
+            bookmark.click()
+        expect(panel.locator("#bookmarkGroupEditor")).to_have_accessible_name("Bookmark group")
+        expect(folder).to_be_focused()
+        expect(folder).to_have_value(NAME)
+        assert folder.evaluate("el => el.selectionStart === 0 && el.selectionEnd === el.value.length")
+        expect(form.locator("#bookmarkGroupCount")).to_have_text("Open pages to save: 3")
+        assert not panel.locator("[data-forged]").count() and not commands(page)
+
+    def blocked(message="Open tabs changed. Try again."):
+        folder.press("Enter")
+        expect(form.locator("#bookmarkError")).to_have_text(message)
+        assert not commands(page)
+        press("Escape")
+        expect(tab(a)).to_be_focused()
+
+    bookmark_group(keyboard=True)
+    original = [dict(id=t["id"], url=t["url"]) for t in (a, sleeper, copy)]
+    form.locator("#saveBookmark").press("Tab")
+    expect(panel.locator("h3 [data-action=hide]")).to_be_focused()
+    press("Shift+Tab")
+    expect(form.locator("#saveBookmark")).to_be_focused()
+    press("Enter")
+    assert commands(page) == [dict(cmd="saveMarkedBookmarks", folder=NAME, targets=original)]
+    expect(form.locator("#saveBookmark")).to_be_disabled()
+    deliver(page, dict(kind="bookmarkResult", ok=False, error="That folder already exists"))
+    expect(form.locator("#bookmarkError")).to_have_text("That folder already exists")
+    expect(folder).to_be_focused()
+    expect(folder).to_have_value(NAME)
+    press("Escape")
+    expect(tab(a)).to_be_focused()
+    bookmark_group()
+    sleeper["url"] = "https://changed.invalid/"
+    publish("tabUpdated", index=tabs.index(sleeper), tab=sleeper)
+    blocked()
+    bookmark_group()
+    tabs[4], tabs[5] = tabs[5], tabs[4]
+    publish()
+    blocked()
+    bookmark_group()
+    tabs.remove(home)  # Even removal of a skipped Home member invalidates the snapshot.
+    publish("tabRemoved", index=3, id=home["id"], count=len(tabs))
+    blocked()
+    sleeper["url"] = "https://large.invalid/" + "\u754c" * 11000
+    publish()
+    bookmark_group()
+    blocked("This bookmark request is too large")
+
+    sleeper["url"] = "http://reading.invalid/a?b=1&c=2"
+    publish()
+    bookmark_group()
+    targets = [dict(id=t["id"], url=t["url"]) for t in (a, copy, sleeper)]
+    folder.fill("My reading")
+    folder.press("Enter")
+    assert commands(page) == [dict(cmd="saveMarkedBookmarks", folder="My reading", targets=targets)]
+    updated = library(2)
+    updated["data"]["stars"] = [dict(title=t["title"], url=t["url"], folders=["My reading"])
+                                for t in (a, copy, sleeper)]
+    deliver(page, updated, dict(kind="bookmarkResult", ok=True, count=3, backup=True))
+    expect(panel).to_be_hidden()
+    expect(tab(a)).to_be_focused()
+    expect(tab(a).locator("[data-group-toggle]")).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("[state.active, state.tabs, [...markedTabs]]") == [active["id"], tabs, [other["id"]]]
+    assert page.evaluate("id => [...tabGroups.get(+id).members].sort((a,b)=>a-b)", group) == sorted(
+        t["id"] for t in targets)
+    assert not commands(page)
+
 
 def main():
     if os.name == "nt":
@@ -413,10 +518,22 @@ def main():
                         exercise(page, host)
                     with offline(browser, source, host) as page:
                         tabs = fixture(4)
+                        tabs[1].update(title="New tab", url="")
                         deliver(page, library(1), dict(kind="state", revision=1, tabs=tabs,
                                                        active=tabs[0]["id"], home=False, zoom=100))
                         expect(page.locator("#tabs [data-tab]")).to_have_count(4)
                         expect(page.locator("#tabs [data-group]")).to_have_count(0)
+                        for creating in (True, False):
+                            page.locator("#tabs [data-tab]").nth(1).press("Shift+F10")
+                            page.locator('#tabContext [data-action="tabGroup"]').click()
+                            if creating:
+                                expect(page.locator("#bookmarkGroup")).to_be_hidden()
+                                page.locator("#tabGroupName").fill("Home only")
+                                page.keyboard.press("Enter")
+                        page.locator("#bookmarkGroup").click()
+                        expect(page.locator("#toast")).to_have_text("No open pages to bookmark")
+                        expect(page.locator("#tabGroupEditor")).to_be_visible()
+                        assert not commands(page)
                     print(engine.name, host, "tab groups PASS", flush=True)
             finally:
                 browser.close()

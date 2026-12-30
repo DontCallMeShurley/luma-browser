@@ -417,6 +417,138 @@ fn window_mode_deltas_require_a_snapshot_and_follow_every_regular_sync() {
     );
 }
 
+// A single slot shared by two independent preferences. Keep its original
+// owner when a new empty tab inherits an already prepared controller.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reservation {
+    Typing(u64),
+    Next(u64),
+}
+
+impl Reservation {
+    fn id(self) -> u64 {
+        match self {
+            Self::Typing(id) | Self::Next(id) => id,
+        }
+    }
+
+    fn enabled(self, db: &Library) -> bool {
+        match self {
+            Self::Typing(_) => db.prepare_new_tabs,
+            Self::Next(_) => db.prepare_next_view,
+        }
+    }
+
+    fn consumed(self, active: u64, seq: u64) -> bool {
+        self.id() != active && self.id() <= seq
+    }
+
+    // A suspended page may also be a restore or a selection of an old tab.
+    // Only a fresh foreground insertion can claim a spare for its own ID.
+    fn opening(tab: &Tab, index: usize, mode: SyncMode) -> bool {
+        matches!(mode, SyncMode::Insert(at) | SyncMode::Append { index: at, background: false } if at == index)
+            && tab.suspended()
+            && tab.pending_controller.is_none()
+            && !tab.url.is_empty()
+    }
+
+    // A new Home tab inherits only its own blank until Enter. A fresh
+    // navigation in the same active web view may keep the next spare.
+    fn keep(self, tab: &Tab, inserted: bool, active: u64, seq: u64) -> bool {
+        let Self::Next(reserved) = self else {
+            return false;
+        };
+        if tab.home {
+            reserved == tab.id
+                && (inserted || active == tab.id)
+                && tab.url.is_empty()
+                && tab.view.is_none()
+                && !tab.busy
+                && tab.pending_controller.is_none()
+        } else {
+            active == tab.id && seq.checked_add(1) == Some(reserved)
+        }
+    }
+}
+
+#[derive(Default)]
+struct NextViewTrial {
+    ready: usize,
+    pending: usize,
+    miss: usize,
+}
+
+impl NextViewTrial {
+    fn record(&mut self, claim: &Option<BlankClaim>) {
+        match claim {
+            Some(BlankClaim::Ready(_)) => self.ready += 1,
+            Some(BlankClaim::Pending(_)) => self.pending += 1,
+            None => self.miss += 1,
+        }
+    }
+}
+
+#[test]
+fn next_view_reservations_distinguish_new_tabs_from_selection_and_restore() {
+    let mut tab = Tab::new(7);
+    let insert = SyncMode::Insert(2);
+    let slot = Reservation::Next(7);
+    assert!(!Reservation::opening(&tab, 2, insert));
+    assert!(slot.keep(&tab, true, 4, 7));
+    assert!(slot.keep(&tab, false, 7, 7));
+    assert!(!Reservation::Next(6).keep(&tab, true, 4, 7));
+    assert!(!Reservation::Typing(7).keep(&tab, true, 4, 7));
+    assert!(!slot.keep(&tab, false, 4, 7));
+    tab.url = "https://example.org/".into();
+    assert!(!slot.keep(&tab, true, 4, 7));
+    tab.home = false;
+    assert!(Reservation::opening(&tab, 2, insert));
+    assert!(Reservation::opening(
+        &tab,
+        2,
+        SyncMode::Append {
+            index: 2,
+            background: false
+        }
+    ));
+    assert!(!Reservation::opening(
+        &tab,
+        2,
+        SyncMode::Append {
+            index: 2,
+            background: true
+        }
+    ));
+    assert!(!Reservation::opening(&tab, 3, insert));
+    assert!(!Reservation::opening(&tab, 2, SyncMode::Selection));
+    assert!(!Reservation::opening(&tab, 2, SyncMode::Full));
+    assert!(Reservation::Next(8).keep(&tab, false, 7, 7));
+    assert!(!Reservation::Next(8).keep(&tab, false, 4, 7));
+    assert!(!slot.keep(&tab, false, 7, 7));
+    tab.busy = true;
+    assert!(!Reservation::opening(&tab, 2, insert));
+}
+
+#[test]
+fn only_the_owning_setting_or_consumed_identity_releases_a_reservation() {
+    let mut db = Library::default();
+    let draft = Reservation::Typing(4);
+    let spare = Reservation::Next(5);
+    for typing in [false, true] {
+        for next in [false, true] {
+            db.prepare_new_tabs = typing;
+            db.prepare_next_view = next;
+            assert_eq!(draft.enabled(&db), typing);
+            assert_eq!(spare.enabled(&db), next);
+        }
+    }
+    assert!(!spare.consumed(4, 4));
+    assert!(spare.consumed(4, 5));
+    assert!(spare.consumed(4, 25));
+    assert!(!spare.consumed(5, 25));
+    assert!(!draft.consumed(4, 25));
+}
+
 pub struct Browser {
     frame: Frame,
     find: find::PageFind,
@@ -451,7 +583,8 @@ pub struct Browser {
     paste: bool,
     prepared: Vec<bool>,
     pending_claims: Vec<bool>,
-    blank: Option<BlankController>,
+    blank: Option<(Reservation, BlankController)>,
+    next_view_trial: Option<NextViewTrial>,
     visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
     // Only one restored page can load before the first native UI snapshot.
@@ -507,6 +640,7 @@ impl Browser {
             prepared: Vec::new(),
             pending_claims: Vec::new(),
             blank: None,
+            next_view_trial: None,
             benchmark_url: if testing {
                 startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
             } else {
@@ -539,6 +673,13 @@ impl Browser {
         }
         if let Some(enabled) = app.typing {
             app.db.prepare_new_tabs = enabled;
+        }
+        if app.benchmark_url.is_some() {
+            // The ordinary launch and memory comparisons never opt in.
+            app.db.prepare_next_view = app.memory_test
+                && app.typing.is_none()
+                && std::env::args_os().any(|a| a == "--benchmark-next-view");
+            app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
@@ -841,11 +982,66 @@ impl Browser {
     unsafe fn choose(&mut self, id: u64, focus: bool) {
         self.choose_with(id, focus, SyncMode::Full);
     }
+    fn release_unused_blank(&mut self) {
+        if self.blank.as_ref().is_some_and(|(slot, blank)| {
+            !slot.enabled(&self.db) || slot.consumed(self.active, self.seq) || blank.expired()
+        }) {
+            self.blank = None;
+        }
+    }
+    unsafe fn reserve_blank(&mut self, slot: Reservation) {
+        if self
+            .blank
+            .as_ref()
+            .is_some_and(|(reserved, blank)| reserved.id() == slot.id() && !blank.expired())
+        {
+            return;
+        }
+        // The same timer belongs to either the draft or the spare. Drop the
+        // old owner before arming another one, without passing any address.
+        self.blank = None;
+        self.blank =
+            BlankController::request(&self.env, self.frame.content, self.frame.hwnd, slot.id())
+                .map(|blank| (slot, blank));
+    }
+    unsafe fn prepare_next_view(&mut self, id: u64) {
+        if !self.db.prepare_next_view || self.active != id {
+            return;
+        }
+        let tab = self.active();
+        if tab.home || tab.view.is_none() || safe_url(&tab.url).is_none() {
+            return;
+        }
+        if let Some(next) = self.seq.checked_add(1) {
+            self.reserve_blank(Reservation::Next(next));
+        }
+    }
+    unsafe fn start_controller(&mut self, index: usize, claim: Option<BlankClaim>) {
+        let tab = &mut self.tabs[index];
+        let id = tab.id;
+        match claim {
+            Some(BlankClaim::Ready(c)) => post(Event::Created(id, c)),
+            Some(BlankClaim::Pending(request)) => tab.pending_controller = Some(request),
+            None => {
+                if let Err(e) = create(&self.env, self.frame.content, id) {
+                    post(Event::Error(id, e.to_string()));
+                }
+            }
+        }
+    }
     unsafe fn choose_with(&mut self, id: u64, focus: bool, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
-        self.blank = None;
         self.page_history.clear();
         let target = &self.tabs[i];
+        let inserted = matches!(mode, SyncMode::Insert(at) if at == i);
+        let opening = self.db.prepare_next_view && Reservation::opening(target, i, mode);
+        let keep = self.db.prepare_next_view
+            && self.blank.as_ref().is_some_and(|(slot, blank)| {
+                slot.keep(target, inserted, self.active, self.seq) && !blank.expired()
+            });
+        if !opening && !keep {
+            self.blank = None;
+        }
         let mode = mode.for_target(target.home, target.view.is_some(), target.busy);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
@@ -853,9 +1049,16 @@ impl Browser {
             if self.memory_test && self.typing.is_none() && i > 0 {
                 startup::mark_tab(id, "request");
             }
-            if let Err(e) = create(&self.env, self.frame.content, id) {
-                post(Event::Error(id, e.to_string()));
-            }
+            let claim = if opening {
+                let claim = self.blank.take().and_then(|(_, blank)| blank.claim(id));
+                if let Some(trial) = &mut self.next_view_trial {
+                    trial.record(&claim);
+                }
+                claim
+            } else {
+                None
+            };
+            self.start_controller(i, claim);
         }
         if self.active != id || self.tabs[i].home {
             self.frame.fullscreen(false);
@@ -868,7 +1071,10 @@ impl Browser {
         self.sync_with(mode);
         if focus {
             if self.active().home {
-                self.ui_cmd("address")
+                self.ui_cmd("address");
+                if keep && inserted {
+                    self.tell(json!({"kind":"preparedHome","id":id}));
+                }
             } else if !self.testing {
                 if let Some(v) = &self.active().view {
                     v.focus()
@@ -912,7 +1118,8 @@ impl Browser {
         let id = self.active;
         let idx = self.index(id).unwrap();
         let tab = &mut self.tabs[idx];
-        let init = tab.view.is_none() && !tab.busy;
+        let attached = tab.view.is_some();
+        let init = !attached && !tab.busy;
         if !tab.begin_navigation(s, |view, address| {
             view.is_none_or(|v| v.web.Navigate(&HSTRING::from(address)).is_ok())
         }) {
@@ -921,22 +1128,16 @@ impl Browser {
             return Ok(());
         }
         if init {
-            let claim = self.blank.take().and_then(|blank| blank.claim(id));
+            let claim = self.blank.take().and_then(|(_, blank)| blank.claim(id));
             if self.typing.is_some() {
                 self.prepared
                     .push(matches!(claim, Some(BlankClaim::Ready(_))));
                 self.pending_claims
                     .push(matches!(claim, Some(BlankClaim::Pending(_))));
             }
-            match claim {
-                Some(BlankClaim::Ready(c)) => post(Event::Created(id, c)),
-                Some(BlankClaim::Pending(request)) => tab.pending_controller = Some(request),
-                None => {
-                    if let Err(e) = create(&self.env, self.frame.content, id) {
-                        post(Event::Error(id, e.to_string()))
-                    }
-                }
-            }
+            self.start_controller(idx, claim);
+        } else if attached {
+            self.prepare_next_view(id);
         }
         self.choose_with(id, true, SyncMode::Update(idx));
         Ok(())
@@ -1053,6 +1254,14 @@ impl Browser {
             }
         }
         let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
+        if stage == "restored" {
+            if let Some(trial) = &self.next_view_trial {
+                serde_json::to_writer(
+                    fs::File::create_new(self.dir.join("benchmark-next-view.json"))?,
+                    &json!({"enabled":true,"ready":trial.ready,"pending":trial.pending,"miss":trial.miss}),
+                )?;
+            }
+        }
         let path = self.dir.join(format!("benchmark-memory-{stage}"));
         let temp = path.with_extension("tmp");
         fs::write(&temp, serde_json::to_vec(&ids)?)?;
@@ -1155,14 +1364,39 @@ impl Browser {
             }
             "prepareNewTabs" if self.ready => {
                 if let Some(enabled) = m["enabled"].as_bool() {
-                    if !enabled {
-                        self.blank = None;
-                    }
                     self.db.prepare_new_tabs = enabled;
+                    self.release_unused_blank();
                     self.save();
                 }
             }
-            "cancelPrepare" if m["id"].as_u64() == Some(self.active) => {
+            "prepareNextView" if self.ready && self.benchmark_url.is_none() => {
+                if let Some(enabled) = m["enabled"].as_bool() {
+                    if enabled != self.db.prepare_next_view {
+                        self.db.prepare_next_view = enabled;
+                        self.release_unused_blank();
+                        let tab = self.active();
+                        if enabled
+                            && !tab.home
+                            && !tab.busy
+                            && tab
+                                .view
+                                .as_ref()
+                                .is_some_and(|v| v.has_committed_url(&tab.url))
+                        {
+                            self.prepare_next_view(self.active);
+                        }
+                        self.save();
+                    }
+                }
+            }
+            "cancelPrepare"
+                if m["id"].as_u64() == Some(self.active)
+                    && self.tabs[i].home
+                    && self
+                        .blank
+                        .as_ref()
+                        .is_some_and(|(slot, _)| slot.id() == self.active) =>
+            {
                 self.blank = None;
             }
             "preparePage" if self.ready && self.db.prepare_new_tabs => {
@@ -1172,14 +1406,9 @@ impl Browser {
                     && tab.url.is_empty()
                     && tab.view.is_none()
                     && !tab.busy
-                    && self.blank.is_none()
+                    && tab.pending_controller.is_none()
                 {
-                    self.blank = BlankController::request(
-                        &self.env,
-                        self.frame.content,
-                        self.frame.hwnd,
-                        self.active,
-                    );
+                    self.reserve_blank(Reservation::Typing(self.active));
                 }
             }
             "benchmarkTyped" if self.typing.is_some() && self.memory_test && self.ready => {
@@ -1284,7 +1513,14 @@ impl Browser {
                 self.startup();
             }
             "testPreparation" if self.testing => {
+                let slot = self.blank.as_ref().map(|(slot, _)| *slot);
                 self.tell(json!({"kind":"preparation","pending":self.blank.is_some(),
+                    "reserved":slot.map(Reservation::id),
+                    "source":slot.map(|owner| match owner {
+                        Reservation::Next(_) => "next",
+                        Reservation::Typing(_) => "typing",
+                    }),
+                    "nextEnabled":self.db.prepare_next_view,
                     "view":self.active().view.is_some(),"busy":self.active().busy}));
             }
             "testIdleSweep" if self.testing && self.ready && self.benchmark_url.is_none() => {
@@ -1814,6 +2050,7 @@ impl Browser {
                     tab.resumable = session::eligible(&url, self.test_origin.as_deref());
                     tab.url = url;
                     self.tabs.push(tab);
+                    self.release_unused_blank();
                     self.sync_with(SyncMode::Insert(index));
                 }
             }
@@ -1846,6 +2083,7 @@ impl Browser {
                 }
                 let mode = SyncMode::Append { index, background };
                 if background {
+                    self.release_unused_blank();
                     self.sync_with(mode);
                 } else {
                     self.choose_with(first, true, mode);
@@ -2113,7 +2351,11 @@ impl Browser {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
             Event::ExpireBlank => {
-                if self.blank.as_ref().is_some_and(|blank| blank.on_timer()) {
+                if self
+                    .blank
+                    .as_ref()
+                    .is_some_and(|(_, blank)| blank.on_timer())
+                {
                     self.blank = None;
                 }
             }
@@ -2228,11 +2470,15 @@ impl Browser {
                 if self.memory_test && self.typing.is_none() && i > 0 {
                     startup::mark_tab(id, "navigate");
                 }
-                if v.web.Navigate(&HSTRING::from(url)).is_err() {
+                let submitted = v.web.Navigate(&HSTRING::from(url)).is_ok();
+                if !submitted {
                     v.navigation_error(id)
                 }
                 if self.ready && self.active == id && !self.testing && !self.active().home {
                     v.focus()
+                }
+                if submitted {
+                    self.prepare_next_view(id);
                 }
             }
             Event::Error(0, msg) => return Err(msg.into()),
