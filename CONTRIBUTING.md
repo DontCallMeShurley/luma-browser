@@ -64,6 +64,7 @@ python bench/omnibox.py --pairs 6 --output omnibox.json
 python bench/large_tabs.py --pairs 6 --output large-tabs.json
 python bench/first_layout.py --pairs 6 --output first-layout.json
 python bench/tab_switch.py --pairs 6 --output tab-switch.json
+python bench/selection.py --pairs 6 --output selection.json
 python bench/downloads.py
 python bench/history_filters.py
 python bench/history_delta.py --pairs 6 --output history-updates.json

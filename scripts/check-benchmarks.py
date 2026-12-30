@@ -254,6 +254,39 @@ def check_omnibox(message, machine):
             and "27 keystrokes" in intro and "Chromium" in intro, "address speedup in release notes")
 
 
+def check_selection(message, machine):
+    report = json.loads((ROOT / "bench" / "selection-0.18.0.json").read_text(encoding="utf-8"))
+    require(report["run"] == machine["run"] and report["revision"] == machine["revision"]
+            and report["baseline"] == "5aa796200a90ebf41871daa25dbf220d797a3248", "selection benchmark source")
+    require(report["pairs"] == 6 and report["warmup_pairs"] == 1 and report["switches_per_batch"] == 24,
+            "selection sample count")
+    for count in (64, 5000):
+        case = report["scenarios"][str(count)]
+        indices = [case["initial_index"], *case["selection_indices"]]
+        require(case["tabs"] == count and case["pinned"] == 2 and case["sleeping"] == 0
+                and len(indices) == 25 and min(indices) == 0 and max(indices) == count - 1
+                and all(a != b for a, b in zip(indices, indices[1:])), "warm selection scenario")
+        for engine, host in [("chromium", "windows"), ("webkit", "linux")]:
+            data = report["engines"][engine]
+            require(data["host"] == host, "selection platform")
+            section = data["scenarios"][str(count)]
+            validate_pairs(section, ["batch_ms", "bytes"])
+            for row in section["samples"] + section["warmup"]:
+                require(row["initial_bytes"] > 0 and 1 < row["peak_rendered"] <= min(count, 128)
+                        and row["batch_ms"] > 0, "selection layout")
+                require(row["bytes"] == section["summary"][row["variant"]]["bytes"]["median"],
+                        "selection payload length")
+            sizes = [section["summary"][v]["bytes"]["median"] for v in ("baseline", "candidate")]
+            require(sizes[0] > sizes[1], "compact selections")
+    summary = report["engines"]["chromium"]["scenarios"]["5000"]["summary"]
+    before, after = (summary[v]["batch_ms"]["median"] for v in ("baseline", "candidate"))
+    intro = message.splitlines()[0]
+    require(before > after and f"**{before / after:.2f}× faster**" in intro
+            and f"({before:.2f} → {after:.2f} ms" in intro and "0.17.0" in intro
+            and "24 switches" in intro and "5,000 tabs" in intro and "Chromium" in intro,
+            "selection speedup in release notes")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -270,12 +303,22 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.16.0", "0.17.0"):
+    if version in ("0.16.0", "0.17.0", "0.18.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
     if memory:
         check_savings(readme, memory)
+        if version == "0.18.0":
+            first = report["earlier_windows_run"]
+            require(first["machine"]["luma"] == version and first["machine"]["run"] == "52690173576"
+                    and first["machine"]["run"] != machine["run"] and not first["navigation"]["failures"],
+                    "earlier Windows comparison")
+            check_memory(first["memory"])
+            check_relaunches(first)
+            paired(first["navigation"]["samples"], 6, "navigation_ms")
+            for key in ("page_ms", "script_ms", "dom_ms"):
+                paired(first["samples"], 12, key)
         earlier = report.get("earlier_memory_run")
         if earlier:
             require(earlier["machine"]["luma"] == version and earlier["machine"]["run"] != machine["run"],
@@ -319,6 +362,8 @@ def main():
             check_savings(message.splitlines()[0], memory)
         if version == "0.17.0":
             check_omnibox(message, machine)
+        if version == "0.18.0":
+            check_selection(message, machine)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
