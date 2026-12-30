@@ -37,7 +37,7 @@ pub(super) struct NavigationToken {
 }
 
 impl NavigationToken {
-    fn new(view: &ViewSource, id: u64) -> Self {
+    pub(super) fn new(view: &ViewSource, id: u64) -> Self {
         Self {
             view: view.clone(),
             id,
@@ -66,7 +66,8 @@ impl NavigationToken {
         }
         if success {
             view.set(Navigation::Succeeded(self.id));
-            post(Event::Loading(tab, false, self.clone()));
+            // A visit completes loading and refreshes the same controller.
+            // Sending both events would read and publish the tab twice.
             post(Event::Visit(tab, self));
         } else {
             view.set(Navigation::Failed(self.id));
@@ -568,6 +569,24 @@ mod test {
     }
 
     #[test]
+    fn each_success_queues_one_completion_even_with_duplicate_callbacks() {
+        let view = Rc::new(Cell::new(Navigation::Initial));
+        let mut completions = 0;
+        for id in 1..=64 {
+            token(&view, id).start(2, false);
+            assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+            token(&view, id).finish(2, true);
+            token(&view, id).finish(2, true);
+            token(&view, id).finish(2, false);
+            while let Some(event) = next_event() {
+                assert!(matches!(event, Event::Visit(2, _)));
+                completions += 1;
+            }
+            assert_eq!(completions, id);
+        }
+    }
+
+    #[test]
     fn superseded_redirect_and_completions_cannot_end_a_new_navigation() {
         let view = Rc::new(Cell::new(Navigation::Initial));
         token(&view, 10).start(2, false);
@@ -585,7 +604,6 @@ mod test {
         token(&view, 11).finish(2, true);
         assert!(matches!(view.get(), Navigation::Succeeded(11)));
         assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
-        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
         assert!(matches!(next_event(), Some(Event::Visit(2, _))));
         assert!(next_event().is_none());
     }
@@ -610,7 +628,6 @@ mod test {
         token(&view, 30).start(2, false);
         token(&view, 30).finish(2, true);
         assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
-        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
         let deferred = next_event().unwrap();
         assert!(matches!(deferred, Event::Visit(2, _)));
         token(&view, 31).start(2, false);
@@ -618,7 +635,6 @@ mod test {
         token(&view, 31).finish(2, true);
         sender(&view)(Event::Update(2));
         assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
-        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
         assert!(matches!(next_event(), Some(Event::Visit(2, _))));
         assert!(matches!(next_event(), Some(Event::Update(2))));
         assert!(next_event().is_none());

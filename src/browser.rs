@@ -63,8 +63,80 @@ struct Tab {
     zoom: f64,
     resume_zoom: Option<f64>,
 }
+
+#[derive(Debug, PartialEq, Eq)]
+enum PageAction {
+    Ignore,
+    Refresh,
+    Defer,
+    Visit,
+}
+
 #[cfg(test)]
 mod tab_tests {
+    use super::*;
+    use std::rc::Rc;
+
+    #[test]
+    fn page_updates_keep_busy_until_failure_or_success_even_for_invalid_sources() {
+        let mut tab = Tab::new(1);
+        let view = Rc::new(Cell::new(Navigation::Pending(7)));
+        let token = NavigationToken::new(&Rc::downgrade(&view), 7);
+        let start = Event::Loading(1, true, token.clone());
+        assert_eq!(
+            tab.apply_page_event(&start, true, true),
+            PageAction::Refresh
+        );
+        assert!(tab.busy);
+        assert_eq!(
+            tab.apply_page_event(&Event::Update(1), true, true),
+            PageAction::Refresh
+        );
+        assert!(tab.busy);
+        view.set(Navigation::Failed(7));
+        let failed = Event::Loading(1, false, token);
+        assert_eq!(
+            tab.apply_page_event(&failed, true, true),
+            PageAction::Refresh
+        );
+        assert!(!tab.busy);
+
+        for valid in [false, true] {
+            tab.busy = true;
+            view.set(Navigation::Succeeded(8));
+            let visit = Event::Visit(1, NavigationToken::new(&Rc::downgrade(&view), 8));
+            let action = tab.apply_page_event(&visit, valid, true);
+            assert_eq!(
+                action,
+                if valid {
+                    PageAction::Visit
+                } else {
+                    PageAction::Refresh
+                }
+            );
+            assert!(!tab.busy);
+        }
+    }
+
+    #[test]
+    fn early_success_finishes_loading_but_only_a_current_replay_records_the_visit() {
+        let mut tab = Tab::new(1);
+        tab.busy = true;
+        let view = Rc::new(Cell::new(Navigation::Succeeded(4)));
+        let visit = Event::Visit(1, NavigationToken::new(&Rc::downgrade(&view), 4));
+        assert_eq!(tab.apply_page_event(&visit, true, false), PageAction::Defer);
+        assert!(!tab.busy);
+        assert_eq!(tab.apply_page_event(&visit, true, true), PageAction::Visit);
+
+        tab.busy = true;
+        view.set(Navigation::Pending(5));
+        assert_eq!(tab.apply_page_event(&visit, true, true), PageAction::Ignore);
+        assert!(tab.busy);
+        drop(view);
+        assert_eq!(tab.apply_page_event(&visit, true, true), PageAction::Ignore);
+        assert!(tab.busy);
+    }
+
     #[test]
     fn only_a_failed_mute_restore_changes_the_row() {
         let mut tab = super::Tab::new(1);
@@ -117,6 +189,28 @@ impl Tab {
         let was_muted = self.muted;
         self.muted = was_muted && apply();
         was_muted != self.muted
+    }
+    // Called after reading the controller. A successful completion also ends
+    // loading when the current Source cannot be recorded (e.g. about:blank).
+    fn apply_page_event(&mut self, event: &Event, valid_page: bool, ready: bool) -> PageAction {
+        match event {
+            // The event was current when dequeued. Recheck after the COM reads.
+            Event::Loading(_, _, token) | Event::Visit(_, token) if !token.current() => {
+                return PageAction::Ignore;
+            }
+            Event::Loading(_, busy, _) => self.busy = *busy,
+            Event::Visit(..) => {
+                self.busy = false;
+                if !ready {
+                    return PageAction::Defer;
+                }
+                if valid_page {
+                    return PageAction::Visit;
+                }
+            }
+            _ => {}
+        }
+        PageAction::Refresh
     }
     unsafe fn update(&mut self) -> bool {
         let Some(v) = &self.view else { return false };
@@ -1370,7 +1464,7 @@ impl Browser {
             Event::Created(1.., _) if self.ui.is_none() => {
                 self.startup_event = Some(e);
             }
-            Event::Visit(..) | Event::Error(1.., _) if !self.ready => {
+            Event::Error(1.., _) if !self.ready => {
                 self.startup_event = Some(e);
             }
             Event::Created(id, c) => {
@@ -1419,18 +1513,28 @@ impl Browser {
                 }
                 if let Some(i) = self.index(id) {
                     let t = &mut self.tabs[i];
-                    if let Event::Loading(_, busy, ..) = e {
-                        t.busy = busy
-                    }
                     let valid_page = t.update();
-                    if valid_page && matches!(e, Event::Visit(..)) {
+                    let action = t.apply_page_event(&e, valid_page, self.ready);
+                    if action == PageAction::Ignore {
+                        return Ok(true);
+                    }
+                    if action == PageAction::Defer {
+                        // The first shell state needs the current title and busy flag.
+                        // Revalidate the queued visit and live Source after startup.
+                        self.startup_event = Some(e);
+                        return Ok(true);
+                    }
+                    if action == PageAction::Visit {
                         let visit = if let Some(origin) = &self.benchmark_url {
                             if let Some(visits) = &mut self.visits {
                                 if self.active != id {
                                     return Err("Unexpected background benchmark navigation".into());
                                 }
                                 match visits.begin(origin, &t.url)? {
-                                    None => return Ok(false),
+                                    None => {
+                                        self.sync();
+                                        return Ok(false);
+                                    }
                                     Some(step) => {
                                         Some((step, t.url.clone(), visits.history_urls(origin)))
                                     }
@@ -1439,7 +1543,9 @@ impl Browser {
                                 // Keep the ordinary history update for the multi-tab workload.
                                 None
                             } else {
-                                return Ok(t.url != format!("{origin}finish"));
+                                let running = t.url != format!("{origin}finish");
+                                self.sync();
+                                return Ok(running);
                             }
                         } else {
                             None
@@ -1454,6 +1560,9 @@ impl Browser {
                             }
                         }
                         self.db.visit(t.link());
+                        // Publish the completed row and restored zoom together,
+                        // before synchronous profile I/O can delay the toolbar.
+                        self.sync();
                         let saved = self.save_visit();
                         if let Some((step, url, history_urls)) = visit {
                             if !saved {
@@ -1461,15 +1570,14 @@ impl Browser {
                                     "Navigation benchmark could not save the test profile".into()
                                 );
                             }
-                            self.sync();
                             let mut check =
                                 json!({"kind":"visitCheck","step":step,"id":id,"url":url});
                             if let Some(expected) = history_urls {
                                 check["historyUrls"] = json!(expected);
                             }
                             self.tell(check);
-                            return Ok(true);
                         }
+                        return Ok(true);
                     }
                     self.sync()
                 }

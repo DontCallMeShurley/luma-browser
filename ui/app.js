@@ -415,6 +415,48 @@ function updateStar() {
 // Keep a stable element for each rendered tab. A background title or icon
 // update should leave the other tabs, their images and keyboard focus alone.
 const tabNodes = new Map();
+// Marks never change which page is displayed. Keep IDs, not offscreen elements.
+const markedTabs = new Set();
+let markAnchor = null;
+function paintMark(node, marked) {
+  if (node.marked === marked) return;
+  node.marked = marked;
+  node.classList.toggle("marked", marked);
+  node.setAttribute("aria-label", node.title + (marked ? tr(" · Marked") : ""));
+}
+function drawMarks() {
+  for (const [id, node] of tabNodes) paintMark(node, markedTabs.has(id));
+  $("#markStatus").textContent = markedTabs.size ? tr("Tabs marked: {count}", {count:markedTabs.size}) : "";
+}
+function clearMarks() {
+  markAnchor = null;
+  if (!markedTabs.size) return;
+  markedTabs.clear();
+  drawMarks();
+}
+function markTab(id, range, fallback = state.active) {
+  const end = tabIndex(id);
+  if (end < 0) return;
+  if (range) {
+    if (markAnchor == null || tabIndex(markAnchor) < 0) markAnchor = fallback;
+    const start = tabIndex(markAnchor);
+    if (start < 0) return;
+    markedTabs.clear();
+    for (let i = Math.min(start, end); i <= Math.max(start, end); i++) markedTabs.add(state.tabs[i].id);
+  } else {
+    markAnchor = id;
+    if (!markedTabs.delete(id)) markedTabs.add(id);
+  }
+  drawMarks();
+  tabNodes.get(id)?.focus({ preventScroll:strip.windowed });
+}
+function reconcileMarks() {
+  if (markAnchor != null && tabIndex(markAnchor) < 0) markAnchor = null;
+  if (!markedTabs.size) return;
+  const live = new Set(state.tabs.map(t => t.id)), before = markedTabs.size;
+  for (const id of markedTabs) if (!live.has(id)) markedTabs.delete(id);
+  if (markedTabs.size !== before) drawMarks();
+}
 let strip = null;
 
 function updateTab(tab, index) {
@@ -434,6 +476,7 @@ function updateTab(tab, index) {
     node.summary = { ...tab };
     node.title = tab.title + (tab.pinned ? tr(" · Pinned") : "") +
       (tab.sleeping ? tr(" · Loads when selected") : "");
+    node.marked = false;
     node.setAttribute("aria-label", node.title);
     node.className = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
     const close = tab.pinned ? "" :
@@ -441,6 +484,7 @@ function updateTab(tab, index) {
     node.innerHTML = favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
       (tab.mute ? icon("mute") : "") + close;
   }
+  if (markedTabs.size || node.marked) paintMark(node, markedTabs.has(tab.id));
   const active = index === strip.selected;
   if (node.selectedTab !== active) {
     node.selectedTab = active;
@@ -1525,12 +1569,12 @@ function confirmUnload(id) {
     if (canUnload(current) && current.url === url) send("unloadTab", { id, url });
   };
 }
-function backgroundTargets(id) {
+function backgroundTargets(id, markedOnly = false) {
   const targets = [], encoder = new TextEncoder();
   // Include the envelope, commas and JSON escaping, stopping at the bridge limit.
   let bytes = encoder.encode(JSON.stringify({ cmd: "unloadBackground", id, targets })).length;
   for (const tab of state.tabs) {
-    if (!canUnload(tab)) continue;
+    if ((markedOnly && !markedTabs.has(tab.id)) || !canUnload(tab)) continue;
     const target = { id: tab.id, url: tab.url };
     bytes += (targets.length ? 1 : 0) + encoder.encode(JSON.stringify(target)).length;
     if (bytes >= 32768) return null;
@@ -1538,9 +1582,10 @@ function backgroundTargets(id) {
   }
   return targets;
 }
-function confirmUnloadBackground(id) {
+function confirmUnloadBackground(id, markedOnly = false) {
   if (state.active !== id) return;
-  const url = current().url, targets = backgroundTargets(id);
+  const url = current().url, targets = backgroundTargets(id, markedOnly);
+  const prompt = markedOnly ? tr("Unload marked tabs?") : tr("Unload background tabs?");
   if (!targets) {
     tabNodes.get(id)?.focus({ preventScroll: true });
     return notify(tr("Too many tab addresses. Unload tabs one at a time."));
@@ -1548,19 +1593,22 @@ function confirmUnloadBackground(id) {
   if (!targets.length) return;
   show("confirmUnload",
     `<div role="alertdialog" aria-labelledby="unloadTitle" aria-describedby="unloadSummary unloadWarning">
-      <h3 id="unloadTitle">${esc(tr("Unload background tabs?"))}</h3>
+      <h3 id="unloadTitle">${esc(prompt)}</h3>
       <p id="unloadSummary">${esc(tr("Tabs to unload"))} <strong id="unloadBackgroundCount">${targets.length}</strong></p>
       <p id="unloadWarning">${esc(tr("Active and pinned tabs stay open. Unloaded tabs reload when selected. Playback stops. Unsaved changes and each unloaded tab’s back and forward history are lost."))}</p>
       <div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>
       <button id="confirmUnloadBackground" data-unload="${id}" class="primary">${esc(tr("Unload tabs"))}</button></div>
     </div>`, { width: 408, top: 45 });
   $("#panel .actions [data-action=hide]").focus();
-  $("#confirmUnloadBackground").onclick = () => {
+  const confirm = $("#confirmUnloadBackground");
+  confirm.onclick = () => {
+    if (!confirm.isConnected) return;
     hide();
-    const now = state.active === id && current().url === url && backgroundTargets(id);
+    const now = state.active === id && current().url === url && backgroundTargets(id, markedOnly);
     if (!now || now.length !== targets.length ||
         now.some((t, i) => t.id !== targets[i].id || t.url !== targets[i].url))
       return notify(tr("Tabs changed. No tabs were unloaded."));
+    if (markedOnly) clearMarks();
     send("unloadBackground", { id, targets });
   };
 }
@@ -1812,6 +1860,16 @@ function action(cmd, id) {
       break;
     case "unloadTab":
       confirmUnload(id);
+      break;
+    case "markTab":
+      markTab(id, false);
+      break;
+    case "clearMarks":
+      clearMarks();
+      tabNodes.get(id)?.focus({preventScroll:true});
+      break;
+    case "unloadMarked":
+      if (markedTabs.has(id)) confirmUnloadBackground(state.active, true);
       break;
     case "unloadBackground":
       confirmUnloadBackground(id);
@@ -2150,6 +2208,14 @@ document.addEventListener("mousedown", (e) => {
   }
   if (e.button !== 0 || (item && isMac && e.ctrlKey)) return;
   if (panel && !e.target.closest("#panel,[data-action],#omni,#search")) hide();
+  if (item && !e.target.closest("[data-close]")) {
+    if (e.shiftKey || (isMac ? e.metaKey : e.ctrlKey)) {
+      e.preventDefault();
+      markTab(+item.dataset.tab, e.shiftKey);
+      return;
+    }
+    clearMarks();
+  }
   if (e.target.closest("#drag") || e.target.id === "strip") {
     if (e.detail === 2) send("maximize");
     else send(e.clientY < 5 && !state.max ? "topResize" : "drag");
@@ -2205,6 +2271,7 @@ document.addEventListener("auxclick", (e) => {
 tablist.ondragstart = (e) => {
   const t = e.target.closest("[data-tab]");
   if (!t) return;
+  if (markedTabs.size) return e.preventDefault();
   dragging = +t.dataset.tab;
   e.dataTransfer.setData("text/plain", String(dragging));
   e.dataTransfer.effectAllowed = "move";
@@ -2240,16 +2307,21 @@ function tabContext(el, left, top) {
     item(pic, label, cmd, hot, 'role="menuitem" tabindex="-1"' +
       (cmd === "new" ? "" : ` data-onid="${t.id}"`) + (disabled ? " disabled" : ""));
   const hints = active && !isMac;
-  show(
-    "context",
-    `<div id="tabContext" role="menu" aria-label="${esc(t.title || tr("New tab"))}">` +
-      entry("plus", tr("New tab"), "new", "Ctrl+T") +
+  const modifier = isMac ? tr("⌘+Click") : tr("Ctrl+Click");
+  const marked = markedTabs.has(t.id);
+  const items = marked
+    ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
+      (state.tabs.some(tab => markedTabs.has(tab.id) && canUnload(tab))
+        ? entry("sleep", tr("Unload marked tabs"), "unloadMarked") : "") +
+      entry("cross", tr("Clear marks"), "clearMarks")
+    : entry("plus", tr("New tab"), "new", "Ctrl+T") +
       entry("tabs", tr("New tab to the right"), "newRight") +
       entry("duplicate", tr("Duplicate"), "duplicate") +
       entry("pin", t.pinned ? tr("Unpin tab") : tr("Pin tab"), "togglePinned") +
       (t.url && !isMac
         ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
         : "") +
+      entry("tabs", tr("Mark tab"), "markTab", modifier) +
       (active && state.tabs.some(canUnload)
         ? entry("sleep", tr("Unload background tabs"), "unloadBackground")
         : canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
@@ -2258,9 +2330,11 @@ function tabContext(el, left, top) {
       "<hr>" +
       entry("cross", tr("Close tab"), "close", active ? "Ctrl+W" : "") +
       entry("tabs", tr("Close other tabs"), "closeOthers", "", !tabTargets("closeOthers", t.id).length) +
-      entry("forward", tr("Close tabs to the right"), "closeRight", "", !tabTargets("closeRight", t.id).length) +
-      "</div>",
-    { left, top, width: hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
+      entry("forward", tr("Close tabs to the right"), "closeRight", "", !tabTargets("closeRight", t.id).length);
+  show(
+    "context",
+    `<div id="tabContext" role="menu" aria-label="${esc(t.title || tr("New tab"))}">${items}</div>`,
+    { left, top, width: !marked && hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
   );
   const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
   options[0].focus({ preventScroll: true });
@@ -2287,13 +2361,28 @@ tablist.oncontextmenu = (e) => {
 tablist.onkeydown = (e) => {
   const el = e.target.closest("[data-tab]");
   if (!el) return;
-  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+  if (e.key === "Escape" && markedTabs.size && !panel) {
+    e.preventDefault();
+    e.stopPropagation();
+    clearMarks();
+  } else if (el === e.target && (isMac ? e.metaKey : e.ctrlKey) && e.key === " " && !e.altKey) {
+    e.preventDefault();
+    if (!e.repeat) markTab(+el.dataset.tab, false);
+  } else if (el === e.target && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+             (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+    e.preventDefault();
+    const next = el.ordinal + (e.key === "ArrowRight" ? 1 : -1);
+    if (!strip.tabs[next]) return;
+    if (strip.windowed) renderStrip(next);
+    markTab(strip.tabs[next].id, true, +el.dataset.tab);
+  } else if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
     e.preventDefault();
     const r = el.getBoundingClientRect();
     tabContext(el, r.left, r.bottom);
   } else if (el === e.target && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
+      clearMarks();
       send("select", { id: +el.dataset.tab });
     } else {
       const i = el.ordinal;
@@ -2357,6 +2446,7 @@ function receive(m) {
         for (let i = 0; i < m.tabs.length; i++) tabPositions.set(m.tabs[i].id, i);
       }
     }
+    if (!selection && (markedTabs.size || markAnchor != null)) reconcileMarks();
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection);
     if (scopeView) refreshSuggestions("state");

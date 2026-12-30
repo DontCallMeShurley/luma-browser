@@ -222,6 +222,21 @@ async function checkTabGroups(wait) {
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
+async function checkLiveDraft(wait, url) {
+  const previous = state.active;
+  send("open", { url: url + "live-draft" });
+  await wait("open an unsent draft", () => current().title === "Draft ready" && !current().busy);
+  const draft = state.active;
+  send("select", { id: previous });
+  await wait("keep draft page running in the background", () => state.active === previous &&
+    state.tabs.some(t => t.id === draft && !t.sleeping && t.title === "Draft hidden"));
+  send("select", { id: draft });
+  await wait("keep form contents after switching back", () =>
+    state.active === draft && current().title === "Draft retained" && !current().busy);
+  send("close", { id: draft });
+  await wait("close draft and return to original tab", () => state.active === previous &&
+    !state.tabs.some(t => t.id === draft));
+}
 async function checkUnloadBackground(wait, url) {
   const original = state.active, before = state.tabs.map(t => t.id), opened = [];
   const tab = id => state.tabs.find(t => t.id === id);
@@ -253,7 +268,25 @@ async function checkUnloadBackground(wait, url) {
   send("select", { id: first });
   await wait("reload only the selected copy", () => state.active === first && !current().sleeping &&
     !current().busy && current().title === "Luma First" && current().url === url && tab(second).sleeping);
+  send("select", { id: second });
+  await wait("reload the other copy", () => state.active === second && !current().sleeping &&
+    !current().busy && current().title === "Luma First" && current().url === url);
   send("select", { id: original });
+  await wait("prepare marked tab unload", () => state.active === original &&
+    canUnload(tab(first)) && canUnload(tab(second)));
+  for (const id of [pinned, first]) {
+    tabNodes.get(id).dispatchEvent(new MouseEvent("mousedown", {
+      bubbles:true, cancelable:true, button:0, metaKey:isMac, ctrlKey:!isMac,
+    }));
+  }
+  tabNodes.get(first).dispatchEvent(new MouseEvent("contextmenu", { bubbles:true, cancelable:true }));
+  $('#tabContext [data-action="unloadMarked"]').click();
+  if ($("#unloadBackgroundCount").textContent !== "1" ||
+      document.activeElement !== $("#panel .actions [data-action=hide]")) throw Error("Marked unload prompt");
+  $("#confirmUnloadBackground").click();
+  await wait("unload marked copy only and protect the pinned page", () =>
+    state.active === original && tab(first).sleeping && !tab(pinned).sleeping && !tab(second).sleeping &&
+    !markedTabs.size && state.tabs.every((t, i) => t.id === order[i]));
   for (const id of opened) send("close", { id });
   await wait("restore tabs after background unload", () => state.active === original &&
     state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
@@ -461,8 +494,9 @@ async function check(url, online) {
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
-    await checkUnloadBackground(wait, url);
-    $("#back").click();
+      await checkUnloadBackground(wait, url);
+      await checkLiveDraft(wait, url);
+      $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();
     await wait("forward", () => current().title === "Luma Second" && !current().busy);

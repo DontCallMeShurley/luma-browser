@@ -23,6 +23,29 @@ fn respond(mut stream: TcpStream, probe_hits: &AtomicUsize) -> std::io::Result<(
             break;
         }
     }
+    if request[..used].starts_with(b"GET /live-draft HTTP/") {
+        let body = r#"<!doctype html><link rel="icon" href="data:,"><textarea></textarea>
+<script>
+const box = document.querySelector("textarea");
+box.value = "Unsent test draft";
+let hidden = false;
+document.title = "Draft ready";
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+        hidden = true;
+        document.title = "Draft hidden";
+    } else if (hidden) {
+        document.title = box.value === "Unsent test draft" ? "Draft retained" : "Draft lost";
+    }
+});
+</script>"#;
+        return write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
     // Only a fresh subresource request can advance the title. The document
     // itself is never cached, so reloading just the HTML cannot pass the test.
     if request[..used].starts_with(b"GET /reload-probe HTTP/")

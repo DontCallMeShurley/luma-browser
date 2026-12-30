@@ -1,0 +1,227 @@
+"""Offline tab marking and selective unloading across all three Luma shell targets."""
+import os
+
+import psutil
+from playwright.sync_api import expect, sync_playwright
+
+from bookmark_folder import document, offline
+from bookmarks import shell
+from downloads import commands, deliver
+from tabs import GEOMETRY, MENU
+
+
+def fixture(count):
+    # Descending IDs distinguish strip order from ID order or click order.
+    return [dict(id=61003 - i * 7, title=f'Tab <{i}> & "notes"', url=f"https://tab.invalid/{i}",
+                 pinned=False, sleeping=False, busy=False, mute=False, icon="") for i in range(count)]
+
+
+def exercise(page, host):
+    modifier = "Meta" if host == "macos" else "Control"
+    strip = page.locator("#tabs")
+    panel = page.locator("#panel")
+    menu = panel.locator('#tabContext[role="menu"]')
+    confirm = panel.locator("#confirmUnloadBackground")
+    cancel = panel.locator('.actions [data-action="hide"]')
+    tabs = fixture(11)
+    tabs[0]["pinned"] = True
+    tabs[3]["sleeping"] = True
+    tabs[4]["url"] = tabs[1]["url"]
+    tabs[5]["busy"] = True
+    tabs[9]["url"] = ""
+    active, revision = 2, 0
+
+    def publish():
+        nonlocal revision
+        revision += 1
+        deliver(page, dict(kind="state", revision=revision, tabs=tabs, active=tabs[active]["id"],
+                           home=False, back=True, forward=False, zoom=100, reopen=False,
+                           max=False, full=False, recovery=0))
+
+    def tab(i):
+        return strip.locator(f'[data-tab="{tabs[i]["id"]}"]')
+
+    def click(i, key=None, button="left"):
+        point = tab(i).evaluate(GEOMETRY)
+        assert point["ok"], (i, point)
+        if key:
+            page.keyboard.down(key)
+        try:
+            page.mouse.click(point["x"], point["y"], button=button)
+        finally:
+            if key:
+                page.keyboard.up(key)
+
+    def check(marked):
+        # Include off-screen marks in the model, but expect only rendered IDs in the DOM.
+        elements = strip.locator("[data-tab]").evaluate_all("""tabs => tabs.map(el => ({
+            id: +el.dataset.tab, marked: el.classList.contains("marked"),
+            selected: el.getAttribute("aria-selected") === "true"
+        }))""")
+        assert 0 < len(elements) <= 128
+        if len(tabs) <= 128:
+            assert [t["id"] for t in elements] == [t["id"] for t in tabs]
+        assert [t["id"] for t in elements if t["selected"]] == [tabs[active]["id"]]
+        expected = {tabs[i]["id"] for i in marked}
+        assert all(t["marked"] == (t["id"] in expected) for t in elements), elements
+        assert not commands(page), "Marking must not activate, load or close a tab"
+
+    def context(i, keyboard=False):
+        if keyboard:
+            tab(i).focus()
+            page.keyboard.press("Shift+F10")
+        else:
+            click(i, button="right")
+        info = menu.evaluate(MENU)
+        assert info["fits"], "Clipped marked-tab menu"
+        actions = [row["cmd"] for row in info["items"]]
+        assert "clearMarks" in actions and len(actions) == len(set(actions)), actions
+        return actions
+
+    def ask(i, count, keyboard=False):
+        actions = context(i, keyboard)
+        assert "unloadMarked" in actions
+        if keyboard:
+            page.keyboard.press("Home")
+            for _ in range(actions.index("unloadMarked")):
+                page.keyboard.press("ArrowDown")
+            page.keyboard.press("Enter")
+        else:
+            menu.locator('[data-action="unloadMarked"]').click()
+        expect(confirm).to_be_visible()
+        expect(panel.locator("#unloadBackgroundCount")).to_have_text(str(count))
+        expect(cancel).to_be_focused()
+        assert panel.evaluate(MENU)["fits"]
+        assert not commands(page), "Unloaded before confirmation"
+
+    def submit(indices):
+        confirm.click()
+        expect(panel).to_be_hidden()
+        targets = [dict(id=tabs[i]["id"], url=tabs[i]["url"]) for i in indices]
+        assert commands(page) == [dict(cmd="unloadBackground", id=tabs[active]["id"], targets=targets)]
+
+    publish()
+    check([])
+    click(1, modifier)
+    click(6, modifier)
+    check([1, 6])
+    click(6, modifier)
+    check([1])
+    click(6, modifier)
+    click(8, "Shift")
+    check([6, 7, 8])
+    click(active)
+    check([])
+
+    tab(6).focus()
+    page.keyboard.press(modifier + "+Space")
+    check([6])
+    page.keyboard.press("Shift+ArrowRight")
+    expect(tab(7)).to_be_focused()
+    check([6, 7])
+    page.keyboard.press("Shift+ArrowRight")
+    check([6, 7, 8])
+    context(7, keyboard=True)
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(tab(7)).to_be_focused()
+    check([6, 7, 8])
+    page.keyboard.press("Escape")
+    check([])
+
+    # The strip still has eligible pages, but none of these marks may be unloaded.
+    for i in (0, active, 3, 5, 9):
+        click(i, modifier)
+    check([0, active, 3, 5, 9])
+    assert "unloadMarked" not in context(3)
+    menu.locator('[data-action="clearMarks"]').click()
+    expect(panel).to_be_hidden()
+    check([])
+
+    for case in ("cancel", "escape", "stale", "submit"):
+        click(active)
+        click(6, modifier)
+        click(0, "Shift")
+        check(range(7))
+        ask(4, 3, keyboard=case == "escape")
+        if case == "submit":
+            submit([1, 4, 6])
+            continue
+        if case == "stale":
+            tabs[4]["url"] = "https://changed.invalid/"
+            publish()
+            if confirm.is_visible():
+                confirm.click()
+            tabs[4]["url"] = tabs[1]["url"]
+            publish()
+        elif case == "cancel":
+            cancel.click()
+        else:
+            page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+        assert not commands(page), case
+
+    # A normal background click still selects only that tab.
+    click(active)
+    click(1, modifier)
+    click(7)
+    assert commands(page) == [dict(cmd="select", id=tabs[7]["id"])]
+    active = 7
+    publish()
+    check([])
+
+    # A marked tab can leave the rendered window entirely, then be selected for
+    # unloading together with a second tab at the opposite end of the strip.
+    tabs, active = fixture(5000), 0
+    publish()
+    click(1, modifier)
+    check([1])
+
+    def scroll(fraction):
+        page.locator("#address").focus()
+        strip.evaluate("""async (el, fraction) => {
+          el.scrollLeft = fraction * el.scrollWidth;
+          await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        }""", fraction)
+
+    scroll(1)
+    expect(tab(1)).to_have_count(0)
+    click(-1, modifier)
+    check([1, -1])
+    ask(-1, 2)
+    submit([1, -1])
+    scroll(0)
+    click(active)
+    click(1, modifier)
+    scroll(1)
+    click(-1, "Shift")
+    check(range(1, len(tabs)))
+    scroll(0.5)
+    expect(tab(2500)).to_have_count(1)
+    check(range(1, len(tabs)))
+    tab(2500).focus()
+    page.keyboard.press("Escape")
+    scroll(0)
+    check([])
+
+
+def main():
+    if os.name == "nt":
+        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    html = shell(None)
+    flags = ["--disable-background-networking", "--disable-component-update", "--disable-sync",
+             "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    with sync_playwright() as p:
+        for engine, hosts in ((p.chromium, ("windows",)), (p.webkit, ("linux", "macos"))):
+            browser = engine.launch(headless=True, args=flags if engine == p.chromium else [])
+            try:
+                for host in hosts:
+                    with offline(browser, document(html, host), host) as page:
+                        exercise(page, host)
+                    print(engine.name, browser.version, host, "marked tabs passed", flush=True)
+            finally:
+                browser.close()
+
+
+if __name__ == "__main__":
+    main()
