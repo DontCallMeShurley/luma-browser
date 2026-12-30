@@ -469,11 +469,12 @@ def typed_tab_times(profile, ids, mode):
     result = dict(typing_ms=trace["times"], draft_ms=trace["delays"],
                   typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
     if home:
-        # Both intervals are inside the new-tab clock. Allow 1 µs for rounding.
+        # All three intervals are inside the new-tab clock. Allow 1 µs for rounding.
         require(all(type(lead) in (int, float) and 110 <= lead < 2000
                     and type(total) in (int, float) and 0 < total < 39000
-                    and total + 0.001 >= lead + typing
-                    for lead, total, typing in zip(trace["lead"], trace["opening"], trace["times"])),
+                    and total + 0.001 >= lead + draft + typing
+                    for lead, total, draft, typing in zip(trace["lead"], trace["opening"],
+                                                          trace["delays"], trace["times"])),
                 "Home paste lead or new-tab duration")
         result.update(lead_ms=trace["lead"], opening_ms=trace["opening"])
     return result

@@ -101,6 +101,7 @@ class TypedReportTest(unittest.TestCase):
             (("samples", 0, "lead_ms"), [120]*6), (("warmup", 0, "opening_ms"), [300]*8),
             (("samples", 2, "lead_ms", 0), 109.99), (("samples", 2, "lead_ms", 6), 2000),
             (("samples", 3, "lead_ms", 2), True), (("samples", 3, "opening_ms", 2), float("nan")),
+            (("samples", 3, "draft_ms", 1), 1000),
             (("samples", 3, "opening_ms", 6), 39000), (("samples", 3, "opening_ms", 0), False),
             (("samples", 0, "opening_ms", 0), 139.99), (("warmup", 0, "typing_ms", 6), 119),
             (("samples", 4, "medians", "lead_ms"), 121),

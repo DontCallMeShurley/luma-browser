@@ -5251,9 +5251,11 @@ function receive(m) {
   if (m.kind === "folderGroup") return groupOpenedFolder(m, previousAppend);
   if (m.kind === "preparedHome") {
     const field = document.activeElement;
-    if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active &&
-        (field === addr || field === query) && blankTab())
-      preparation = {id:m.id, field, inherited:true};
+    if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active && blankTab()) {
+      // Focus may have moved while the host was reserving the blank view.
+      if (field === addr || field === query) preparation = {id:m.id, field, inherited:true};
+      else send("cancelPrepare", {id:m.id});
+    }
     return;
   }
   if (m.kind === "windowMode") {

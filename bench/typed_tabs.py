@@ -37,8 +37,9 @@ PASTE_METHOD = (
 HOME_PASTE_METHOD = (
     "Open a new tab as with Ctrl+T. Once Home is ready, wait a nominal 120 ms, then "
     "simulate an address paste and immediately press Enter. Cold disables preparation. "
-    "Warm starts preparing one blank controller when Home opens. Neither variant uses "
-    "an earlier spare, the system clipboard or page prefetching. lead_ms records the "
+    "Warm starts preparing one blank controller when Home opens. Navigation replenishes "
+    "the spare normally. Both variants discard any spare before each timed new-tab command. "
+    "Neither uses the system clipboard or page prefetching. lead_ms records the "
     "actual wait before paste. new_tab_to_ready_ms covers the new-tab command through "
     "the expected loopback title and end of loading, including that wait. enter_to_ready_ms "
     "starts at Enter. Both exclude visible paint. Each hidden Windows launch uses the "

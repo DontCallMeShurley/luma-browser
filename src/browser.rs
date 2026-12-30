@@ -1224,9 +1224,7 @@ impl Browser {
                 .map(|blank| (slot, blank));
     }
     unsafe fn prepare_next_view(&mut self, id: u64) {
-        // The Home paste trial starts every new tab without a spare from
-        // the previous page, as if the reader had waited for it to expire.
-        if !self.db.prepare_next_view || self.active != id || self.home_paste {
+        if !self.db.prepare_next_view || self.active != id {
             return;
         }
         let tab = self.active();
@@ -1592,6 +1590,25 @@ impl Browser {
                 let line = m["line"].as_u64().unwrap_or_default();
                 return Err(format!("Interface error at script line {line}").into());
             }
+            "benchmarkExpireSpare" if self.home_paste && self.memory_test && self.ready => {
+                // Simulate an expired spare before starting the next clock.
+                // Keep normal replenishment during navigation and RAM sampling.
+                if m["id"].as_u64() != Some(self.active)
+                    || self.active().home
+                    || self.active().busy
+                    || self.active().view.is_none()
+                    || i != self.prepared.len()
+                    || i + 1 != self.tabs.len()
+                    || i >= 7
+                    || self.blank.as_ref().is_some_and(|(owner, _)| {
+                        *owner != Reservation::Next(self.seq + 1) || !owner.enabled(&self.db)
+                    })
+                {
+                    return Err("Unexpected state before Home paste".into());
+                }
+                self.blank = None;
+                self.tell(json!({"kind":"benchmarkNoSpare","id":self.active}));
+            }
             "benchmarkDraft" if self.typing.is_some() && self.memory_test && self.ready => {
                 if i == 1 && m["id"].as_u64() == Some(self.active) && self.active().home {
                     fs::File::create_new(self.dir.join("benchmark-first-draft"))?;
@@ -1673,7 +1690,7 @@ impl Browser {
                     if !(0..7).all(|i| {
                         (110.0..2000.0).contains(&lead[i])
                             && opening[i] < 39000.0
-                            && opening[i] + 0.001 >= lead[i] + times[i]
+                            && opening[i] + 0.001 >= lead[i] + delays[i] + times[i]
                     }) {
                         return Err("Invalid Home paste timings".into());
                     }

@@ -79,8 +79,8 @@ def launch(row, pair, variant, paste, home=False):
         require(array(leads, 7) and array(openings, 7)
                 and all(type(lead) in (int, float) and 110 <= lead < 2000
                         and type(total) in (int, float) and 0 < total < 39000
-                        and total + 0.001 >= lead + typing
-                        for lead, total, typing in zip(leads, openings, times)),
+                        and total + 0.001 >= lead + draft + typing
+                        for lead, total, draft, typing in zip(leads, openings, delays, times)),
                 "Home paste lead or new-tab duration")
         values.update(lead_ms=median(leads), new_tab_to_ready_ms=median(openings))
     for stage in ("one", "eight", "after"):

@@ -182,6 +182,7 @@ class TypedTabsTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             read(trace(True, True), "paste-warm")
         for key, invalid in (("lead", [True, 109.99, 2000, float("nan")]),
+                             ("delays", [1000]),
                              ("opening", [False, 155.24, 39000, float("inf")])):
             good = trace(True, True)
             for value in [good[key][1:], good[key] + [120], *([v] + good[key][1:] for v in invalid)]:

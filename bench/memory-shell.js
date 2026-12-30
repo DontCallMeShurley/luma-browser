@@ -71,6 +71,14 @@
           typed = { times: [], delays: [], ids: [], paste: data.paste === true };
           if (data.homePaste === true && typed.paste) Object.assign(typed, {lead: [], opening: []});
         }
+      } else if (data.kind === "benchmarkNoSpare") {
+        if (stage !== "expire" || !typed?.opening || data.id !== state.active ||
+            state.tabs.length !== next || current().busy || current().title !== "Next " + next)
+          throw Error("Unexpected tab before Home paste");
+        stage = "new tab";
+        opened = performance.now();
+        send("new");
+        return;
       } else if (stage === "new tab" && data.kind === "action" && data.cmd === "address") {
         if (!typed.lead) return typePage();
         const focused = performance.now(), id = state.active;
@@ -106,9 +114,11 @@
         stage = "more";
         report("one");
       } else if (stage === "more" && next < 8 && tabs.length === next && title === "Next " + next) {
-        if (typed) {
+        if (typed?.opening) {
+          stage = "expire";
+          send("benchmarkExpireSpare", {id:state.active});
+        } else if (typed) {
           stage = "new tab";
-          if (typed.opening) opened = performance.now();
           send("new");
         } else send("open", { url: origin + "page/" + next++ });
       } else if (stage === "more" && next === 8 && title === "Measure eight" &&
