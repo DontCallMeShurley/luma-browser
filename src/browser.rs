@@ -355,15 +355,16 @@ impl Browser {
             .iter()
             .filter(|t| !t.home && t.resumable)
             .map(|t| (t.id == self.active, t.pinned, t.url.as_str()));
-        // Keep the offer in memory if browsing has resumed. Closing the
-        // prompt alone should never stop checkpoints for the new session.
-        let mut next = session::Snapshot::capture_tabs(self.db.startup, clean, pages);
-        if next.is_none() && !clean {
-            next = self.pending.clone();
-        }
-        if next == self.last_session && !self.session_write_failed {
+        let session::Checkpoint::Write(next) = session::checkpoint(
+            self.db.startup,
+            clean,
+            pages,
+            self.pending.as_ref(),
+            self.last_session.as_ref(),
+            self.session_write_failed,
+        ) else {
             return;
-        }
+        };
         match session::store(&self.dir, next.as_ref()) {
             Ok(()) => {
                 self.last_session = next;

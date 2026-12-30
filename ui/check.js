@@ -92,6 +92,13 @@ async function checkHistoryFilters(wait, url) {
   await wait("combined history filters", () => host.value === "127.0.0.1" && range.value === "7" &&
     $$("#rows [data-go]").length === 1 && $("#rows [data-go]").dataset.go === url + "second" &&
     $("#historyTools [data-action=clear]").textContent.includes("Clear all history"));
+  $("#groupHistory").click();
+  await wait("group matching visits by site", () => $("#groupHistory").getAttribute("aria-pressed") === "true" &&
+    $("#rows summary")?.dataset.historyHost === "127.0.0.1" && !$("#rows [data-go]"));
+  $("#rows summary").click();
+  await wait("expand history site", () => $("#rows details[open] [data-go]")?.dataset.go === url + "second");
+  $("#groupHistory").click();
+  await wait("ungroup matching visits", () => !$("#rows summary") && $("#rows [data-go]")?.dataset.go === url + "second");
   hide();
 }
 async function checkBookmarkEdits(wait, url) {

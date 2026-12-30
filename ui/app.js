@@ -742,11 +742,12 @@ function historyFilters() {
 }
 function historyMatches(indices) {
   const area = $("#matchingHistory"), revision = historyRevision;
-  const lost = area.contains(document.activeElement) && area.childElementCount > 1;
+  const lost = area.contains(document.activeElement);
+  const confirming = area.childElementCount > 1;
   area.replaceChildren();
   if (lost) {
     $("#filter").focus({preventScroll:true});
-    notify(tr("History changed. Review the matches and try again."));
+    if (confirming) notify(tr("History changed. Review the matches and try again."));
   }
   if (!indices.length || !Number.isSafeInteger(revision) || revision <= 0) return;
   const label = tr("Delete matches ({count})", {count:indices.length});
@@ -756,6 +757,7 @@ function historyMatches(indices) {
   button.textContent = label;
   area.append(button);
   button.onclick = () => {
+    if (!button.isConnected || revision !== historyRevision) return;
     area.innerHTML = '<p id="matchWarning">' +
       esc(tr("Remove matching addresses from history and tab recovery? Open tabs, bookmarks and site data will stay.")) +
       '</p><div class="actions"><button id="keepMatches">' + esc(tr("Cancel")) +
@@ -791,17 +793,166 @@ function historyDates(days) {
   // Local calendar days can be shorter or longer than 24 hours.
   return [new Date(y, m, d + 1 - days) / 1000, new Date(y, m, d + 1) / 1000];
 }
-function refreshHistory() {
-  // Keep the live search input (including its selection) and any focused result.
-  const focus = document.activeElement, row = focus?.closest("#rows [data-go]");
-  const scroll = pop.scrollTop;
-  list("history", true);
-  if (row) {
-    const next = $$("#rows [data-go]").find(el => el.dataset.go === row.dataset.go);
-    const target = focus === row ? next : next?.querySelector("[data-remove]");
-    (target || $("#filter")).focus({ preventScroll: true });
+// Filter the complete snapshot. Only create rows as the user opens a site
+// or asks for another batch. Deletion always uses the original entry order.
+const historyBatch = 32;
+function showHistory(old) {
+  show("history", heading(tr("History")) +
+    `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}" aria-controls="rows">` +
+    historyFilters() +
+    `<div class="historyView"><button id="groupHistory" aria-pressed="false" aria-controls="rows">${icon("globe")}${esc(tr("Group by site"))}</button>` +
+    '<span id="historyCount" role="status"></span></div><div id="matchingHistory"></div><div id="rows"></div>' +
+    '<div class="historyPages"><button class="moreBookmarks" id="moreHistory" aria-controls="rows" hidden></button>' +
+    '<button class="moreBookmarks" id="allHistory" aria-controls="rows" hidden></button></div>' +
+    '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>", {width:416});
+  const field = $("#filter"), rows = $("#rows"), more = $("#moreHistory");
+  const site = $("#historyHost"), range = $("#historyRange"), toggle = $("#groupHistory");
+  const all = $("#allHistory");
+  const date = new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
+  const clock = icon("history"), cross = icon("cross"), remove = esc(tr("Remove"));
+  let entries, hosts, items, grouped = false;
+  function row(i) {
+    const link = entries[i], url = esc(link.url);
+    const time = Number.isFinite(link.time) && Math.abs(link.time) < 8.64e12 ? date.format(link.time * 1000) + " · " : "";
+    return `<div class="row" role="button" tabindex="0" data-go="${url}" title="${url}">${clock}` +
+      `<span class="ellipsis">${esc(link.title)}<small>${esc(time + hosts[i])}</small></span>` +
+      `<button class="icon" title="${remove}" data-remove="forget" data-target="${url}" data-index="-1">${cross}</button></div>`;
   }
-  pop.scrollTop = scroll;
+  function group({host, indices}, limit) {
+    const details = document.createElement("details");
+    details.innerHTML = `<summary data-history-host="${esc(host)}" tabindex="0"><span class="ellipsis">${esc(host || tr("Unknown site"))}</span>` +
+      `<span class="siteCount">${indices.length}</span></summary>`;
+    let visible = 0;
+    function expand() {
+      if (visible || !details.isConnected) return;
+      const body = document.createElement("div"), next = document.createElement("button");
+      next.className = "moreBookmarks moreHistorySite";
+      next.textContent = tr("Show more visits");
+      details.append(body, next);
+      function add(amount) {
+        const previous = body.lastElementChild;
+        const batch = indices.slice(visible, visible + amount);
+        body.insertAdjacentHTML("beforeend", batch.map(row).join(""));
+        visible += batch.length;
+        next.hidden = visible === indices.length;
+        previous?.nextElementSibling?.focus();
+        bounds();
+      }
+      next.onclick = () => add(historyBatch);
+      add(limit || historyBatch);
+    }
+    details.ontoggle = () => { if (details.open) expand(); };
+    rows.append(details);
+    if (limit) {
+      details.open = true;
+      expand();
+    }
+  }
+  function append(amount, opened = new Map()) {
+    const previous = rows.lastElementChild;
+    const start = rows.childElementCount;
+    const batch = items.slice(start, start + amount);
+    if (grouped) {
+      for (const item of batch) group(item, opened.get(item.host));
+    } else {
+      rows.insertAdjacentHTML("beforeend", batch.map(row).join(""));
+    }
+    const shown = start + batch.length;
+    more.hidden = shown === items.length;
+    all.hidden = shown + historyBatch >= items.length;
+    const label = grouped ? tr("Sites · {shown} of {total}", {shown, total:items.length}) :
+      tr("Visits · {shown} of {total}", {shown, total:items.length});
+    $("#historyCount").textContent = label;
+    const next = previous?.nextElementSibling;
+    (grouped ? next?.firstElementChild : next)?.focus();
+    bounds();
+  }
+  function fill(live = false) {
+    const q = field.value.trim().toLowerCase(), host = site.value, days = Number(range.value);
+    const filtered = q || host || days, dates = days && historyDates(days);
+    site.title = host || tr("All sites");
+    $("#historyTools [data-action=clear] span").textContent = filtered ? tr("Clear all history") : tr("Clear history");
+    const matches = [], groups = new Map();
+    for (let i = 0; i < entries.length; i++) {
+      const l = entries[i];
+      if (host && hosts[i] !== host) continue;
+      if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
+      if (q && ![l.title, l.url].join(" ").toLowerCase().includes(q)) continue;
+      matches.push(i);
+      if (grouped) {
+        if (!groups.has(hosts[i])) groups.set(hosts[i], {host:hosts[i], indices:[]});
+        groups.get(hosts[i]).indices.push(i);
+      }
+    }
+    items = grouped ? [...groups.values()] : matches;
+    historyMatches(filtered ? matches : []);
+    const focus = document.activeElement, active = focus?.closest("#rows [data-go]");
+    const focusedSite = focus?.closest("#rows details")?.firstElementChild.dataset.historyHost;
+    const opened = new Map();
+    let limit = historyBatch;
+    if (live) {
+      limit = Math.max(limit, rows.childElementCount);
+      for (const details of rows.querySelectorAll("details[open]")) {
+        const name = details.firstElementChild.dataset.historyHost;
+        opened.set(name, Math.max(historyBatch, details.querySelectorAll("[data-go]").length));
+      }
+      // A new visit can push the focused link just past a batch boundary.
+      if (grouped && (focusedSite != null || opened.size)) {
+        for (let i = limit; i < items.length; i++) {
+          if (items[i].host === focusedSite || opened.has(items[i].host)) limit = i + 1;
+        }
+      }
+      if (active) {
+        const ids = grouped ? groups.get(focusedSite)?.indices || [] : matches;
+        const needed = ids.findIndex(i => entries[i].url === active.dataset.go) + 1;
+        if (grouped) opened.set(focusedSite, Math.max(needed, opened.get(focusedSite) || 0));
+        else limit = Math.max(limit, needed);
+      }
+    } else pop.scrollTop = 0;
+    rows.replaceChildren();
+    more.textContent = grouped ? tr("Show more sites") : tr("Show more visits");
+    all.textContent = grouped ? tr("Show all sites") : tr("Show all visits");
+    append(limit, opened);
+    if (!items.length) {
+      rows.innerHTML = `<p>${esc(filtered ? tr("No matches") : tr("No browsing history yet"))}</p>`;
+      bounds();
+    }
+    if (live && (active || focusedSite != null || (focus === more && more.hidden) || (focus === all && all.hidden))) {
+      let target;
+      if (active) {
+        const link = $$("#rows [data-go]").find(el => el.dataset.go === active.dataset.go);
+        target = active === focus ? link : link?.querySelector("[data-remove]");
+      } else if (focusedSite != null) {
+        const title = $$("#rows summary").find(s => s.dataset.historyHost === focusedSite);
+        const next = title?.parentNode.querySelector(".moreHistorySite");
+        target = focus.tagName === "SUMMARY" || !next || next.hidden ? title : next;
+      }
+      (target || field).focus({preventScroll:true});
+    }
+  }
+  field.oninput = range.onchange = () => fill();
+  site.onchange = () => { historySites(site, hosts); fill(); };
+  toggle.onclick = () => {
+    grouped = !grouped;
+    toggle.setAttribute("aria-pressed", String(grouped));
+    fill();
+  };
+  more.onclick = () => append(historyBatch);
+  all.onclick = () => append(items.length);
+  rows.reload = () => {
+    const scroll = pop.scrollTop;
+    entries = db.history;
+    hosts = entries.map(l => exactHost(l.url));
+    historySites(site, hosts);
+    $("#historyTools").hidden = !entries.length;
+    fill(true);
+    pop.scrollTop = scroll;
+  };
+  rows.reload();
+  field.focus();
+}
+function refreshHistory() {
+  $("#rows").reload();
 }
 function refreshTabSearch() {
   // Reuse the input so native state events cannot interrupt typing or composition.
@@ -845,9 +996,10 @@ function tabSearchKeys(field, rows, more) {
 }
 function list(which, reuse = false) {
   const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
-  const title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
-  const a = tabs ? state.tabs : hist ? db.history : db.stars;
+  const title = tabs ? tr("Search tabs") : tr("Bookmarks");
+  const a = tabs ? state.tabs : db.stars;
   const old = panel === which ? $("#filter")?.value || "" : "";
+  if (hist) return showHistory(old);
   const tools = stars ? '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
     '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button>' +
@@ -858,50 +1010,27 @@ function list(which, reuse = false) {
     which,
     heading(title) + tools +
       `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
-      (hist ? historyFilters() + '<div id="matchingHistory"></div>' : "") + '<div id="rows"></div>' +
+      '<div id="rows"></div>' +
       (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
-      (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : "") +
-      (hist ? '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>" : ""),
-    tabs ? { top: 40, left: 7, width: 370 } : { width: stars ? 434 : 416 },
+      (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : ""),
+    tabs ? { top: 40, left: 7, width: 370 } : { width: 434 },
   );
   const field = $("#filter"), rows = $("#rows"), more = $(tabs ? "#moreTabs" : "#moreBookmarks");
-  const site = hist && $("#historyHost"), range = hist && $("#historyRange");
-  const hosts = hist && a.map(l => exactHost(l.url));
-  if (hist) {
-    historySites(site, hosts);
-    $("#historyTools").hidden = !a.length;
-    site.onchange = () => {
-      historySites(site, hosts);
-      fill();
-    };
-    range.onchange = () => fill();
-  }
-  const date = hist && new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
   function fill(append = false, limit = bookmarkBatch) {
-    const q = (hist ? field.value.trim() : field.value).toLowerCase();
-    const host = site && site.value, days = range && Number(range.value);
-    const filtered = q || host || days;
-    const dates = days && historyDates(days);
-    if (hist) {
-      site.title = host || tr("All sites");
-      $("#historyTools [data-action=clear] span").textContent = filtered ? tr("Clear all history") : tr("Clear history");
-    }
+    const q = field.value.toLowerCase();
     if (!append) {
       rows.replaceChildren();
       cursor = 0;
     }
     if (tabs) rows.dataset.limit = append ? Number(rows.dataset.limit) + limit : limit;
     const previous = rows.lastElementChild;
-    const html = [], matches = hist && [];
+    const html = [];
     for (; cursor < a.length; cursor++) {
       const l = a[cursor];
-      if (host && hosts[cursor] !== host) continue;
-      if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
       if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
       if (more && html.length === limit) break;
-      if (hist && filtered) matches.push(cursor);
       if (tabs) {
         const close = esc(tr("Close tab") + " · " + l.title);
         html.push(`<div class="tabChoice">` +
@@ -911,16 +1040,13 @@ function list(which, reuse = false) {
         continue;
       }
       const id = `data-go="${esc(l.url)}"`;
-      const remove = `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : cursor}"`;
-      const when = hist && Number.isFinite(l.time) && Math.abs(l.time) < 8.64e12 ? date.format(l.time * 1000) + " · " : "";
-      const edit = stars ? `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>` : "";
-      const hostname = hist ? hosts[cursor] : urlHost(l.url);
-      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(hostname)}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
+      const remove = `data-remove="unstar" data-target="${esc(l.url)}" data-index="${cursor}"`;
+      const edit = `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>`;
+      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${icon("star")}<span class="ellipsis">${esc(l.title)}<small>${esc(pathOf(l))} · ${esc(urlHost(l.url))}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
     }
-    if (hist) historyMatches(matches);
     if (more) more.hidden = cursor >= a.length;
     if (!append && !html.length)
-      html.push(`<p>${esc(filtered ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
+      html.push(`<p>${esc(q ? tr("No matches") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
     rows.insertAdjacentHTML("beforeend", html.join(""));
     if (append) {
       const next = previous?.nextElementSibling;

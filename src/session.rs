@@ -146,6 +146,80 @@ fn private_segment(s: &str) -> bool {
     }) || (s.len() >= 24 && s.bytes().filter(|b| b.is_ascii_digit()).count() >= 8)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Checkpoint {
+    Unchanged,
+    // None removes the file, including when an earlier removal needs a retry.
+    Write(Option<Snapshot>),
+}
+
+/// Callers supply only resumable, non-home pages. Borrow their addresses
+/// until the final bounded list is known, including any active page beyond
+/// the cap. Most UI events need no owned strings or disk access.
+pub fn checkpoint<'a>(
+    mode: Startup,
+    clean: bool,
+    pages: impl Iterator<Item = (bool, bool, &'a str)>,
+    previous: Option<&Snapshot>,
+    cached: Option<&Snapshot>,
+    retry: bool,
+) -> Checkpoint {
+    // Keep an outstanding recovery offer only until new browsing takes over
+    // or a clean exit discards it. Compare it before cloning it.
+    let empty = || {
+        let next = if clean { None } else { previous };
+        if !retry && next == cached {
+            Checkpoint::Unchanged
+        } else {
+            Checkpoint::Write(next.cloned())
+        }
+    };
+    if mode == Startup::New || (clean && mode == Startup::Recover) {
+        return empty();
+    }
+    let mut urls = [""; MAX_TABS];
+    let mut len = 0;
+    let mut pinned: usize = 0;
+    let mut active = None;
+    for (current, pin, url) in pages {
+        if len == MAX_TABS {
+            if !current {
+                continue;
+            }
+            len -= 1;
+            pinned = pinned.min(len);
+        }
+        if pin && pinned == len {
+            pinned += 1;
+        }
+        if current {
+            active = Some(len);
+        }
+        urls[len] = url;
+        len += 1;
+    }
+    if len == 0 {
+        return empty();
+    }
+    let urls = &urls[..len];
+    if !retry
+        && cached.is_some_and(|s| {
+            s.clean == clean
+                && s.active == active
+                && s.pinned == pinned
+                && s.urls.as_slice() == urls
+        })
+    {
+        return Checkpoint::Unchanged;
+    }
+    Checkpoint::Write(Some(Snapshot {
+        clean,
+        active,
+        pinned,
+        urls: urls.iter().map(|&s| s.to_owned()).collect(),
+    }))
+}
+
 impl Snapshot {
     #[cfg(test)]
     pub fn capture<'a>(
@@ -156,41 +230,15 @@ impl Snapshot {
         Self::capture_tabs(mode, clean, pages.map(|(active, url)| (active, false, url)))
     }
 
-    /// Callers supply only resumable pages, using the same eligibility checks
-    /// for pinned and ordinary tabs. Keep the active page even beyond the cap.
-    pub fn capture_tabs<'a>(
+    fn capture_tabs<'a>(
         mode: Startup,
         clean: bool,
         pages: impl Iterator<Item = (bool, bool, &'a str)>,
     ) -> Option<Self> {
-        if mode == Startup::New || (clean && mode == Startup::Recover) {
-            return None;
+        match checkpoint(mode, clean, pages, None, None, false) {
+            Checkpoint::Unchanged => None,
+            Checkpoint::Write(next) => next,
         }
-        let mut active = None;
-        let mut pinned: usize = 0;
-        let mut urls = Vec::new();
-        for (current, pin, url) in pages {
-            if urls.len() == MAX_TABS {
-                if !current {
-                    continue;
-                }
-                urls.pop();
-                pinned = pinned.min(urls.len());
-            }
-            if pin && pinned == urls.len() {
-                pinned += 1;
-            }
-            if current {
-                active = Some(urls.len());
-            }
-            urls.push(url.to_owned());
-        }
-        (!urls.is_empty()).then_some(Self {
-            clean,
-            active,
-            pinned,
-            urls,
-        })
     }
 
     pub fn without(&self, removed: &str) -> Option<Self> {
@@ -256,6 +304,135 @@ pub fn store(dir: &Path, snapshot: Option<&Snapshot>) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::profile::tests::Temp;
+
+    // The old capture-then-compare path is the oracle for both the decision
+    // to touch the file and the precise content a write would produce.
+    fn previous_checkpoint<'a>(
+        mode: Startup,
+        clean: bool,
+        pages: impl Iterator<Item = (bool, bool, &'a str)>,
+        previous: Option<&Snapshot>,
+        cached: Option<&Snapshot>,
+        retry: bool,
+    ) -> Checkpoint {
+        let mut active = None;
+        let mut pinned: usize = 0;
+        let mut urls = Vec::new();
+        if mode != Startup::New && !(clean && mode == Startup::Recover) {
+            for (current, pin, url) in pages {
+                if urls.len() == MAX_TABS {
+                    if !current {
+                        continue;
+                    }
+                    urls.pop();
+                    pinned = pinned.min(urls.len());
+                }
+                if pin && pinned == urls.len() {
+                    pinned += 1;
+                }
+                if current {
+                    active = Some(urls.len());
+                }
+                urls.push(url.to_owned());
+            }
+        }
+        let mut next = (!urls.is_empty()).then_some(Snapshot {
+            clean,
+            active,
+            pinned,
+            urls,
+        });
+        if !clean && next.is_none() {
+            next = previous.cloned();
+        }
+        if next.as_ref() == cached && !retry {
+            Checkpoint::Unchanged
+        } else {
+            Checkpoint::Write(next)
+        }
+    }
+
+    #[test]
+    fn checkpoints_match_previous_capture_across_modes_caps_fallbacks_and_retries() {
+        let urls: Vec<_> = (0..100)
+            .map(|i| format!("https://example.org/{i}"))
+            .collect();
+        let pending = Snapshot::capture(
+            Startup::Recover,
+            false,
+            [(true, "https://previous.example.org/")].into_iter(),
+        )
+        .unwrap();
+        for (len, active, pins) in [
+            (0, 0, 0),
+            (3, 8, 1), // The selected tab is Home or otherwise omitted.
+            (64, 63, 64),
+            (100, 90, 64),
+            (100, 99, 100),
+        ] {
+            let pages = || {
+                urls[..len]
+                    .iter()
+                    .enumerate()
+                    .map(move |(i, s)| (i == active, i < pins, s.as_str()))
+            };
+            let live = Snapshot::capture_tabs(Startup::Continue, false, pages());
+            for mode in [Startup::New, Startup::Recover, Startup::Continue] {
+                for clean in [false, true] {
+                    for previous in [None, Some(&pending)] {
+                        for cached in [None, live.as_ref(), Some(&pending)] {
+                            for retry in [false, true] {
+                                let old = previous_checkpoint(
+                                    mode,
+                                    clean,
+                                    pages(),
+                                    previous,
+                                    cached,
+                                    retry,
+                                );
+                                let new = checkpoint(mode, clean, pages(), previous, cached, retry);
+                                assert_eq!(
+                                    new, old,
+                                    "{mode:?} {clean} {len} {active} {pins} {retry}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn equal_length_snapshots_check_each_field_and_url_order() {
+        let pages = [
+            (true, true, "https://one.example.org/"),
+            (false, false, "https://two.example.org/"),
+        ];
+        let current = Snapshot::capture_tabs(Startup::Continue, false, pages.into_iter()).unwrap();
+        let plan = |cached: &Snapshot| {
+            checkpoint(
+                Startup::Continue,
+                false,
+                pages.into_iter(),
+                None,
+                Some(cached),
+                false,
+            )
+        };
+        assert_eq!(plan(&current), Checkpoint::Unchanged);
+        for i in 0..5 {
+            let mut cached = current.clone();
+            match i {
+                0 => cached.clean = true,
+                1 => cached.active = Some(1),
+                2 => cached.pinned = 0,
+                3 => cached.urls.reverse(),
+                _ => cached.urls[1] = "https://one.example.org/".into(),
+            }
+            assert_eq!(plan(&cached), Checkpoint::Write(Some(current.clone())));
+        }
+    }
 
     #[test]
     fn filter_sensitive_addresses_and_actions() {
@@ -447,5 +624,70 @@ mod tests {
         )
         .unwrap();
         assert_eq!(s.active, None);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode measurement of session planning without file I/O"]
+    fn measure_session_checkpoint() {
+        use serde_json::json;
+        use std::{hint::black_box, time::Instant};
+        fn rows(urls: &[String]) -> impl Iterator<Item = (bool, bool, &str)> {
+            urls.iter()
+                .enumerate()
+                .map(move |(i, s)| (i + 1 == urls.len(), i < urls.len() / 8, s.as_str()))
+        }
+        let mut cases = Vec::new();
+        for (name, count) in [
+            ("unchanged", 8),
+            ("unchanged", 64),
+            ("active_beyond_cap", 96),
+            ("pending_recovery", 64),
+            ("selection_changed", 64),
+        ] {
+            let urls: Vec<_> = (0..count)
+                .map(|i| format!("https://docs.example.org/guide/chapter-{i}/examples.html"))
+                .collect();
+            let mut cached = Snapshot::capture_tabs(Startup::Continue, false, rows(&urls)).unwrap();
+            if name == "selection_changed" {
+                cached.active = Some(0);
+            }
+            let pending = (name == "pending_recovery").then(|| cached.clone());
+            let live = if pending.is_some() {
+                &urls[..0]
+            } else {
+                &urls[..]
+            };
+            let run = |old: bool| {
+                let pages = rows(black_box(live));
+                let previous = black_box(pending.as_ref());
+                let cache = black_box(Some(&cached));
+                if old {
+                    previous_checkpoint(Startup::Continue, false, pages, previous, cache, false)
+                } else {
+                    checkpoint(Startup::Continue, false, pages, previous, cache, false)
+                }
+            };
+            assert_eq!(run(true), run(false));
+            let iterations = 1000;
+            let mut samples = [Vec::new(), Vec::new()];
+            for pair in 0..22 {
+                for mode in [pair % 2, 1 - pair % 2] {
+                    let start = Instant::now();
+                    for _ in 0..iterations {
+                        drop(black_box(run(mode == 0)));
+                    }
+                    let ns = start.elapsed().as_nanos();
+                    if pair >= 2 {
+                        samples[mode].push(ns);
+                    }
+                }
+            }
+            cases.push(json!({"name":name, "tabs":count, "iterations":iterations,
+                "previous":samples[0], "current":samples[1]}));
+        }
+        println!(
+            "\nCHECKPOINT_MEASUREMENT {}",
+            json!({"unit":"ns_per_batch", "warmup_pairs":2, "pairs":20, "cases":cases})
+        );
     }
 }

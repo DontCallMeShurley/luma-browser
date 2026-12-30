@@ -88,6 +88,7 @@ jobs:
             startup.json
             relaunch.json
             profile-load.json
+            checkpoint.json
             navigation.json
             memory.json
             traversal.json
@@ -122,6 +123,9 @@ jobs:
           python -B bench/folder_rename.py
           python -B bench/downloads.py
           python -B bench/history_filters.py
+          python -B bench/history_groups.py
+      - name: Measure history opening, filtering and showing all matches
+        run: python -B bench/history_list.py --pairs 6 --output history-list.json
       - name: Compare the first new tab layout with 0.13.0
         run: python -B bench/first_layout.py --pairs 6 --output first-layout.json
       - name: Time a restored page and the first Home layout
@@ -152,5 +156,6 @@ jobs:
             large-tabs.json
             first-layout.json
             restore-layout.json
+            history-list.json
             omnibox.json
             folder-list.json

@@ -276,15 +276,18 @@ impl App {
             .iter()
             .filter(|t| !t.home && t.resumable)
             .map(|t| (t.id == self.active, t.pinned, t.url.as_str()));
-        let mut next = Snapshot::capture_tabs(self.db.startup, clean, pages);
-        if !clean && next.is_none() {
-            next = self.previous.clone();
-        }
         let retry = matches!(
             self.session_file,
             SessionFile::NeedsWrite | SessionFile::WriteFailed
         );
-        if next != self.cached || retry {
+        if let session::Checkpoint::Write(next) = session::checkpoint(
+            self.db.startup,
+            clean,
+            pages,
+            self.previous.as_ref(),
+            self.cached.as_ref(),
+            retry,
+        ) {
             if session::store(&self.dir, next.as_ref()).is_ok() {
                 self.cached = next;
                 self.session_file = SessionFile::Current;
