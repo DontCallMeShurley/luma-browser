@@ -364,6 +364,7 @@ def check_launch_pair(report, populated=False):
             "0.31.0": "74be8d19660c1a63472a499dcb87596576fd054ef42c44b2b8abd88269465038",
             "0.32.0": "779e0f5d7e0491d36e65826bd669365e5bd9b865d037b339745e4a13d537cd8d",
             "0.33.0": "651fdeae043fb48d041854987504d0d93ddd72e0074d166f681255b07f9b9ba5",
+            "0.34.0": "9f40315341c0e8ab7d844c21ca4751516fe9109c28698ff255927c83df790994",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -656,14 +657,15 @@ def check_scope_claims(message, section):
                 "address bar search gain")
 
 
-def check_memory_pair(report):
-    require("memory" in report and "memory_pair" in report, "missing memory samples")
-    data = report["memory_pair"]
+def check_memory_pair(report, *, idle=False):
+    key = "idle_pair" if idle else "memory_pair"
+    require("memory" in report and key in report, "missing memory samples")
+    data = report[key]
     require(data["sha256"] == report["machine"]["binary_sha256"].lower()
             and data["order"] == [n for i in range(7) for n in (i, 7)]
             and (data["pairs"], data["warmup_pairs"], data["rows_per_tab"]) == (6, 1, 1500)
             and data["offsets_ms"] == [500, 1000, 1500], "memory setting comparison")
-    variants = {"normal": "baseline", "reduced": "candidate"}
+    variants = {"normal": "baseline", ("paused" if idle else "reduced"): "candidate"}
     samples = {}
     for group in ("warmup", "samples"):
         samples[group] = []
@@ -688,10 +690,13 @@ def check_memory_pair(report):
                     and row["return_ms"] == median(times), "tab switch timings")
             for metric in ("working_set_bytes", "private_bytes"):
                 require(row[metric] == median(row["eight"][metric]), "eight-tab totals")
+            if idle:
+                require(row["wake_ms"] == median(times[::2]), "first selection timing")
             require(row["variant"] in variants, "memory mode")
             samples[group].append(dict(row, variant=variants[row["variant"]]))
     samples["summary"] = {v: data["summary"][k] for k, v in variants.items()}
-    validate_pairs(samples, ("private_bytes", "working_set_bytes", "return_ms"))
+    metrics = ("private_bytes", "working_set_bytes", "return_ms")
+    validate_pairs(samples, metrics + (("wake_ms",) if idle else ()))
     return data["summary"]
 
 
@@ -1077,7 +1082,12 @@ def check_typed_tabs(report):
     from runpy import run_path
     validate = run_path(str(Path(__file__).with_name("typed_report.py")))["validate"]
     try:
-        return validate(report["typed_tabs"], report["machine"]["binary_sha256"])
+        machine = report["machine"]
+        digest = machine["binary_sha256"]
+        if tuple(map(int, machine["luma"].split("."))) >= (0, 34, 0):
+            validate(report["pasted_tabs"], digest, paste=True)
+            return validate(report["typed_tabs"], digest, paste=False)
+        return validate(report["typed_tabs"], digest)
     except (ValueError, KeyError) as exc:
         raise SystemExit(f"Invalid typing results: {exc}") from exc
 
@@ -1155,6 +1165,97 @@ def check_address_claims(message, scenarios):
                     "address update speedup")
 
 
+def check_request_traces(report):
+    require(all(key in report for key in ("samples", "relaunch", "memory")), "missing request traces")
+    for sample in report["samples"] + report["relaunch"]:
+        before, after = sample["first_get_ms"], sample["first_get_to_page_ms"]
+        require(all(type(v) in (int, float) and math.isfinite(v) for v in (before, after))
+                and before > 0 and after >= 0 and abs(before + after - sample["page_ms"]) <= 0.050001,
+                "launch request timing")
+    memory = report["memory"]
+    for sample in memory["warmup"] + memory["samples"]:
+        trace = sample["tab_trace"]
+        require(len(sample["tab_layout_ms"]) == len(sample["tab_step_ms"]) == 7
+                and all(len(trace[key]) == 7 for key in ("get_ms", "before_get_ms", "after_get_ms", "visibility"))
+                and all(s in ("visible", "hidden") for s in trace["visibility"]), "tab request trace")
+        for i, total in enumerate(sample["tab_layout_ms"]):
+            at, before, after = (trace[k][i] for k in ("get_ms", "before_get_ms", "after_get_ms"))
+            require(all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in (at, before, after))
+                    and math.isclose(at + after, total, abs_tol=1e-6)
+                    and math.isclose(before + after, sample["tab_step_ms"][i], abs_tol=1e-6),
+                    "tab request timing")
+
+
+def check_tab_batches(report):
+    # Each tuple gives UTF-8 sizes of the initial state, twelve snapshots and twelve compact messages.
+    windows = {8: (1216, 14590, 546), 64: (8828, 105934, 546),
+               1000: (138827, 1665922, 546), 5000: (706828, 8481934, 546)}
+    folders = {8: (1216, 98815, 15184), 64: (8830, 190996, 15382),
+               1000: (138833, 1753984, 15820), 5000: (706834, 8569996, 15832)}
+    for key, sizes in (("window_mode", windows), ("folder_batch", folders)):
+        data = report[key]
+        hosts = {"chromium": "windows"}
+        extra = {}
+        if key == "folder_batch":
+            hosts["webkit"] = "linux"
+            extra["folder_size"] = 8
+        require(data["revision"] == report["machine"]["revision"]
+                and (data["pairs"], data["warmup_pairs"], data["updates_per_batch"]) == (6, 1, 12)
+                and set(data["engines"]) == set(hosts), "tab batch workload")
+        for name, host in hosts.items():
+            engine = data["engines"][name]
+            hashes = engine["html_sha256"]
+            require(engine["host"] == host and hashes["candidate"] == hashes["baseline"]
+                    and re.fullmatch(r"[0-9a-f]{64}", hashes["candidate"]), "shell identity")
+            for count, (initial, before, after) in sizes.items():
+                require(data["scenarios"][str(count)] == dict(tabs=count, changes=12, **extra),
+                        "tab batch counts")
+                case = engine["scenarios"][str(count)]
+                validate_pairs(case, ("batch_ms", "bytes"))
+                for row in case["warmup"] + case["samples"]:
+                    require(row["initial_bytes"] == initial
+                            and row["bytes"] == (before if row["variant"] == "baseline" else after),
+                            "tab message sizes")
+
+
+def check_scope_edits(report):
+    data = report["scope_edits"]
+    query = "finishes"
+    require(data["baseline"] == "6cd0fdaf200e712814ccf2c17ff3d5769af9c327"
+            and data["revision"] == report["machine"]["revision"]
+            and data["sizes"] == dict(bookmarks=5000, history=400)
+            and data["query"] == query and data["keys"] == [*query] + ["Backspace"] * 8
+            and (data["pairs"], data["warmup_pairs"]) == (6, 1), "search editing fixture")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        digests = engine["html_sha256"]
+        require(engine["host"] == host and digests["candidate"] != digests["baseline"]
+                and all(re.fullmatch(r"[0-9a-f]{64}", h) for h in digests.values()), "search shells")
+        for scope, size in data["sizes"].items():
+            case = engine["scenarios"][scope]
+            counts = [size, size, 11, 9, 5, 4, 4, 2, 1]
+            for row in case["warmup"] + case["samples"]:
+                times = row["input_ms"]
+                require(len(times) == 16 and all(math.isfinite(t) and t >= 0 for t in times)
+                        and row["result_counts"] == counts[1:] + counts[-2::-1]
+                        and math.isclose(sum(times[:8]), row["type_ms"])
+                        and math.isclose(sum(times[8:]), row["erase_ms"])
+                        and math.isclose(sum(times), row["combined_ms"]), "search edits")
+            validate_pairs(case, ("type_ms", "erase_ms", "combined_ms"),
+                           rounded=("type_ms", "erase_ms") if name == "webkit" else ())
+    return data["engines"]["chromium"]["scenarios"]["bookmarks"]
+
+
+def check_edit_claim(message, case):
+    intro = message.splitlines()[0]
+    a, b = (case["summary"][k]["combined_ms"] for k in ("baseline", "candidate"))
+    old, new = a["median"], b["median"]
+    require(all(word in intro for word in ("5,000 bookmarks", "Chromium", "0.33.0",
+            f"{old:.2f} → {new:.2f} ms", "typing", "erasing")), "search scope")
+    if "× faster" in intro:
+        require(a["min"] > b["max"] and f"**{old / new:.2f}× faster**" in intro, "search ratio")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1171,7 +1272,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -1201,6 +1302,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         bookmark_scope = check_bookmark_scope(report)
+    if version == "0.34.0":
+        check_memory_pair(report, idle=True)
+        edits = check_scope_edits(report)
+        check_tab_batches(report)
+        check_request_traces(report)
     if version == "0.27.0":
         check_launch_pair(report)
         check_navigation_pair(report)
@@ -1227,7 +1333,7 @@ def main():
         check_launch_pair(report, populated=True)
         check_startup_launch(report)
         tab_scope = check_tab_scope(report)
-    if version in ("0.31.0", "0.32.0", "0.33.0"):
+    if version in ("0.31.0", "0.32.0", "0.33.0", "0.34.0"):
         check_launch_pair(report)
         check_navigation_pair(report)
         check_launch_pair(report, populated=True)
@@ -1236,13 +1342,13 @@ def main():
         check_cache_trial(report)
         check_group_switch(report)
         check_omnibox_current(report)
-    if version in ("0.32.0", "0.33.0"):
+    if version in ("0.32.0", "0.33.0", "0.34.0"):
         check_backup_buffer(report)
         typing = check_typed_tabs(report)
-    if version == "0.33.0":
+    if version in ("0.33.0", "0.34.0"):
         check_recovery_plan(report)
         addresses = check_address_updates(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0"):
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -1351,6 +1457,8 @@ def main():
             check_typing_claims(message, typing)
         if version == "0.33.0":
             check_address_claims(message, addresses)
+        if version == "0.34.0":
+            check_edit_claim(message, edits)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

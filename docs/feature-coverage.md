@@ -15,7 +15,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Open a URL or search from the address bar | Route | Route | Route | Check domains, ports and encoded queries in [address handling](../src/library.rs). |
 | Search engine choice | Route | Route | Route | Choose a preset or [use a saved HTTPS shortcut by default](../bench/default_search.py). |
 | Local address suggestions | Partial | Partial | Partial | [Six distinct matches](../bench/omnibox.py). No synced suggestions. |
-| Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks, history and reading list](../bench/scoped_search.py) with `@`. No settings shortcuts. |
+| Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks, history and reading list](../bench/scoped_search.py) with `@`. [Open local panels](../bench/local_addresses.py) with `luma://`. |
 | Back, forward, reload and stop | Route | Route | Route | [Jump through tab history](../bench/page_history.py) or [verify an updated script](../src/smoke.rs) after a forced reload. |
 | Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
 | Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |
@@ -23,7 +23,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Zoom for a site | Route | Route | Route | Change zoom and revisit a host. Check default zoom separately. |
 | Full screen | Route | Route | Route | Check browser controls and embedded video exit independently. |
 | Save complete web page | Gap | Gap | Gap | Check offline resources and links after closing the tab. |
-| Share a page, selected text or a QR code | Gap | Gap | Gap | Check URL fragments and private fields before sharing. |
+| Share a page, selected text or a QR code | Partial | Partial | Partial | [Copy a cleaned address or show a QR code](../bench/share_page.py). No selection sharing. |
 | Page translation | Gap | Gap | Gap | Interface language and page translation are distinct. |
 | PDF viewing and annotations | Review | Review | Review | Check built-in viewer controls and saving across the three engines. |
 | Reader mode and read aloud | Gap | Gap | Gap | Test documents, text size and keyboard access. |
@@ -45,7 +45,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
 | New window | Gap | Gap | Gap | The current profile has a single writer. |
 | Restore after exit or crash | Partial | Partial | Partial | [Recovery](../src/session.rs) filters URLs and loads background tabs on demand. |
-| Sleep or discard inactive tabs | Partial | Partial | Partial | [Unload one or more background tabs](../bench/tabs.py) after confirmation. No automatic idle policy. |
+| Sleep or discard inactive tabs | Partial | Partial | Partial | [Unload background tabs](../bench/tabs.py) after confirmation. Windows also offers [optional idle pausing](../bench/idle_settings.py). |
 | Per-tab mute | Route | Gap | Route | Check reload and reactivation. Site-wide mute rules are separate. |
 | Global media controls and picture-in-picture | Review | Review | Review | Check playback controls and media keys on physical desktops. |
 | Guest browsing | Gap | Gap | Gap | Needs distinct temporary state and cleanup after crashes. |
@@ -75,7 +75,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | New-tab shortcuts and themes | Route | Route | Route | Check add, edit, remove, system theme and custom colors. |
 | Toolbar customization | Partial | Partial | Partial | [Search Settings](../bench/settings_search.py) to toggle Home and the bookmarks bar. No toolbar editor. |
 | Language preferences | Partial | Partial | Partial | English default, optional Spanish and Russian UI. Check page-language negotiation separately. |
-| Accessibility | Review | Review | Review | Test keyboard-only use, screen readers, high contrast and 200% scaling. |
+| Accessibility | Review | Review | Review | [Move focus](../bench/toolbar_focus.py) between controls and content. Test physical keyboards, screen readers, high contrast and 200% scaling. |
 | Reset and portable export | Gap | Gap | Gap | Confirm each affected category and preserve a recovery path. |
 
 ## Permissions, services and platform integration

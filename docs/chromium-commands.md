@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Selected rows include later changes through 0.33.0. See also [features outside this header](feature-coverage.md).
+Selected rows include later changes through 0.34.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 54 | 44 | 117 | 89 | 16 | 68 | 7 | 53 |
-| macOS | 54 | 35 | 128 | 87 | 16 | 68 | 7 | 53 |
-| Linux | 50 | 36 | 125 | 92 | 17 | 68 | 7 | 53 |
+| Windows | 56 | 47 | 115 | 86 | 16 | 68 | 7 | 53 |
+| macOS | 56 | 38 | 126 | 84 | 16 | 68 | 7 | 53 |
+| Linux | 52 | 39 | 123 | 89 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -193,7 +193,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [139](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L139 "IDC_SEND_TAB_TO_SELF") | Send this tab to another device | External | External | External | Requires a device-sharing service. |
 | [140](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L140 "IDC_FOCUS_THIS_TAB") | Focus this tab | Review | Review | Review | Focus semantics need verification. |
 | [141](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L141 "IDC_FAKE_PAGE_ACTION_FOR_DEBUG") | Simulate a page action for debugging | Internal | Internal | Internal | Developer fixture. |
-| [142](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L142 "IDC_QRCODE_GENERATOR") | Generate a QR code | Gap | Gap | Gap | — |
+| [142](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L142 "IDC_QRCODE_GENERATOR") | Generate a QR code | Partial | Partial | Partial | [Local QR preview][qr34] for the page without query or fragment. No image export. |
 | [143](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L143 "IDC_WINDOW_CLOSE_TABS_TO_RIGHT") | Close tabs to the right | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
 | [144](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L144 "IDC_WINDOW_CLOSE_OTHER_TABS") | Close all other tabs | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
 | [145](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L145 "IDC_NEW_TAB_TO_RIGHT") | Insert a tab on the right | Mapped | Mapped | Mapped | [Menu][tab-menu] · [Windows][tab-add-win] · [WebKit][tab-add-wk] · [Tests][tab-native-tests] New tabs follow the pinned group. |
@@ -204,7 +204,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | ---: | --- | --- | --- | --- | --- |
 | [146](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L146 "IDC_SAVE_AUTOFILL_ADDRESS") | Save an autofill address | Gap | Gap | Gap | No corresponding browser command. |
 | [147](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L147 "IDC_OFFERS_AND_REWARDS_FOR_PAGE") | Show offers and rewards | Gap | Gap | Gap | No corresponding browser command. |
-| [148](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L148 "IDC_SHARING_HUB") | Open sharing controls | Gap | Gap | Gap | No corresponding browser command. |
+| [148](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L148 "IDC_SHARING_HUB") | Open sharing controls | Partial | Partial | Partial | [Copy or share][share34] from the menu. No system share sheet. |
 | [149](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L149 "IDC_FILLED_CARD_INFORMATION") | View details for a filled card | Gap | Gap | Gap | No corresponding browser command. |
 | [150](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L150 "IDC_SHARING_HUB_SCREENSHOT") | Capture a screenshot for sharing | Gap | Gap | Gap | No corresponding browser command. |
 | [151](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L151 "IDC_VIRTUAL_CARD_ENROLL") | Enroll a virtual card | Gap | Gap | Gap | No corresponding browser command. |
@@ -252,15 +252,15 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [194](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L194 "IDC_ZOOM_PLUS") | Increase page zoom | Mapped | Mapped | Mapped | [Zoom][zoom] · [Windows][w-nav] · [WebKit][k-nav] |
 | [195](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L195 "IDC_ZOOM_NORMAL") | Reset page zoom | Mapped | Mapped | Mapped | [Zoom][zoom] · [Windows][w-nav] · [WebKit][k-nav] |
 | [196](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L196 "IDC_ZOOM_MINUS") | Decrease page zoom | Mapped | Mapped | Mapped | [Zoom][zoom] · [Windows][w-nav] · [WebKit][k-nav] |
-| [199](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L199 "IDC_FOCUS_TOOLBAR") | Focus the toolbar | Review | Review | Review | Platform focus traversal needs a keyboard test. |
+| [199](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L199 "IDC_FOCUS_TOOLBAR") | Focus the toolbar | Mapped | Mapped | Mapped | [First enabled toolbar control][focus34]. Shift+Alt+T or the Mac View menu. |
 | [200](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L200 "IDC_FOCUS_LOCATION") | Focus the address field | Mapped | Mapped | Mapped | [Address][address] · [Windows][w-keys] · [macOS][m-menu] · [Linux][l-keys] |
 | [201](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L201 "IDC_FOCUS_SEARCH") | Focus search | Partial | Review | Partial | [Windows][w-keys] · [Linux][l-keys] Ctrl+K and Ctrl+E focus the address bar. |
-| [202](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L202 "IDC_FOCUS_MENU_BAR") | Focus the menu bar | Review | Review | Review | Platform focus traversal needs a keyboard test. |
+| [202](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L202 "IDC_FOCUS_MENU_BAR") | Focus the menu bar | Partial | Partial | Partial | [Focus the Luma menu button][focus34] with F10 or the Mac View menu. No native menu-bar traversal. |
 | [203](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L203 "IDC_FOCUS_NEXT_PANE") | Focus the next pane | Review | Review | Review | Platform focus traversal needs a keyboard test. |
 | [204](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L204 "IDC_FOCUS_PREVIOUS_PANE") | Focus the previous pane | Review | Review | Review | Platform focus traversal needs a keyboard test. |
 | [205](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L205 "IDC_FOCUS_BOOKMARKS") | Focus the bookmarks bar | Review | Review | Review | Platform focus traversal needs a keyboard test. |
 | [206](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L206 "IDC_FOCUS_INACTIVE_POPUP_FOR_ACCESSIBILITY") | Focus an inactive popup with assistive technology | Review | Review | Review | Platform focus traversal needs a keyboard test. |
-| [207](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L207 "IDC_FOCUS_WEB_CONTENTS_PANE") | Focus the page pane | Review | Review | Review | Platform focus traversal needs a keyboard test. |
+| [207](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L207 "IDC_FOCUS_WEB_CONTENTS_PANE") | Focus the page pane | Mapped | Mapped | Mapped | [Return to page content][focus34] with Ctrl+F6 or the Mac View menu. On Home, focus the search box. |
 
 ## Browser tools and settings
 
@@ -742,3 +742,6 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [reading29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/reading_list.py
 [home32]: https://github.com/DontCallMeShurley/luma-browser/blob/efcbafb060a2fc2c8a487ee0d8a55dc42f246fce/bench/home_control.py
 [custom33]: https://github.com/DontCallMeShurley/luma-browser/blob/6cd0fdaf200e712814ccf2c17ff3d5769af9c327/bench/default_search.py
+[qr34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/src/page_qr.rs
+[share34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/bench/share_page.py
+[focus34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/bench/toolbar_focus.py

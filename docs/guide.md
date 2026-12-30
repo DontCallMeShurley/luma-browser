@@ -24,13 +24,16 @@ Middle-click a bookmark or history link to open a background tab. The page loads
 
 On Windows, **Settings → Prepare new tabs while typing** can create one empty web view for up to ten seconds. It uses extra memory and waits for submission before loading a page. This setting starts off.
 
-On supported Windows systems, **Settings → Reduce background memory** asks WebView2 to use less memory for hidden tabs. They stay open and scripts can keep running. Switching back may take longer. The setting starts off.
+On Windows, choose either **Reduce background memory** to keep pages running or **Pause inactive tabs** to pause timers and updates after five minutes in the background. Pausing skips pinned, loading and audible pages. Select a paused tab to resume it. WebView2 can decline to pause a page. Both settings start off.
 
 ## Everyday controls
+
+**Menu → Share page** removes the query and fragment. Review the remaining address before copying it or showing a QR code. The code is generated locally for addresses up to 512 bytes.
 
 | Action | Windows and Linux | macOS |
 | --- | --- | --- |
 | Focus address bar | Ctrl+L | ⌘L |
+| Focus toolbar / menu button / page | Shift+Alt+T / F10 / Ctrl+F6 | View → Focus Toolbar / Focus Menu Button / Focus Page |
 | Search open tabs | Ctrl+Shift+A | ⇧⌘A |
 | New tab / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
 | Move the current tab left or right | Ctrl+Shift+Page Up / Page Down | Window → Move Tab Left / Right |
@@ -47,7 +50,7 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 | Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
 | Print | Ctrl+P | ⌘P |
 
-Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
+Type `luma://` to pick a panel like Settings or History. Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
 
 In **Settings → Site search**, add a keyword such as `gh` with `https://github.com/search?q=%s`. Type `@gh rust` in either search box. Check the host and press Enter to send the query. The four built-in shortcuts stay local. Pick a shortcut in **Settings → Search engine** to make it the default. Check the host first. Switch defaults before editing it.
 
@@ -83,7 +86,7 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
-Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** asks for confirmation and loads only the first page until you select another tab. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
+Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** loads the first page. Check **Open in background** to stay on your current page. Other pages wait until you select them. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
 
 ## History
 
