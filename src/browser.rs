@@ -255,7 +255,7 @@ pub struct Browser {
     env: ICoreWebView2Environment,
     active: u64,
     seq: u64,
-    closed: Vec<String>,
+    closed: crate::recent::RecentTabs,
     db: Library,
     revision: Cell<u64>,
     history_revision: crate::shell::HistoryRevision,
@@ -298,7 +298,7 @@ impl Browser {
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
-            closed: Vec::new(),
+            closed: Default::default(),
             profile_notice: if loaded.recovered {
                 Some("Bookmarks and settings restored. The backup excludes history.")
             } else if !loaded.recovery_ready {
@@ -512,10 +512,7 @@ impl Browser {
     }
     fn save_visit(&self) -> bool {
         let saved = self.persist();
-        self.tell(crate::shell::LibraryUpdate::HistoryUpdated {
-            history_revision: self.history_revision.next(),
-            history: &self.db.history,
-        });
+        self.tell(self.history_revision.push(&self.db.history[0]));
         saved
     }
     unsafe fn sync(&self) {
@@ -679,12 +676,7 @@ impl Browser {
             return;
         }
         let t = self.tabs.remove(i);
-        if !t.url.is_empty() {
-            self.closed.push(t.url);
-            if self.closed.len() > 30 {
-                self.closed.remove(0);
-            }
-        }
+        self.closed.push(&t.url);
         if id == self.active {
             self.choose(self.tabs[i.min(self.tabs.len() - 1)].id, true)
         } else {
@@ -786,6 +778,9 @@ impl Browser {
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
+            }
+            "syncHistory" if self.ready => {
+                self.tell(self.history_revision.snapshot(&self.db.history));
             }
             "interfaceError" if self.testing => {
                 let line = m["line"].as_u64().unwrap_or_default();
@@ -1007,8 +1002,9 @@ impl Browser {
                     self.open_at(at, None)?;
                 }
             }
-            "reopen" => {
-                if let Some(s) = self.closed.pop() {
+            "recentTabs" => self.tell(self.closed.list(&m)),
+            "reopen" | "reopenRecent" => {
+                if let Some(s) = self.closed.reopen(&m) {
                     self.open(Some(s))?
                 }
             }
@@ -1043,11 +1039,8 @@ impl Browser {
                     if !removed.is_empty() {
                         for t in removed.into_iter().rev() {
                             self.find.end(t.id);
-                            if !t.url.is_empty() {
-                                self.closed.push(t.url);
-                            }
+                            self.closed.push(&t.url);
                         }
-                        self.closed.drain(..self.closed.len().saturating_sub(30));
                         if self.index(self.active).is_none() {
                             self.choose(id, true);
                         } else {
@@ -1555,11 +1548,11 @@ impl Browser {
                                 t.zoom = target;
                             }
                         }
-                        self.db.visit(t.link());
+                        let recorded = self.db.visit(t.link());
                         // Publish the completed row and restored zoom together,
                         // before synchronous profile I/O can delay the toolbar.
                         self.sync();
-                        let saved = self.save_visit();
+                        let saved = recorded && self.save_visit();
                         if let Some((step, url, history_urls)) = visit {
                             if !saved {
                                 return Err(

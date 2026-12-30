@@ -3,6 +3,7 @@ mod bookmarks;
 mod i18n;
 mod library;
 mod profile;
+mod recent;
 mod session;
 mod shell;
 mod smoke;

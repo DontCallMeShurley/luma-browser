@@ -169,7 +169,7 @@ struct App {
     tabs: Vec<Tab>,
     active: u64,
     seq: u64,
-    closed: Vec<String>,
+    closed: crate::recent::RecentTabs,
     test: bool,
     panel: Option<[i32; 4]>,
     previous: Option<Snapshot>,
@@ -188,7 +188,7 @@ impl App {
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
-            closed: Vec::new(),
+            closed: Default::default(),
             test,
             panel: None,
             previous: None,
@@ -241,10 +241,7 @@ impl App {
     }
     fn save_visit(&self) {
         self.persist();
-        tell(crate::shell::LibraryUpdate::HistoryUpdated {
-            history_revision: self.history_revision.next(),
-            history: &self.db.history,
-        });
+        tell(self.history_revision.push(&self.db.history[0]));
     }
     fn sync(&self) {
         self.sync_with(SyncMode::Full);
@@ -471,12 +468,7 @@ impl App {
             return;
         }
         let t = self.tabs.remove(i);
-        if !t.url.is_empty() {
-            self.closed.push(t.url);
-            if self.closed.len() > 30 {
-                self.closed.remove(0);
-            }
-        }
+        self.closed.push(&t.url);
         native("close", id, "");
         if id == self.active {
             self.select(self.tabs[i.min(self.tabs.len() - 1)].id)
@@ -514,8 +506,9 @@ impl App {
                     .take()
                     .unwrap_or_else(|| self.db.zoom(&tab.url));
                 native("zoom", id, &tab.zoom.to_string());
-                self.db.visit(tab.link());
-                self.save_visit();
+                if self.db.visit(tab.link()) {
+                    self.save_visit();
+                }
             }
         }
         self.sync();
@@ -548,6 +541,9 @@ impl App {
         match cmd {
             "ready" if !self.ready => return self.start(),
             "syncTabs" => return self.sync(),
+            "syncHistory" if self.ready => {
+                return tell(self.history_revision.snapshot(&self.db.history))
+            }
             "interfaceError" if self.test => {
                 eprintln!("Shell test error: {} at {}", m["message"], m["line"]);
                 native("finish", 0, "failed");
@@ -603,10 +599,12 @@ impl App {
                     self.open((!t.home).then(|| t.url.clone()));
                 }
             }
-            "reopen" => {
-                if let Some(s) = self.closed.pop() {
+            "recentTabs" => return tell(self.closed.list(&m)),
+            "reopen" | "reopenRecent" => {
+                if let Some(s) = self.closed.reopen(&m) {
                     self.open(Some(s))
                 }
+                return;
             }
             "closeOthers" | "closeRight" => {
                 if let Ok(ids) = serde_json::from_value::<Vec<u64>>(m["targets"].clone()) {
@@ -620,11 +618,8 @@ impl App {
                     if !removed.is_empty() {
                         for t in removed.into_iter().rev() {
                             native("close", t.id, "");
-                            if !t.url.is_empty() {
-                                self.closed.push(t.url);
-                            }
+                            self.closed.push(&t.url);
                         }
-                        self.closed.drain(..self.closed.len().saturating_sub(30));
                         if self.index(self.active).is_none() {
                             self.select(id);
                         }
@@ -843,7 +838,11 @@ impl App {
                     self.session_file = SessionFile::NeedsWrite;
                 }
                 self.db.history.retain(|t| !clear && t.url != url);
-                self.closed.retain(|u| !clear && u != url);
+                if clear {
+                    self.closed.clear();
+                } else {
+                    self.closed.retain(|u| u != url);
+                }
                 for t in &mut self.tabs {
                     if clear || t.url == url {
                         t.resumable = false;
@@ -1114,6 +1113,77 @@ mod tests {
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
     }
 
+    fn recent_list(app: &mut App) -> Value {
+        let sent = messages(|| app.command(json!({"cmd":"recentTabs"})));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["kind"], "recentTabs");
+        sent.into_iter().next().unwrap()
+    }
+
+    #[test]
+    fn recent_tabs_echo_only_safe_request_ids_without_changing_the_list() {
+        let mut app = background_tabs();
+        let list = recent_list(&mut app);
+        for id in [1, (1u64 << 53) - 1] {
+            let mut reply = list.clone();
+            reply["requestId"] = json!(id);
+            let sent = messages(|| app.command(json!({"cmd":"recentTabs","requestId":id})));
+            assert_eq!(sent, vec![reply]);
+        }
+        for id in [json!(0), json!(1u64 << 53), json!("1")] {
+            let sent = messages(|| app.command(json!({"cmd":"recentTabs","requestId":id})));
+            assert_eq!(sent, vec![list.clone()]);
+        }
+    }
+
+    #[test]
+    fn recent_tabs_reopen_only_the_chosen_entry_and_keep_shortcut_order() {
+        let mut app = background_tabs();
+        let even = "https://example.org/0";
+        let odd = "https://example.org/1";
+        app.command(json!({"cmd":"close","id":2}));
+        app.command(json!({"cmd":"closeRight","id":3,"targets":[4,5]}));
+        let list = recent_list(&mut app);
+        assert_eq!(list["urls"], json!([even, odd, even]));
+        assert_eq!(list, recent_list(&mut app));
+        let choice = json!({"cmd":"reopenRecent","revision":list["revision"],"index":1,
+                            "url":"https://ignored.invalid/"});
+        app.command(choice.clone());
+        assert_eq!(app.active, 6);
+        assert_eq!(app.current().url, odd);
+        assert!(app.current().loaded);
+        assert!(messages(|| app.command(choice)).is_empty());
+        assert_eq!(app.tabs.len(), 3);
+        assert_eq!(recent_list(&mut app)["urls"], json!([even, even]));
+        app.command(json!({"cmd":"reopen"}));
+        assert_eq!(app.active, 7);
+        assert_eq!(app.current().url, even);
+        assert_eq!(recent_list(&mut app)["urls"], json!([even]));
+    }
+
+    #[test]
+    fn history_commands_discard_all_closed_copies_and_invalidate_choices() {
+        let dir = crate::profile::tests::Temp::new();
+        let mut app = background_tabs();
+        app.dir = dir.0.clone();
+        let remove = "https://example.org/1";
+        let keep = "https://example.org/0";
+        for url in [remove, keep, remove] {
+            app.closed.push(url);
+        }
+        let old = recent_list(&mut app);
+        app.command(json!({"cmd":"forget","url":remove}));
+        let updated = recent_list(&mut app);
+        assert_eq!(updated["urls"], json!([keep]));
+        app.command(json!({"cmd":"reopenRecent","revision":old["revision"],"index":0}));
+        assert_eq!(recent_list(&mut app), updated);
+        app.command(json!({"cmd":"clearHistory"}));
+        let cleared = recent_list(&mut app);
+        assert_eq!(cleared["urls"], json!([]));
+        assert_ne!(cleared["revision"], updated["revision"]);
+        assert_eq!(app.tabs.len(), 5);
+    }
+
     #[test]
     fn partial_removal_retries_an_unreadable_session_without_opening_it() {
         let d = crate::profile::tests::Temp::new();
@@ -1184,7 +1254,10 @@ mod tests {
         app.dir = dir.0.clone();
         let address = |n: u64| format!("https://example.org/{n}");
         app.db.history = (0..=2).map(|n| Link::new("Test", &address(n))).collect();
-        app.closed = vec![address(0), address(1), address(2)];
+        for i in 0..=2 {
+            app.closed.push(&address(i));
+        }
+        let closed = recent_list(&mut app);
         app.previous = Some(Snapshot {
             clean: false,
             active: Some(1),
@@ -1196,10 +1269,20 @@ mod tests {
         app.db.visit(Link::new("New visit", &address(3)));
         let visit = messages(|| app.save_visit());
         assert_eq!(visit[0]["historyRevision"], 2);
+        assert_eq!(visit[0]["kind"], "historyPush");
+        assert_eq!(visit[0]["visit"]["url"], address(3));
+        assert!(visit[0].get("history").is_none());
+        app.ready = true;
+        let full = messages(|| app.command(json!({"cmd":"syncHistory"})));
+        assert_eq!(full.len(), 1);
+        assert_eq!(
+            full[0],
+            json!({"kind":"historyUpdated","historyRevision":2,"history":app.db.history})
+        );
         let remove = |revision| json!({"cmd":"removeHistoryMatches", "historyRevision":revision, "indices":[1,3]});
         app.command(remove(1));
         assert_eq!(app.db.history.len(), 4);
-        assert_eq!(app.closed.len(), 3);
+        assert_eq!(recent_list(&mut app), closed);
         assert_eq!(app.previous.as_ref().unwrap().urls.len(), 3);
         assert!(app.tabs.iter().all(|t| t.resumable));
         let revision = app.history_revision.current();
@@ -1218,7 +1301,9 @@ mod tests {
             .tabs
             .iter()
             .all(|t| t.loaded && (t.resumable == (t.url == address(1)))));
-        assert_eq!(app.closed, vec![address(1)]);
+        let remaining = recent_list(&mut app);
+        assert_eq!(remaining["urls"], json!([address(1)]));
+        assert_ne!(remaining["revision"], closed["revision"]);
         let recovery = app.previous.as_ref().unwrap();
         assert_eq!(recovery.urls, vec![address(1)]);
         assert_eq!(recovery.pinned, 1);

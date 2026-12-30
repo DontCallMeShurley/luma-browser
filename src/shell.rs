@@ -49,6 +49,20 @@ impl HistoryRevision {
     pub fn current(&self) -> u64 {
         self.0.get()
     }
+
+    pub fn snapshot<'a>(&self, history: &'a [crate::library::Link]) -> LibraryUpdate<'a> {
+        LibraryUpdate::HistoryUpdated {
+            history_revision: self.current(),
+            history,
+        }
+    }
+
+    pub fn push<'a>(&self, visit: &'a crate::library::Link) -> LibraryUpdate<'a> {
+        LibraryUpdate::HistoryPush {
+            history_revision: self.next(),
+            visit,
+        }
+    }
 }
 
 /// Borrow large collections for both native hosts. The revision identifies
@@ -61,6 +75,11 @@ pub enum LibraryUpdate<'a> {
         #[serde(rename = "historyRevision")]
         history_revision: u64,
         data: &'a crate::library::Library,
+    },
+    HistoryPush {
+        #[serde(rename = "historyRevision")]
+        history_revision: u64,
+        visit: &'a crate::library::Link,
     },
     HistoryUpdated {
         #[serde(rename = "historyRevision")]
@@ -169,16 +188,17 @@ mod tests {
             history_revision: history.next(),
             data: &db,
         };
-        let visit = LibraryUpdate::HistoryUpdated {
-            history_revision: history.next(),
-            history: &db.history,
-        };
+        let visit = history.push(&db.history[0]);
         assert_eq!(
             serde_json::to_value(snapshot).unwrap(),
             json!({"kind":"library","revision":42,"historyRevision":1,"data":db})
         );
         assert_eq!(
             serde_json::to_value(visit).unwrap(),
+            json!({"kind":"historyPush","historyRevision":2,"visit":db.history[0]})
+        );
+        assert_eq!(
+            serde_json::to_value(history.snapshot(&db.history)).unwrap(),
             json!({"kind":"historyUpdated","historyRevision":2,"history":db.history})
         );
     }

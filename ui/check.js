@@ -305,6 +305,21 @@ async function checkUnloadBackground(wait, url) {
   for (const id of opened) send("close", { id });
   await wait("restore tabs after background unload", () => state.active === original &&
     state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
+  action("menu");
+  $("#panel [data-action=recentTabs]").click();
+  await wait("list three recently closed copies", () => !$("#recentRows").hasAttribute("aria-busy") &&
+    [0, 1, 2].every(i => $("#recentRows").children[i]?.title === url));
+  const filter = $("#recentFilter");
+  filter.value = new URL(url).host;
+  filter.dispatchEvent(new Event("input"));
+  $("#recentRows").children[1].click();
+  await wait("reopen a selected closed copy", () => !panel && state.tabs.length === before.length + 1 &&
+    current().url === url && !current().busy && current().title === "Luma First" && !before.includes(state.active));
+  const reopened = state.active;
+  send("select", { id: original });
+  send("close", { id: reopened });
+  await wait("return after reopening", () => state.active === original &&
+    state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
 }
 async function checkUnloadTab(wait, url) {
   const original = state.active, count = state.tabs.length;
@@ -639,6 +654,10 @@ async function check(url, online) {
     await checkSession("fresh session", 1, true);
     send("clearHistory");
     await wait("history cleared", () => !db.history.length);
+    action("recentTabs");
+    await wait("clear recently closed tabs with history", () =>
+      $("#recentStatus")?.textContent === "No recently closed tabs" && !$("#recentRows").childElementCount);
+    hide();
     await checkSession("no stale tabs after clear", 1, false);
     go(url + "second");
     await wait("store again after subsequent visit", () => db.history[0]?.url === url + "second");

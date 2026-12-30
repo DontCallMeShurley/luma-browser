@@ -137,13 +137,15 @@ impl Library {
     pub fn save(&self, dir: &Path) -> std::io::Result<()> {
         crate::profile::save(dir, self)
     }
-    pub fn visit(&mut self, link: Link) {
+    /// Only accepted visits may be sent as incremental shell updates.
+    pub fn visit(&mut self, link: Link) -> bool {
         if link.url.len() > 4096 || safe_url(&link.url).is_none() {
-            return;
+            return false;
         }
         self.history.retain(|l| l.url != link.url);
         self.history.insert(0, link);
         self.history.truncate(400);
+        true
     }
 }
 pub fn host_name(raw: &str) -> Option<String> {
@@ -266,9 +268,16 @@ mod tests {
     fn bounded_history() {
         let mut db = Library::default();
         for i in 0..420 {
-            db.visit(Link::new("Test", &format!("https://example.org/{i}")))
+            assert!(db.visit(Link::new("Test", &format!("https://example.org/{i}"))));
         }
         db.visit(Link::new("New title", "https://example.org/400"));
+        assert_eq!(db.history.len(), 400);
+        assert_eq!(db.history[0].title, "New title");
+        assert!(!db.visit(Link::new("Rejected", "file:///private")));
+        assert!(!db.visit(Link::new(
+            "Long",
+            &format!("https://example.org/{}", "a".repeat(4096))
+        )));
         assert_eq!(db.history.len(), 400);
         assert_eq!(db.history[0].title, "New title");
     }

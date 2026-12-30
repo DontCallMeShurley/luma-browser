@@ -750,6 +750,10 @@ function bounds() {
 new ResizeObserver(bounds).observe(pop);
 function hide() {
   clearScope();
+  if (panel === "recentTabs") {
+    $("#recentFilter").value = "";
+    $("#recentRows").replaceChildren();
+  }
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
@@ -776,7 +780,7 @@ function notify(s) {
 }
 function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   clearScope();
-  if (panel === "find" && type !== "find") hide();
+  if ((panel === "find" && type !== "find") || panel === "recentTabs") hide();
   panel = type;
   pop.hidden = false;
   pop.style.width = width + "px";
@@ -794,8 +798,11 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   pop.style.top = space + "px";
   bounds();
 }
-const heading = (title) =>
-  `<h3>${esc(title)}<button class="icon" title="${esc(tr("Close"))}" data-action="hide">${icon("cross")}</button></h3>`;
+const heading = (title, recent = false) =>
+  '<h3>' + esc(title) +
+  (recent ? '<button class="recentLink" data-action="recentTabs" aria-haspopup="dialog">' +
+    icon("history") + '<span class="ellipsis">' + esc(tr("Recently closed tabs")) + '</span></button>' : "") +
+  '<button class="icon" title="' + esc(tr("Close")) + '" data-action="hide">' + icon("cross") + '</button></h3>';
 const item = (pic, text, cmd, hot = "", extra = "") =>
   `<button class="row" data-action="${cmd}" ${extra}>${icon(pic)}<span>${esc(text)}</span><kbd>${esc(hot)}</kbd></button>`;
 document.addEventListener("contextmenu", (e) => {
@@ -834,6 +841,7 @@ function menu() {
         "Ctrl+Shift+T",
         state.reopen ? "" : "disabled",
       ) +
+      item("tabs", tr("Recently closed tabs"), "recentTabs", "", 'aria-haspopup="dialog"') +
       "<hr>" +
       item("external", tr("Open in Chrome"), "openChrome") +
       item("key", tr("Passwords and import"), "vault") +
@@ -852,6 +860,101 @@ function menu() {
       item("cross", tr("Exit"), "closeWindow", "Alt+F4"),
     { width: 344 },
   );
+}
+// Only counters outlive the popover. Late replies cannot repopulate a
+// dismissed list, even if it was reopened before the reply arrived.
+let recentRequest = 0, latestRecentRevision = 0;
+function requestRecentTabs(reset = false) {
+  const rows = $("#recentRows");
+  if (reset && rows.childElementCount) {
+    if (rows.contains(document.activeElement)) $("#recentFilter").focus();
+    rows.replaceChildren();
+    delete rows.dataset.revision;
+    $("#recentStatus").textContent = tr("Loading…");
+  }
+  rows.setAttribute("aria-busy", "true");
+  send("recentTabs", {requestId: ++recentRequest});
+}
+function filterRecentTabs() {
+  const rows = $("#recentRows"), term = $("#recentFilter").value.trim().toLowerCase();
+  let matches = 0;
+  for (const row of rows.children) {
+    row.hidden = !row.title.toLowerCase().includes(term);
+    if (!row.hidden) matches++;
+  }
+  rows.scrollTop = 0;
+  $("#recentStatus").textContent = matches ? "" : rows.childElementCount ? tr("No matches") :
+    rows.dataset.revision ? tr("No recently closed tabs") : tr("Loading…");
+  bounds();
+}
+function receiveRecentTabs({requestId, revision, urls}) {
+  if (panel !== "recentTabs" || requestId !== recentRequest ||
+      !Number.isSafeInteger(revision) || revision < 1 || revision < latestRecentRevision ||
+      !Array.isArray(urls) || urls.length > 30) return;
+  const rows = $("#recentRows");
+  if (!rows.hasAttribute("aria-busy")) return;
+  const hosts = [];
+  for (const url of urls) {
+    if (typeof url !== "string" || !/^https?:\/\//i.test(url) || /[\x00-\x1f\x7f]/.test(url)) return;
+    try {
+      const parsed = new URL(url);
+      if (!parsed.hostname || parsed.username || parsed.password) return;
+      hosts.push(parsed.host);
+    } catch { return; }
+  }
+  latestRecentRevision = revision;
+  rows.removeAttribute("aria-busy");
+  if (+rows.dataset.revision === revision) return;
+  if (rows.contains(document.activeElement)) $("#recentFilter").focus();
+  rows.dataset.revision = revision;
+  rows.innerHTML = urls.map((url, i) =>
+    `<button class="row" data-recent-index="${i}" title="${esc(url)}"><b>${i + 1}</b>` +
+    `<span class="ellipsis" dir="ltr">${esc(hosts[i])}<small>${esc(url)}</small></span></button>`
+  ).join("");
+  filterRecentTabs();
+}
+function showRecentTabs(fromTabs) {
+  const title = tr("Recently closed tabs"), search = esc(tr("Search closed tabs"));
+  show("recentTabs", `<div id="recentTabs" role="dialog" aria-label="${esc(title)}">` + heading(title) +
+    `<input class="input" id="recentFilter" type="search" autocomplete="off" spellcheck="false" ` +
+    `aria-controls="recentRows" aria-label="${search}" placeholder="${search}">` +
+    `<p id="recentStatus" role="status">${esc(tr("Loading…"))}</p><div id="recentRows"></div></div>`,
+    fromTabs ? {top:40, left:7, width:410} : {width:410});
+  const field = $("#recentFilter"), rows = $("#recentRows");
+  field.oninput = filterRecentTabs;
+  rows.onclick = e => {
+    const row = e.target.closest("[data-recent-index]");
+    if (!row?.isConnected || row.hidden || rows.hasAttribute("aria-busy")) return;
+    const revision = +rows.dataset.revision, index = +row.dataset.recentIndex;
+    if (revision !== latestRecentRevision || rows.children[index] !== row) return;
+    hide();
+    send("reopenRecent", {revision, index});
+  };
+  $("#recentTabs").onkeydown = e => {
+    if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+      $(fromTabs ? "#tabmenu" : "#menu").focus();
+      return;
+    }
+    if (e.target !== field && !rows.contains(e.target)) return;
+    if (e.key === "Enter" && e.target === field) {
+      e.preventDefault();
+      rows.querySelector("button:not([hidden])")?.click();
+      return;
+    }
+    const down = e.key === "ArrowDown";
+    if (!down && e.key !== "ArrowUp" && (e.target === field || !["Home","End"].includes(e.key))) return;
+    e.preventDefault();
+    const items = [...rows.children].filter(row => !row.hidden);
+    const index = e.target === field ? (down ? 0 : items.length - 1) :
+      e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : items.indexOf(e.target) + (down ? 1 : -1);
+    (items[index] || field).focus();
+  };
+  field.focus();
+  requestRecentTabs();
 }
 function historyFilters() {
   return `<div class="historyFilters">
@@ -920,7 +1023,7 @@ function historyDates(days) {
 // or asks for another batch. Deletion always uses the original entry order.
 const historyBatch = 32;
 function showHistory(old) {
-  show("history", heading(tr("History")) +
+  show("history", heading(tr("History"), true) +
     `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}" aria-controls="rows">` +
     historyFilters() +
     `<div class="historyView"><button id="groupHistory" aria-pressed="false" aria-controls="rows">${icon("globe")}${esc(tr("Group by site"))}</button>` +
@@ -1131,7 +1234,7 @@ function list(which, reuse = false) {
       folderMark + esc(tr("Folders")) + '</button>' : "") + '</div>' : "";
   if (!reuse) show(
     which,
-    heading(title) + tools +
+    heading(title, tabs) + tools +
       `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tabs ? title : tr("Search"))}" aria-controls="rows">` +
       '<div id="rows"></div>' +
       (tabs ? '<button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>' + esc(tr("Show more tabs")) + '</button>' : "") +
@@ -1851,6 +1954,7 @@ function action(cmd, id) {
     hide();
     return;
   }
+  if (cmd === "recentTabs") return showRecentTabs(panel === "tabs");
   hide();
   switch (cmd) {
     case "hide":
@@ -2509,6 +2613,9 @@ function validSelection(m) {
   return tab?.id === m.active && !tab.sleeping && m.home === (tab.url === "");
 }
 function receive(m) {
+  if (m.kind === "recentTabs") return receiveRecentTabs(m);
+  if (panel === "recentTabs" && ["state", "selection", "library", "historyUpdated", "historyPush"].includes(m.kind))
+    requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
@@ -2552,9 +2659,25 @@ function receive(m) {
     refresh(selection);
     if (scopeView) refreshSuggestions("state");
   }
-  if (m.kind === "historyUpdated") {
-    historyRevision = m.historyRevision;
-    db.history = m.history;
+  if (m.kind === "historyPush" || m.kind === "historyUpdated") {
+    const next = m.historyRevision;
+    if (Number.isSafeInteger(next) && next <= historyRevision) return;
+    if (m.kind === "historyPush") {
+      const visit = m.visit;
+      if (!hasLibrary || !Number.isSafeInteger(next) || next !== historyRevision + 1 ||
+          !Array.isArray(db.history) || typeof visit?.url !== "string" || !visit.url ||
+          typeof visit.title !== "string" || !Number.isFinite(visit.time)) return send("syncHistory");
+      // Match Library::visit, including duplicate URLs in imported history.
+      const rows = [visit];
+      for (const row of db.history) {
+        if (row.url !== visit.url) rows.push(row);
+        if (rows.length === 400) break;
+      }
+      db.history = rows;
+    } else {
+      db.history = m.history;
+    }
+    historyRevision = next;
     refreshSuggestions("history");
     if (panel === "history") refreshHistory();
     if (panel === "profile") $("#panel [data-action=history] kbd").textContent = String(db.history.length);
