@@ -68,6 +68,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
     let name = if ctrl && !alt {
         match key {
             0x54 if shift => "reopen",
+            0x41 if shift => "tabs",
             0x54 => "new",
             0x57 | 0x73 => "close",
             0x4c | 0x4b | 0x45 => "address",
@@ -390,6 +391,17 @@ mod test {
             assert!(key_command(key, false, true, false).is_none());
             assert!(key_command(key, true, true, true).is_none());
         }
+    }
+
+    #[test]
+    fn search_tabs_keeps_select_all_and_altgr_available() {
+        assert_eq!(
+            key_command(0x41, true, true, false),
+            Some(json!({"cmd":"tabs"}))
+        );
+        assert!(key_command(0x41, true, false, false).is_none());
+        assert!(key_command(0x41, false, true, false).is_none());
+        assert!(key_command(0x41, true, true, true).is_none());
     }
 
     #[test]

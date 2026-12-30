@@ -808,6 +808,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
     if (mods == GDK_CONTROL_MASK) {
         switch (key) {
         case GDK_KEY_t: cmd = shift ? "reopen" : "new"; break;
+        case GDK_KEY_a: if (shift) cmd = "tabs"; break;
         case GDK_KEY_w: case GDK_KEY_F4: cmd = "close"; break;
         case GDK_KEY_l: case GDK_KEY_k: case GDK_KEY_e: cmd = "address"; break;
         case GDK_KEY_r: cmd = "reload"; break;

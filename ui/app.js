@@ -40,6 +40,14 @@ for (const el of $$("#links [data-go], #theme, #allstars")) {
   const key = node.textContent;
   labels.push(() => { node.textContent = tr(key); });
 }
+function tabSearchHint() {
+  const button = $("#tabmenu");
+  const keys = isMac ? "⇧⌘A" : "Ctrl+Shift+A";
+  button.title = tr("Search tabs") + " (" + keys + ")";
+  button.setAttribute("aria-keyshortcuts", isMac ? "Meta+Shift+A" : "Control+Shift+A");
+}
+tabSearchHint();
+labels.push(tabSearchHint);
 function setLocale(message) {
   locale = message.locale;
   translations = Object.assign(Object.create(null), message.labels);

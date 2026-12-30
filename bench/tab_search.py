@@ -93,7 +93,21 @@ def exercise(page):
     assert commands(page) == [{"cmd": "select", "id": 11842}]
     expect(field).to_have_count(0)
 
-    page.locator("#tabmenu").click()
+    # The native accelerator sends the same command from the address bar and page.
+    mac = page.evaluate('document.documentElement.dataset.platform === "macos"')
+    menu = page.locator("#tabmenu")
+    expect(menu).to_have_attribute("aria-keyshortcuts", ("Meta" if mac else "Control") + "+Shift+A")
+    expect(menu).to_have_attribute("title", "Search tabs (" + ("⇧⌘A" if mac else "Ctrl+Shift+A") + ")")
+    page.locator("#address").focus()
+    for opened in (True, False, True):
+        page.evaluate("deliver({kind:'action',cmd:'tabs'})")
+        if opened:
+            expect(field).to_be_focused()
+        else:
+            expect(field).to_have_count(0)
+    press("Escape")
+    expect(field).to_have_count(0)
+    page.evaluate("deliver({kind:'action',cmd:'tabs'})")
     field.fill("absent term")
     count(0)
     press("Enter")
