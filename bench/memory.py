@@ -370,7 +370,7 @@ def sample_draft(seq, root, children):
                 working_set_bytes=resident, processes=len(tree))
 
 
-def measure(seq, root, folder, children, *, typing=None, reader=None):
+def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
@@ -389,6 +389,9 @@ def measure(seq, root, folder, children, *, typing=None, reader=None):
             if seq.luma:
                 name = "released" if stage == "after" else stage
                 wait(name, lambda: seq.checkpoint(profile, name), "native checkpoint")
+                if wake and stage == "one":
+                    wait("one", lambda: seq.checkpoint(profile, "queued"), "seven sleeping tabs")
+                    result["queued_ids"] = seq.ids.copy()
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
             result[stage] = snapshots(root, engine, children, reader)
         seq.release[stage].set()
@@ -411,7 +414,9 @@ def measure(seq, root, folder, children, *, typing=None, reader=None):
     return result
 
 
-def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None, wake=False):
+    if type(wake) is not bool or (wake and next_view is None):
+        raise ValueError("Wake timing requires the paired Luma next-view workload")
     if next_view is not None and (type(next_view) is not bool or browser != "luma" or
                                   reduce_background or switch_test or idle or typing is not None):
         raise ValueError("Next-view comparison requires the ordinary Luma memory workload")
@@ -431,7 +436,9 @@ def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, id
         flags.append("--benchmark-memory-low")
     if idle:
         flags.append("--benchmark-memory-idle")
-    if next_view:
+    if wake:
+        flags.append("--benchmark-wake-warm" if next_view else "--benchmark-wake")
+    elif next_view:
         flags.append("--benchmark-next-view")
     return flags
 
@@ -490,11 +497,13 @@ def typed_tab_times(profile, ids, mode):
     return result
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None, wake=False):
     flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
-                       next_view=next_view)
+                       next_view=next_view, wake=wake)
     ordinary = typing is None and not switch_test and not reduce_background and next_view is None
-    reader = windows_memory.reader() if ordinary else None
+    reader = windows_memory.reader() if ordinary or wake else None
+    if wake:
+        require(reader is not None, "The wake comparison requires private working set counters")
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser, switch_test, measure_pages=ordinary)
@@ -517,7 +526,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
             root = psutil.Process(process.pid)
             Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
-                result = measure(seq, root, folder, children, typing=typing, reader=reader)
+                result = measure(seq, root, folder, children, typing=typing, reader=reader, wake=wake)
                 try:
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"

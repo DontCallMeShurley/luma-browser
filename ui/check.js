@@ -4,7 +4,7 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
-let warmSelection = 0, wakingTab = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
+let warmSelection = 0, wakingTab = 0, spareWake = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
 
 function receiveCheck(m) {
   if ((m.kind === "state" || m.kind === "tabInserted") && opening && state.tabs.length === opening.size && !opening.first)
@@ -27,6 +27,7 @@ function receiveCheck(m) {
   if (m.kind === "memoryTargets") memoryTargets = m.targets;
   if (m.kind === "idleState") idleState = m.tabs;
   if (m.kind === "preparation") blankStatus = m;
+  if (m.kind === "wakeSpare") spareWake = m.id;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
   if (m.kind === "captured") captured = m.ok;
@@ -496,12 +497,13 @@ async function checkBackgroundLink(wait, origin) {
     await wait("no added Windows page controller before selection", () =>
       sessionStatus?.views === count && unvisited());
   }
-  wakingTab = 0;
+  wakingTab = spareWake = 0;
   send("select", {id:added});
   await wait("activate only the selected sleeping row", () => wakingTab === added);
   await wait("load a background link on selection", () =>
     state.active === added && !current().busy && !current().sleeping && current().title === "Luma First" &&
     current().url === url && db.history[0]?.url === url);
+  if (spareWake) throw Error("Used a spare while disabled");
   send("select", {id});
   await wait("reselect original after background link", () => state.active === id);
   send("close", {id:added});
@@ -611,20 +613,43 @@ async function checkNextView(wait, url) {
   send("close", {id:fresh.reserved});
   await wait("return from newly prepared Home", () => state.active === original && !state.home);
   if ((await status("release reservation on close", true)).pending) throw Error("Retained closed tab");
+  const queued = url + "spare-wake";
+  send("openBackground", {id:original, url:queued});
+  await wait("queue a link without loading it", () => state.active === original &&
+    state.tabs.length === count + 1 && state.tabs.at(-1).url === queued && state.tabs.at(-1).sleeping);
+  const sleeper = state.tabs.at(-1).id;
   send("open", {url});
   await wait("navigate with preparation enabled", () => current().url === url &&
-    current().title === "Luma First" && !current().busy && state.tabs.length === count + 1);
+    current().title === "Luma First" && !current().busy && state.tabs.length === count + 2);
   const first = state.active, armed = await status("prepare just one more view", true);
   if (armed.source !== "next" || !armed.pending || armed.reserved !== first + 1) throw Error("New reservation");
   send("open", {url:url + "second"});
   await wait("open the reserved tab without a duplicate", () => state.active === armed.reserved &&
-    state.tabs.length === count + 2 && current().url === url + "second" &&
+    state.tabs.length === count + 3 && current().url === url + "second" &&
     current().title === "Luma Second" && !current().busy);
+  blankStatus = sessionStatus = null;
+  send("testSession");
+  await wait("complete a spare before manual selection", () => {
+    if (blankStatus?.ready && blankStatus.source === "next" &&
+        blankStatus.reserved === armed.reserved + 1 && sessionStatus?.views === count + 2) return true;
+    send("testPreparation");
+    return false;
+  });
+  if (!state.tabs.find(t => t.id === sleeper)?.sleeping || db.history.some(link => link.url === queued))
+    throw Error("Loaded a queued page before selection");
+  wakingTab = spareWake = 0;
+  const row = tabNodes.get(sleeper);
+  row.focus();
+  row.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}));
+  await wait("reuse a completed spare when selecting a sleeping tab", () =>
+    spareWake === sleeper && wakingTab === sleeper && state.active === sleeper && !current().busy &&
+    !current().sleeping && current().title === "Luma First" && current().url === queued &&
+    db.history[0]?.url === queued && state.tabs.length === count + 3);
   await toggle(false);
   const off = await status("disable next views", false);
   if (off.pending || off.reserved || off.source) throw Error("Kept spare after disabling");
   send("select", {id:original});
-  for (const id of [first, armed.reserved]) send("close", {id});
+  for (const id of [first, armed.reserved, sleeper]) send("close", {id});
   await wait("restore original after preparation", () => state.active === original && state.tabs.length === count);
 }
 async function checkWindowSize(wait, home) {

@@ -656,6 +656,18 @@ impl Reservation {
             && !tab.url.is_empty()
     }
 
+    // Only explicit selection becomes Activate. A Home tab has already
+    // consumed its own ID, so its reservation can never be the next spare.
+    fn for_wake(self, db: &Library, mode: SyncMode, tab: &Tab, seq: u64) -> bool {
+        db.prepare_next_view
+            && matches!(mode, SyncMode::Activate { id, .. } if id == tab.id)
+            && matches!(self, Self::Next(id) if seq.checked_add(1) == Some(id))
+            && tab.id <= seq
+            && tab.suspended()
+            && tab.pending_controller.is_none()
+            && !tab.url.is_empty()
+    }
+
     // A new Home tab inherits only its own blank until Enter. A fresh
     // navigation in the same active web view may keep the next spare.
     fn keep(self, tab: &Tab, inserted: bool, active: u64, seq: u64) -> bool {
@@ -734,6 +746,42 @@ fn next_view_reservations_distinguish_new_tabs_from_selection_and_restore() {
 }
 
 #[test]
+fn selecting_a_sleeper_can_use_only_the_unused_next_reservation() {
+    let mut db = Library::default();
+    let mut tab = Tab::opening(4, Some("https://example.org/".into())).unwrap();
+    let slot = Reservation::Next(8);
+    let wake = Some((2, tab.id));
+    let select = SyncMode::Selection.for_target(tab.home, false, tab.busy, wake);
+    assert!(!slot.for_wake(&db, select, &tab, 7));
+    db.prepare_next_view = true;
+    db.prepare_new_tabs = true;
+    assert!(slot.for_wake(&db, select, &tab, 7));
+    assert!(!Reservation::Typing(8).for_wake(&db, select, &tab, 7));
+    assert!(!Reservation::Next(7).for_wake(&db, select, &tab, 7));
+    assert!(!slot.for_wake(&db, select, &tab, 8));
+    assert!(!slot.for_wake(&db, select, &tab, 6));
+    assert!(!slot.for_wake(&db, select, &tab, u64::MAX));
+    for mode in [
+        SyncMode::Full,
+        SyncMode::Remove { index: 2, id: 5 },
+        SyncMode::Append {
+            index: 2,
+            background: true,
+        },
+        SyncMode::Insert(2),
+    ] {
+        assert!(!slot.for_wake(&db, mode.for_target(false, false, false, wake), &tab, 7));
+    }
+    let same = SyncMode::Selection.for_target(false, false, false, None);
+    assert!(!slot.for_wake(&db, same, &tab, 7));
+    tab.busy = true;
+    assert!(!slot.for_wake(&db, select, &tab, 7));
+    tab.busy = false;
+    tab.home = true;
+    assert!(!slot.for_wake(&db, select, &tab, 7));
+}
+
+#[test]
 fn only_the_owning_setting_or_consumed_identity_releases_a_reservation() {
     let mut db = Library::default();
     let draft = Reservation::Typing(4);
@@ -782,6 +830,7 @@ pub struct Browser {
     test_origin: Option<String>,
     benchmark_url: Option<String>,
     memory_test: bool,
+    wake_test: bool,
     idle_checks_left: u8,
     idle_timer: bool,
     typing: Option<bool>,
@@ -840,6 +889,9 @@ impl Browser {
                     .then(crate::visit_check::Visits::default)
             },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
+            wake_test: testing
+                && std::env::args_os()
+                    .any(|a| a == "--benchmark-wake" || a == "--benchmark-wake-warm"),
             idle_checks_left: 0,
             idle_timer: false,
             typing,
@@ -890,7 +942,8 @@ impl Browser {
             // The ordinary launch and memory comparisons never opt in.
             app.db.prepare_next_view = app.memory_test
                 && app.typing.is_none()
-                && std::env::args_os().any(|a| a == "--benchmark-next-view");
+                && std::env::args_os()
+                    .any(|a| a == "--benchmark-next-view" || a == "--benchmark-wake-warm");
             app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
             if home_paste {
                 app.db.prepare_next_view = typing == Some(true);
@@ -1254,15 +1307,19 @@ impl Browser {
         let target = &self.tabs[i];
         let inserted = matches!(mode, SyncMode::Insert(at) if at == i);
         let opening = self.db.prepare_next_view && Reservation::opening(target, i, mode);
+        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
+        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
+        let waking = self
+            .blank
+            .as_ref()
+            .is_some_and(|(slot, _)| slot.for_wake(&self.db, mode, target, self.seq));
         let keep = self.db.prepare_next_view
             && self.blank.as_ref().is_some_and(|(slot, blank)| {
                 slot.keep(target, inserted, self.active, self.seq) && !blank.expired()
             });
-        if !opening && !keep {
+        if !opening && !waking && !keep {
             self.blank = None;
         }
-        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
-        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
@@ -1270,14 +1327,25 @@ impl Browser {
                 startup::mark_tab(id, "request");
             }
             let claim = if opening {
-                let claim = self.blank.take().and_then(|(_, blank)| blank.claim(id));
-                if let Some(trial) = &mut self.next_view_trial {
-                    trial.record(&claim);
+                self.blank.take().and_then(|(_, blank)| blank.claim(id))
+            } else if waking {
+                let ready = self
+                    .blank
+                    .take()
+                    .and_then(|(slot, blank)| blank.take_ready(slot.id()));
+                if ready.is_some() && self.testing && self.benchmark_url.is_none() {
+                    self.tell(json!({"kind":"wakeSpare","id":id}));
                 }
-                claim
+                ready.map(BlankClaim::Ready)
             } else {
                 None
             };
+            if let Some(trial) = &mut self.next_view_trial {
+                if opening || (self.wake_test && i > 0 && matches!(mode, SyncMode::Activate { .. }))
+                {
+                    trial.record(&claim);
+                }
+            }
             self.start_controller(i, claim);
         }
         if self.active != id || self.tabs[i].home {
@@ -1445,6 +1513,7 @@ impl Browser {
             .ok_or("Missing benchmark origin")?;
         let (total, selected) = match stage {
             "one" => (1, 0),
+            "queued" if self.wake_test => (8, 0),
             "eight" | "released" => (8, 7),
             "restored" => (8, 0),
             _ => return Err("Unexpected memory checkpoint".into()),
@@ -1458,11 +1527,13 @@ impl Browser {
             } else {
                 format!("{origin}page/{i}")
             };
-            let asleep = i < 7 && (stage == "released" || (stage == "restored" && i > 0));
+            let asleep = (stage == "queued" && i > 0)
+                || (i < 7 && (stage == "released" || (stage == "restored" && i > 0)));
             if tab.url != expected
                 || tab.home
                 || tab.busy
                 || tab.pinned
+                || tab.pending_controller.is_some()
                 || tab.suspended() != asleep
                 || tab.view.is_some() == asleep
             {
@@ -1577,6 +1648,9 @@ impl Browser {
                     }
                     if self.home_paste {
                         message["homePaste"] = json!(true);
+                    }
+                    if self.wake_test {
+                        message["wake"] = json!(true);
                     }
                     self.tell(message);
                 } else if self.testing {
@@ -1778,6 +1852,7 @@ impl Browser {
             "testPreparation" if self.testing => {
                 let slot = self.blank.as_ref().map(|(slot, _)| *slot);
                 self.tell(json!({"kind":"preparation","pending":self.blank.is_some(),
+                    "ready":self.blank.as_ref().is_some_and(|(_, blank)| blank.ready()),
                     "reserved":slot.map(Reservation::id),
                     "source":slot.map(|owner| match owner {
                         Reservation::Next(_) => "next",

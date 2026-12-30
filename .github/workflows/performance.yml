@@ -85,6 +85,12 @@ jobs:
           python -B bench/next_view.py --luma dist/Luma.exe --pairs 6 --output next-view.json
           if ($LASTEXITCODE) { throw "Next view comparison failed" }
           python -B -c "import hashlib, json, pathlib, runpy; runpy.run_path('bench/next_view.py')['validate'](json.load(open('next-view.json')), hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest())"
+      - name: Select seven sleeping tabs with preparation off and on
+        shell: pwsh
+        run: |
+          python -B bench/next_view.py --wake --luma dist/Luma.exe --pairs 6 --output wake-view.json
+          if ($LASTEXITCODE) { throw "Sleeping tab comparison failed" }
+          python -B -c "import hashlib, json, pathlib, runpy; runpy.run_path('bench/next_view.py')['validate'](json.load(open('wake-view.json')), hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest(), wake=True)"
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
@@ -143,6 +149,7 @@ jobs:
             memory-pair.json
             idle-pair.json
             next-view.json
+            wake-view.json
             traversal.json
             cache-trial.json
             typed-tabs.json

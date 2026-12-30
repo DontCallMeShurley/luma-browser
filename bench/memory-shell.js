@@ -5,7 +5,7 @@
   const report = stage => send("benchmarkMemory", { stage });
   const switches = [];
   let start, target;
-  let typed, opened;
+  let typed, opened, wake;
   function fail(error) {
     stage = "failed";
     send("finishCheck", { ok: false, error: String(error) });
@@ -67,6 +67,7 @@
     try {
       if (data.kind === "benchmarkShell") {
         origin = data.url;
+        wake = data.wake === true;
         if (data.typing === true) {
           typed = { times: [], delays: [], ids: [], paste: data.paste === true };
           if (data.homePaste === true && typed.paste) Object.assign(typed, {lead: [], opening: []});
@@ -111,9 +112,25 @@
         stage = "more";
       }
       if (stage === "one" && title === "Measure one") {
-        stage = "more";
+        stage = wake ? "queue" : "more";
         report("one");
-      } else if (stage === "more" && next < 8 && tabs.length === next && title === "Next " + next) {
+        if (wake) {
+          for (let i = 1; i < 8; ++i)
+            send("openBackground", {id:state.active, url:origin + "page/" + i});
+        }
+      } else if (stage === "queue" && tabs.length === 8) {
+        if (state.active !== tabs[0].id || tabs.slice(1).some((t, i) =>
+            t.busy || !t.sleeping || t.url !== origin + "page/" + (i + 1)))
+          throw Error("Incorrect deferred queue");
+        stage = "more";
+        report("queued");
+      } else if (stage === "more" && next < 8 && tabs.length === (wake ? 8 : next) && title === "Next " + next) {
+        if (wake) {
+          if (state.active !== tabs[next - 1].id || tabs.some((t,i) => t.busy || t.sleeping !== (i >= next)))
+            throw Error("Incorrect sleeping tabs before selection");
+          send("select", {id:tabs[next++].id});
+          return;
+        }
         if (typed?.opening) {
           stage = "expire";
           send("benchmarkExpireSpare", {id:state.active});

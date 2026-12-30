@@ -563,6 +563,17 @@ class MemoryTest(unittest.TestCase):
                          "Browser exit at eight waiting for native checkpoint, loads=8, held=True, "
                          "verified=[0, 1, 2, 3, 4, 5, 6, 7]")
 
+    def test_wake_requires_the_next_view_pair_without_other_experiments(self):
+        for on in (False, True):
+            expected = ["--benchmark-memory", "--benchmark-wake-warm" if on else "--benchmark-wake"]
+            self.assertEqual(memory.luma_flags("luma", False, next_view=on, wake=True), expected)
+        for options in [{}, dict(next_view=True, idle=True), dict(next_view=False, switch_test=True),
+                        dict(next_view=True, typing="warm"), dict(next_view=1)]:
+            with self.assertRaises(ValueError):
+                memory.luma_flags("luma", False, wake=True, **options)
+        with self.assertRaises(ValueError):
+            memory.luma_flags("chrome", False, next_view=True, wake=True)
+
     def test_checkpoint_retries_only_transient_sharing_conflicts(self):
         with TemporaryDirectory() as name, patch.object(memory.time, "sleep") as sleep:
             folder = Path(name)
