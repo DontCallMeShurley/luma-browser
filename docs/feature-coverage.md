@@ -16,7 +16,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Search engine choice | Route | Route | Route | Choose a preset or [use a saved HTTPS shortcut by default](../bench/default_search.py). |
 | Local address suggestions | Partial | Partial | Partial | [Six distinct matches](../bench/omnibox.py). No synced suggestions. |
 | Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks, history and reading list](../bench/scoped_search.py) with `@`. [Open local panels](../bench/local_addresses.py) with `luma://`. |
-| Back, forward, reload and stop | Route | Route | Route | [Jump through tab history](../bench/page_history.py) or [verify an updated script](../src/smoke.rs) after a forced reload. |
+| Back, forward, reload and stop | Route | Route | Route | [Tab history](../bench/page_history.py), [forced reload and retry after a connection reset](../src/smoke.rs). Retry only repeats eligible direct GETs. |
 | Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
 | Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |
 | Print and save to PDF | Partial | Partial | Partial | Dialog entry points exist. Check cancellation, page ranges, printers and PDF output manually. |
@@ -62,7 +62,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Manage bookmark folders | Partial | Partial | Partial | [Open](../bench/bookmark_folder.py), [rename](../bench/folder_rename.py) or [reorder](../bench/folder_order.py) sibling folders. Empty folders are unsupported. |
 | Import and export bookmarks | Route | Route | Route | [HTML file transfer](../bench/bookmark_transfer.py) with preview and confirmation. [Parser tests](../src/bookmark_html.rs) cover limits, duplicate names and nested folders. |
 | History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
-| Filter history by date, site or visit group | Partial | Partial | Partial | [Group visits by hostname](../bench/history_groups.py) or [filter by date and site](../bench/history_filters.py). Topic grouping remains open. |
+| Filter history by date, site or visit group | Partial | Partial | Partial | [Sort sites by page count](../bench/history_groups.py) or [filter by date and site](../bench/history_filters.py). No topic groups. |
 | Clear history and recovery | Route | Route | Route | [Tests](../bench/history_filters.py) cover filtered deletion, cancellation and new visits during confirmation. |
 | Clear cookies, site storage and cached files | Gap | Gap | Gap | Require clear scope, time range and confirmation. |
 | Save and manage downloads | Partial | Partial | Partial | Windows opens WebView2. Mac and Linux support save, progress, cancel and reveal. [Tests](../bench/downloads.py) cover the panel. Check dialogs and file managers manually. Resume and retry are missing on WebKit. |

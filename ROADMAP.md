@@ -2,13 +2,9 @@
 
 [Feature coverage](docs/feature-coverage.md) · [Chromium commands](docs/chromium-commands.md) · [Benchmarks](docs/benchmarks.md)
 
-- [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
-- [ ] Add a retry action to failed navigations.
-- [ ] Add drag-and-drop folder ordering and preserve empty folders.
-- [ ] Group related visits in history.
-- [ ] Verify native save dialogs and reveal actions on physical desktops. Add retry and resume support.
-- [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.
-- [ ] Add profile switching, private sessions and explicit per-site data controls.
-- [ ] Track tab grouping, multiple windows, reading lists, accessibility and extension compatibility against the workflow checklist.
-- [ ] Verify keyboard navigation, high DPI, screen readers, contrast and fullscreen behavior on physical desktops.
-- [ ] Expand compatibility tests and arrange an independent security review before recommending Luma for sensitive accounts.
+- [ ] Speed up startup, new tabs and Back / Forward. Measure memory and latency together.
+- [ ] Add private windows, separate profiles and controls for each site's data.
+- [ ] Drag bookmark folders to reorder them and keep empty folders.
+- [ ] Resume downloads and retry failed transfers.
+- [ ] Test downloads, printing, keyboard access and screen readers on real desktops.
+- [ ] Arrange an independent security review before recommending Luma for sensitive accounts.
