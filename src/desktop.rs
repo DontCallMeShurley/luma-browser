@@ -152,6 +152,14 @@ impl Tab {
         Link::new(self.label(), &self.url)
     }
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SessionFile {
+    Current,
+    Unreadable,
+    NeedsWrite,
+    WriteFailed,
+}
+
 struct App {
     dir: PathBuf,
     db: Library,
@@ -166,6 +174,7 @@ struct App {
     panel: Option<[i32; 4]>,
     previous: Option<Snapshot>,
     cached: Option<Snapshot>,
+    session_file: SessionFile,
     ready: bool,
 }
 impl App {
@@ -184,6 +193,7 @@ impl App {
             panel: None,
             previous: None,
             cached: None,
+            session_file: SessionFile::Current,
             ready: false,
         }
     }
@@ -270,11 +280,19 @@ impl App {
         if !clean && next.is_none() {
             next = self.previous.clone();
         }
-        if next != self.cached {
+        let retry = matches!(
+            self.session_file,
+            SessionFile::NeedsWrite | SessionFile::WriteFailed
+        );
+        if next != self.cached || retry {
             if session::store(&self.dir, next.as_ref()).is_ok() {
-                self.cached = next
+                self.cached = next;
+                self.session_file = SessionFile::Current;
             } else {
-                notice("Could not update the tab file")
+                if self.session_file != SessionFile::WriteFailed {
+                    notice("Could not update the tab file");
+                }
+                self.session_file = SessionFile::WriteFailed;
             }
         }
     }
@@ -294,7 +312,14 @@ impl App {
                 }
             }
             Ok(None) => {}
-            Err(_) => notice("Could not open the tab file"),
+            Err(_) => {
+                self.session_file = if self.db.startup == Startup::New {
+                    SessionFile::NeedsWrite
+                } else {
+                    SessionFile::Unreadable
+                };
+                notice("Could not open the tab file");
+            }
         }
         // Restoring a clean session already selected, laid out and focused the active tab.
         if !restored {
@@ -499,6 +524,24 @@ impl App {
         let val = m["value"].as_str().unwrap_or("");
         let i = self.index(self.active).unwrap();
         let n = self.tabs.len();
+        // An unreadable file is not an empty session. Before a partial removal,
+        // recover the snapshot without navigating to any of its addresses.
+        if self.session_file == SessionFile::Unreadable
+            && matches!(cmd, "forget" | "removeHistoryMatches")
+        {
+            match Snapshot::load(&self.dir, self.db.startup, None) {
+                Ok(snapshot) => {
+                    self.session_file = SessionFile::Current;
+                    self.cached = snapshot.clone();
+                    self.previous = snapshot;
+                }
+                Err(_) => {
+                    self.library();
+                    notice("Could not open the tab file");
+                    return;
+                }
+            }
+        }
         match cmd {
             "ready" if !self.ready => return self.start(),
             "syncTabs" => return self.sync(),
@@ -791,6 +834,9 @@ impl App {
             }
             "forget" | "clearHistory" => {
                 let clear = cmd == "clearHistory";
+                if clear && self.session_file == SessionFile::Unreadable {
+                    self.session_file = SessionFile::NeedsWrite;
+                }
                 self.db.history.retain(|t| !clear && t.url != url);
                 self.closed.retain(|u| !clear && u != url);
                 for t in &mut self.tabs {
@@ -855,6 +901,9 @@ impl App {
                     self.db.startup = mode;
                     if mode == Startup::New {
                         self.previous = None;
+                        if self.session_file == SessionFile::Unreadable {
+                            self.session_file = SessionFile::NeedsWrite;
+                        }
                     }
                     self.save()
                 }
@@ -999,6 +1048,7 @@ fn start() -> Result<i32, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn downloads_expose_only_status_and_a_basename() {
@@ -1057,6 +1107,69 @@ mod tests {
             .is_none());
         run();
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn partial_removal_retries_an_unreadable_session_without_opening_it() {
+        let d = crate::profile::tests::Temp::new();
+        let path = d.0.join("tabs.json");
+        fs::create_dir(&path).unwrap();
+        let mut app = App::new(d.0.clone(), Library::default(), true);
+        app.db.startup = Startup::Continue;
+        let urls = vec![
+            "https://example.org/a".to_owned(),
+            "https://example.org/b".to_owned(),
+        ];
+        app.db.history = urls.iter().map(|url| Link::new("Visit", url)).collect();
+        app.start();
+        let remove = |app: &mut App| {
+            let revision = app.history_revision.current();
+            app.command(
+                json!({"cmd":"removeHistoryMatches", "historyRevision":revision, "indices":[0]}),
+            );
+            app.checkpoint(false);
+        };
+        remove(&mut app);
+        assert_eq!(app.db.history.len(), 2);
+        assert!(path.is_dir());
+        fs::remove_dir(&path).unwrap();
+        let saved = Snapshot {
+            clean: true,
+            active: Some(0),
+            pinned: 1,
+            urls,
+        };
+        session::store(&d.0, Some(&saved)).unwrap();
+        remove(&mut app);
+        assert_eq!(app.db.history.len(), 1);
+        assert!(app.current().home);
+        assert_eq!(app.tabs.len(), 1);
+        let remaining = Snapshot::load(&d.0, Startup::Continue, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(remaining.urls, ["https://example.org/b"]);
+        assert_eq!(remaining.pinned, 0);
+        app.checkpoint(true);
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn clear_history_retries_an_empty_checkpoint_after_read_failure() {
+        let d = crate::profile::tests::Temp::new();
+        let path = d.0.join("tabs.json");
+        fs::create_dir(&path).unwrap();
+        let mut app = App::new(d.0.clone(), Library::default(), true);
+        app.db.startup = Startup::Continue;
+        app.start();
+        app.command(json!({"cmd":"clearHistory"}));
+        app.checkpoint(false);
+        assert!(app.session_file == SessionFile::WriteFailed);
+        assert!(messages(|| app.checkpoint(false)).is_empty());
+        fs::remove_dir(&path).unwrap();
+        fs::write(&path, b"unreadable session").unwrap();
+        app.checkpoint(true);
+        assert!(app.session_file == SessionFile::Current);
+        assert!(!path.exists());
     }
 
     #[test]

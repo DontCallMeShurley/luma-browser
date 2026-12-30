@@ -756,13 +756,14 @@ function historyMatches(indices) {
       '</button><button id="confirmMatches" aria-describedby="matchWarning" class="primary">' + esc(label) + '</button></div>';
     const cancel = $("#keepMatches"), confirm = $("#confirmMatches");
     cancel.onclick = () => {
+      if (cancel.disabled || !cancel.isConnected) return;
       area.replaceChildren(button);
       button.focus();
       bounds();
     };
     confirm.onclick = () => {
       if (confirm.disabled || !confirm.isConnected || revision !== historyRevision) return;
-      confirm.disabled = true;
+      cancel.disabled = confirm.disabled = true;
       $("#filter").focus({preventScroll:true});
       send("removeHistoryMatches", {historyRevision:revision, indices});
     };
@@ -872,7 +873,7 @@ function list(which, reuse = false) {
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
   function fill(append = false, limit = bookmarkBatch) {
-    const q = field.value.toLowerCase();
+    const q = (hist ? field.value.trim() : field.value).toLowerCase();
     const host = site && site.value, days = range && Number(range.value);
     const filtered = q || host || days;
     const dates = days && historyDates(days);

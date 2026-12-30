@@ -115,9 +115,13 @@ def exercise(page, host):
     confirm = page.locator("#confirmMatches")
     cancel = page.locator("#keepMatches")
     expect(remove).to_have_count(0)
+    search.fill(" ")
+    rows(*history)
+    expect(remove).to_have_count(0)
+    expect(clear).to_have_text("Clear history")
     site.select_option(apex)
     dates.select_option("7")
-    search.fill("TaRgEt")
+    search.fill("  TaRgEt  ")
     rows(midnight, first_week)
     expect(remove).to_have_text("Delete matches (2)")
     remove.click()
@@ -145,6 +149,12 @@ def exercise(page, host):
     indices = [0, history.index(midnight), history.index(first_week)]
     assert commands(page) == [dict(cmd="removeHistoryMatches", historyRevision=11, indices=indices)]
     expect(confirm).to_be_disabled()
+    expect(cancel).to_be_disabled()
+    # A click queued before the native reply cannot cancel a committed removal.
+    cancel.dispatch_event("click")
+    confirm.dispatch_event("click")
+    expect(remove).to_have_count(0)
+    assert not commands(page)
     history[:] = [row for i, row in enumerate(history) if i not in indices]
     deliver(page, dict(kind="historyUpdated", history=history, historyRevision=12))
     rows()
