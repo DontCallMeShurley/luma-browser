@@ -199,6 +199,8 @@ jobs:
           python -B bench/history_groups.py
       - name: Measure history opening, filtering and showing all matches
         run: python -B bench/history_list.py --pairs 6 --output history-list.json
+      - name: Compare live refresh of 20 expanded sites with Luma 0.36.0
+        run: python -B bench/history_refresh.py --pairs 6 --output history-refresh.json
       - name: Compare the first new tab layout with 0.13.0
         run: python -B bench/first_layout.py --pairs 6 --output first-layout.json
       - name: Time a restored page and the first Home layout
@@ -281,6 +283,7 @@ jobs:
             first-layout.json
             restore-layout.json
             history-list.json
+            history-refresh.json
             omnibox.json
             folder-list.json
             folder-jump.json
