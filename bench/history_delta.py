@@ -80,9 +80,11 @@ FIXTURE = """async ({delta, visits, host, validate}) => {
     };
     type(addr, "Visit");
     for (let i = 0; i < 2; i++) addr.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}));
-    const choice = $("#panel .chosen");
+    // A refreshed popup can reuse this button for a different destination.
+    const choice = $("#panel .chosen")?.dataset.go;
+    check(choice === recent[0].url, "Wrong initial history selection");
     apply([visit(500), ...recent.slice(0, 399)]);
-    check(choice && choice.dataset.go === $("#panel .chosen")?.dataset.go && selected(addr, "Visit"),
+    check(choice === $("#panel .chosen")?.dataset.go && selected(addr, "Visit"),
           "Edited address disturbed");
     check($$("#panel [data-go]")[1]?.dataset.go === visit(500).url, "Missing new history suggestion");
     type(addr, "Visit 500");
