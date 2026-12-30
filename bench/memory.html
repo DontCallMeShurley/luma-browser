@@ -27,6 +27,7 @@ async function post(path, domStart) {
     method: "POST", body: JSON.stringify(report)
   });
   if (!response.ok) throw Error("Invalid memory test stage");
+  return response;
 }
 
 pages.onmessage = ({data}) => {
@@ -36,9 +37,16 @@ pages.onmessage = ({data}) => {
 
 async function checkpoint(stage) {
   pages.postMessage(stage);
-  await post("verify/" + stage);
-  // In both switch arms the active reply waits for all seven background reports.
-  if (switchTest && stage === "eight") document.title = "Measure eight";
+  const response = await post("verify/" + stage);
+  if (switchTest && stage === "eight") {
+    // The response starts after all eight reports. Its body ends only
+    // after the native checkpoint and the three process-tree readings.
+    if (document.hidden) throw Error("Lost foreground before measurement");
+    document.title = "Measure eight";
+    if (await response.text() !== "ready\nresume\n" || document.hidden)
+      throw Error("Lost foreground during measurement");
+    return;
+  }
   await post("hold/" + stage);
 }
 

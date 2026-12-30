@@ -180,8 +180,7 @@ class Sequence:
         else:
             require(action == "hold" and i == active and visible == "visible", "Wrong active page")
             require(len(self.held) < len(STAGES) and STAGES[len(self.held)] == stage, "Checkpoint order")
-            if self.switch_test and stage == "eight":
-                require(self.eight_verified.is_set(), "Hold before all eight tabs verified")
+            require(not (self.switch_test and stage == "eight"), "Unexpected separate switch request")
             self.held.add(stage)
             return self.release[stage]
 
@@ -192,6 +191,13 @@ class Sequence:
             return True
         required = {0} if stage == "one" else {7} if stage == "finish" and self.luma else set(range(8))
         return self.verified[stage].keys() == required
+
+    def hold_switch(self):
+        with self.lock:
+            require(self.switch_test and self.eight_verified.is_set() and self.held == {"one"}
+                    and len(self.verified["eight"]) == 8, "Unexpected switch measurement")
+            self.held.add("eight")
+            return self.release["eight"]
 
     def stopped(self, stage, waiting, running):
         # Keep failure reports limited to fixture indices. No URLs or paths.
@@ -212,6 +218,23 @@ class Sequence:
 
 
 class Handler(LocalHandler):
+    def hold_switch(self, seq):
+        # Keep a single request for the foreground page. Opening a separate
+        # connection after eight simultaneous reports can stall the workload.
+        release = seq.hold_switch()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Content-Length", str(len(b"ready\nresume\n")))
+        self.end_headers()
+        self.wfile.write(b"ready\n")
+        self.wfile.flush()
+        if not release.wait(40):
+            seq.error = "Timed out during the eight-tab switch checkpoint"
+            return
+        self.wfile.write(b"resume\n")
+
     def do_GET(self):
         seq = self.server.seq
         if self.headers.get("Host") != self.server.host:
@@ -238,6 +261,8 @@ class Handler(LocalHandler):
                 gate = seq.receive(self.path[len(prefix):], info)
             if gate and not gate.wait(40):
                 raise RuntimeError("Checkpoint timed out")
+            if gate is seq.eight_verified:
+                return self.hold_switch(seq)
             if gate is seq.release["one"]:
                 seq.start_opening()
             self.reply()

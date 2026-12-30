@@ -10,7 +10,8 @@ from memory import METHOD, METRICS, OFFSETS, run, stage_medians
 
 SWITCHES = [index for i in range(7) for index in (i, 7)]
 SWITCH_METHOD = (
-    "After the eight-tab readings, select each hidden tab in turn, returning to the last tab "
+    "The foreground verification response starts after all eight pages report layout and "
+    "ends after the three process readings. Select each hidden tab in turn, returning to the last tab "
     "in between. Each page checks its 1,500 rows and layout on visibilitychange. The shell clock "
     "starts before sending select and stops when the selected page's updated title reaches the "
     "shell. This includes the bridge but excludes visible paint. All 14 changes must finish "

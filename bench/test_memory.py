@@ -276,7 +276,8 @@ class MemoryTest(unittest.TestCase):
                 self.assertTrue(verification.is_set())
             else:
                 self.assertIsNone(verification)
-        gate = seq.receive("hold/" + stage, layout(active))
+        gate = (seq.hold_switch() if seq.switch_test and stage == "eight"
+                else seq.receive("hold/" + stage, layout(active)))
         self.assertFalse(gate.is_set())
         self.assertTrue(seq.complete(stage))
         gate.set()
@@ -297,14 +298,42 @@ class MemoryTest(unittest.TestCase):
             self.assertIsNone(seq.receive("verify/eight", layout(i, False)))
         with self.assertRaisesRegex(RuntimeError, "visible"):
             seq.receive("verify/eight", layout(6))
-        with self.assertRaisesRegex(RuntimeError, "Hold before"):
+        with self.assertRaisesRegex(RuntimeError, "Unexpected switch"):
+            seq.hold_switch()
+        with self.assertRaisesRegex(RuntimeError, "Unexpected separate switch"):
             seq.receive("hold/eight", layout(7))
         self.assertFalse(gate.is_set())
         self.assertIsNone(seq.receive("verify/eight", layout(6, False)))
         self.assertTrue(gate.is_set())
         self.assertFalse(seq.complete("eight"))
-        self.assertFalse(seq.receive("hold/eight", layout(7)).is_set())
+        self.assertFalse(seq.hold_switch().is_set())
         self.assertTrue(seq.complete("eight"))
+        with self.assertRaisesRegex(RuntimeError, "Unexpected switch"):
+            seq.hold_switch()
+
+    def test_switch_response_is_not_finished_before_the_native_measurements(self):
+        self.seq = seq = Sequence("luma", switch_test=True)
+        self.load_tabs()
+        for i in range(7):
+            seq.receive("verify/eight", layout(i, False))
+        handler = object.__new__(memory.Handler)
+        handler.server = SimpleNamespace(host="fixture", seq=seq)
+        handler.path = f"/{seq.token}/verify/eight"
+        body = json.dumps(layout(7)).encode()
+        handler.headers = {"Host": "fixture", "Origin": "http://fixture", "Content-Length": str(len(body))}
+        handler.rfile, handler.wfile = BytesIO(body), BytesIO()
+        handler.send_response, handler.send_header, handler.end_headers = Mock(), Mock(), Mock()
+
+        def release(timeout):
+            self.assertEqual(handler.wfile.getvalue(), b"ready\n")
+            self.assertTrue(seq.complete("eight"))
+            return True
+
+        with patch.object(seq.release["eight"], "wait", side_effect=release) as wait:
+            handler.do_POST()
+        wait.assert_called_once_with(40)
+        handler.send_header.assert_any_call("Content-Length", "13")
+        self.assertEqual(handler.wfile.getvalue(), b"ready\nresume\n")
 
     def test_active_verification_last_replies_immediately(self):
         self.seq = seq = Sequence("luma", switch_test=True)
