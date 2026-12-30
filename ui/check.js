@@ -498,7 +498,7 @@ async function checkBackgroundLink(wait, origin) {
   await wait("close background link", () => state.active === id && state.tabs.length === count &&
     !state.tabs.some(t => t.id === added));
 }
-async function checkPreparation(wait) {
+async function checkPreparation(wait, testExpiry) {
   const original = state.active;
   const type = value => {
     addr.focus();
@@ -525,6 +525,15 @@ async function checkPreparation(wait) {
   await status("prepare one blank view without navigating", true);
   send("cancelPrepare", {id:original + 1});
   await status("ignore a stale cancellation", true);
+  if (testExpiry) {
+    // Leave the draft focused for the real Win32 timer, with no blur or cancellation.
+    await new Promise(resolve => setTimeout(resolve, 11000));
+    if (document.activeElement !== addr || addr.value !== "a") throw Error("Lost idle address draft");
+    await status("release the idle blank view after ten seconds", false);
+    type("");
+    type("a");
+    await status("prepare a fresh view after expiry", true);
+  }
   type("");
   await status("release the view when the draft is cleared", false);
   type("a");
@@ -1090,7 +1099,7 @@ async function check(url, online) {
     captured = false;
     $("#newtab").click();
     await wait("plus", () => state.tabs.length === 2);
-    if (isWindows) await checkPreparation(wait);
+    if (isWindows) await checkPreparation(wait, !online);
     const last = state.active;
     addr.value = url;
     addr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));

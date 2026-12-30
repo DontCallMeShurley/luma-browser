@@ -17,7 +17,7 @@ from bookmarks import ROOT, shell
 from downloads import commands
 
 
-BASELINE = "f74faafa6edc10d22973b1890cd968fb52d4952b"
+BASELINE = "6cd0fdaf200e712814ccf2c17ff3d5769af9c327"
 SIZES = dict(bookmarks=SIZE, history=400)
 QUERY = "finishes"
 KEYS = [*QUERY] + ["Backspace"] * len(QUERY)

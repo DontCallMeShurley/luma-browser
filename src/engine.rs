@@ -354,7 +354,7 @@ impl<T> BlankRequest<T> {
 // One hidden controller at most, with neither a URL nor access to the draft.
 pub struct BlankController {
     id: u64,
-    host: HWND,
+    timer_hwnd: HWND,
     since: std::time::Instant,
     idle: Option<Rc<BlankRequest>>,
 }
@@ -366,7 +366,27 @@ impl BlankController {
     pub fn expired(&self) -> bool {
         self.since.elapsed() >= std::time::Duration::from_millis(Self::TTL_MS.into())
     }
-    pub unsafe fn request(env: &ICoreWebView2Environment, host: HWND, id: u64) -> Option<Self> {
+    // A queued timer can belong to a previous draft. An early tick must
+    // neither drop the new view nor leave it alive for another full interval.
+    pub unsafe fn on_timer(&self) -> bool {
+        let remaining = std::time::Duration::from_millis(Self::TTL_MS.into())
+            .saturating_sub(self.since.elapsed());
+        remaining.is_zero()
+            || SetTimer(
+                Some(self.timer_hwnd),
+                Self::TIMER,
+                remaining.as_millis() as u32 + 1,
+                None,
+            ) == 0
+    }
+    // The controller belongs to the content child. Only the frame window
+    // handles WM_TIMER and posts ExpireBlank on the UI thread.
+    pub unsafe fn request(
+        env: &ICoreWebView2Environment,
+        host: HWND,
+        timer_hwnd: HWND,
+        id: u64,
+    ) -> Option<Self> {
         let idle = BlankRequest::new();
         let weak = Rc::downgrade(&idle);
         env.CreateCoreWebView2Controller(
@@ -398,11 +418,11 @@ impl BlankController {
         .ok()?;
         let blank = Self {
             id,
-            host,
+            timer_hwnd,
             since: std::time::Instant::now(),
             idle: Some(idle),
         };
-        (SetTimer(Some(host), Self::TIMER, Self::TTL_MS, None) != 0).then_some(blank)
+        (SetTimer(Some(timer_hwnd), Self::TIMER, Self::TTL_MS, None) != 0).then_some(blank)
     }
 
     pub(super) fn claim(mut self, id: u64) -> Option<BlankClaim> {
@@ -417,7 +437,7 @@ impl BlankController {
 impl Drop for BlankController {
     fn drop(&mut self) {
         unsafe {
-            let _ = KillTimer(Some(self.host), Self::TIMER);
+            let _ = KillTimer(Some(self.timer_hwnd), Self::TIMER);
         }
         if let Some(c) = self.idle.take().and_then(|slot| slot.cancel()) {
             unsafe {

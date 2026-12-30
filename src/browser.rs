@@ -1174,8 +1174,12 @@ impl Browser {
                     && !tab.busy
                     && self.blank.is_none()
                 {
-                    self.blank =
-                        BlankController::request(&self.env, self.frame.content, self.active);
+                    self.blank = BlankController::request(
+                        &self.env,
+                        self.frame.content,
+                        self.frame.hwnd,
+                        self.active,
+                    );
                 }
             }
             "benchmarkTyped" if self.typing.is_some() && self.memory_test && self.ready => {
@@ -2109,7 +2113,7 @@ impl Browser {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
             Event::ExpireBlank => {
-                if self.blank.as_ref().is_some_and(BlankController::expired) {
+                if self.blank.as_ref().is_some_and(|blank| blank.on_timer()) {
                     self.blank = None;
                 }
             }
