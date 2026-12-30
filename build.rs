@@ -42,6 +42,14 @@ fn build_shell(out: &Path, target_os: &str) {
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    // Fail once with a file and line number before a broken catalog can
+    // poison the shared locale on first use.
+    for path in ["locales/es.json", "locales/ru.json"] {
+        println!("cargo:rerun-if-changed={path}");
+        let bytes = fs::read(path).unwrap_or_else(|err| panic!("Read {path}: {err}"));
+        serde_json::from_slice::<std::collections::BTreeMap<String, String>>(&bytes)
+            .unwrap_or_else(|err| panic!("Invalid translation file {path}: {err}"));
+    }
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     build_shell(&out, &target_os);

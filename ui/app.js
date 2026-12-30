@@ -322,27 +322,32 @@ function barPopup(at, folder, revision = libraryRevision) {
   const paged = folder && items.length > bookmarkBatch;
   let visible = items, start = folder ? 0 : barLimit, cursor = start;
   const labelOf = l => l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
+  const globe = icon("globe");
   function batch() {
     const html = [], end = Math.min(cursor + bookmarkBatch, visible.length);
     for (; cursor < end; cursor++) {
-      const l = visible[cursor], label = labelOf(l);
+      const l = visible[cursor], label = esc(labelOf(l));
       const target = l.children ? `data-folder="${cursor}"` : `data-go="${esc(l.url)}"`;
-      html.push(`<button class="row" title="${esc(label)}" ${target}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`);
+      html.push(`<button class="row" title="${label}" ${target}>${l.children ? folderMark : globe}<span class="ellipsis">${label}</span>${l.children ? "›" : ""}</button>`);
     }
     return html.join("");
   }
   const open = folder?.title.trim() ?
     `<button class="row" id="openFolder" aria-haspopup="dialog">${icon("tabs")}<span>${esc(tr("Open all"))}</span>${items.length}</button>` +
     `<button class="row" id="renameFolder" aria-haspopup="dialog">${icon("edit")}<span>${esc(tr("Rename folder"))}</span></button><hr>` : "";
-  const control = (id, pic, label) =>
-    `<button class="icon" id="${id}Folder" title="${esc(tr(label))}" aria-label="${esc(tr(label))}" aria-controls="folderRows">${icon(pic)}</button>`;
+  const control = (id, pic, label, disabled = false) =>
+    `<button class="icon" id="${id}Folder" title="${esc(tr(label))}" aria-label="${esc(tr(label))}" aria-controls="folderRows"${disabled ? " disabled" : ""}>${icon(pic)}</button>`;
+  const range = () => visible.length
+    ? tr("{first}–{last} of {total}", {first:start + 1, last:cursor, total:visible.length})
+    : tr("No matches");
+  const initial = batch();
   const search = esc(tr("Search this folder"));
   const tools = paged ? `<div id="folderActions">${open}</div>` +
     `<input class="input" id="filterFolder" placeholder="${search}" aria-label="${search}" aria-controls="folderRows">` +
-    '<div id="folderPages">' + control("first", "firstPage", "First page") +
-    control("prev", "prevPage", "Previous page") + '<span id="folderRange" role="status"></span>' +
+    '<div id="folderPages">' + control("first", "firstPage", "First page", true) +
+    control("prev", "prevPage", "Previous page", true) + `<span id="folderRange" role="status">${esc(range())}</span>` +
     control("next", "nextPage", "Next page") + control("last", "lastPage", "Last page") + '</div>' : open;
-  show("folder", tools + `<div id="folderRows">${batch()}</div>` +
+  show("folder", tools + `<div id="folderRows">${initial}</div>` +
     `<button class="moreBookmarks" id="moreFolder" ${cursor === items.length ? "hidden" : ""}>${esc(tr("Show more bookmarks"))}</button>`,
     { left: at, top: 119, width: 328 });
   const rows = $("#folderRows"), more = $("#moreFolder");
@@ -360,9 +365,8 @@ function barPopup(at, folder, revision = libraryRevision) {
     if (!paged) return;
     $("#firstFolder").disabled = $("#prevFolder").disabled = start === 0;
     $("#lastFolder").disabled = $("#nextFolder").disabled = more.hidden;
-    $("#folderRange").textContent = visible.length
-      ? tr("{first}–{last} of {total}", {first:start + 1, last:cursor, total:visible.length})
-      : tr("No matches");
+    const status = $("#folderRange"), label = range();
+    if (status.textContent !== label) status.textContent = label;
   }
   more.onclick = () => {
     const previous = rows.lastElementChild;
@@ -374,9 +378,16 @@ function barPopup(at, folder, revision = libraryRevision) {
   if (paged) {
     const field = $("#filterFolder");
     const lastPage = () => Math.max(0, Math.floor((visible.length - 1) / bookmarkBatch) * bookmarkBatch);
-    function page(at, focus = true) {
+    function page(at, focus = true, next = visible) {
+      // A narrower query often leaves the first page intact. Compare the
+      // actual entries because two bookmarks can have the same address.
+      const count = Math.min(bookmarkBatch, next.length - at);
+      let same = count === cursor - start;
+      for (let i = 0; same && i < count; i++) same = visible[start + i] === next[at + i];
+      visible = next;
       start = cursor = at;
-      rows.innerHTML = batch();
+      if (same) cursor += count;
+      else rows.innerHTML = batch();
       updatePage();
       pop.scrollTop = 0;
       if (focus) rows.firstElementChild?.focus({preventScroll:true});
@@ -391,9 +402,9 @@ function barPopup(at, folder, revision = libraryRevision) {
       const q = field.value.trim().toLowerCase();
       // Build the folder index on first search. Never broaden a filtered Open all.
       if (q && !keys) keys = items.map(l => (labelOf(l) + " " + l.url).toLowerCase());
-      visible = q ? items.filter((_, i) => keys[i].includes(q)) : items;
+      const filtered = q ? items.filter((_, i) => keys[i].includes(q)) : items;
       $("#folderActions").hidden = !!q;
-      page(0, false);
+      page(0, false, filtered);
     };
     rows.onkeydown = e => {
       if (e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
@@ -426,7 +437,6 @@ function barPopup(at, folder, revision = libraryRevision) {
         rows.firstElementChild?.focus();
       }
     };
-    updatePage();
   }
   ($("#filterFolder") || $("#openFolder") || rows.firstElementChild)?.focus({ preventScroll: true });
 }
@@ -756,6 +766,10 @@ function hide() {
   }
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
+  }
+  if (panel === "confirmMarked") {
+    const origin = +$("#confirmMarked").dataset.origin;
+    (tabNodes.get(origin) || tabNodes.get(state.active))?.focus({preventScroll:true});
   }
   if (panel === "find") {
     clearTimeout(findTimer);
@@ -1813,6 +1827,65 @@ function confirmUnloadBackground(id, markedOnly = false) {
     send("unloadBackground", { id, targets });
   };
 }
+function changeMarked(action, origin) {
+  if (!markedTabs.has(origin)) return;
+  const close = action === "closeMarked", id = state.active, targets = [];
+  const cmd = close ? "closeMarked" : "pinMarked";
+  const fields = close ? {id, targets} : {pinned: action === "pinMarked", targets};
+  const encoder = new TextEncoder();
+  let bytes = encoder.encode(JSON.stringify({cmd, ...fields})).length;
+  for (const tab of state.tabs) {
+    if (!markedTabs.has(tab.id) || (close && tab.pinned)) continue;
+    const target = {id:tab.id, pinned:!!tab.pinned, url:tab.url};
+    bytes += (targets.length ? 1 : 0) + encoder.encode(JSON.stringify(target)).length;
+    if (bytes >= 32768) {
+      tabNodes.get(origin)?.focus({preventScroll:true});
+      return notify(tr("Too many tab addresses. Mark fewer tabs and try again."));
+    }
+    targets.push(target);
+  }
+  if (!targets.length) return;
+  if (!close) {
+    tabNodes.get(origin)?.focus({preventScroll:true});
+    if (fields.pinned !== targets.some(t => !t.pinned)) return notify(tr("Open tabs changed. Try again."));
+    clearMarks();
+    return send(cmd, fields);
+  }
+  if (targets.length >= state.tabs.length) return;
+  show("confirmMarked",
+    `<div role="alertdialog" aria-labelledby="markedTitle" aria-describedby="markedSummary">
+      <h3 id="markedTitle">${esc(tr("Close marked tabs?"))}</h3>
+      <p id="markedSummary">${esc(tr("Tabs to close: {count}. Pinned tabs stay open. Unsaved changes may be lost.", {count:targets.length}))}</p>
+      <div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>
+      <button id="confirmMarked" data-origin="${origin}" class="primary">${esc(tr("Close tabs"))}</button></div>
+    </div>`, {width:388, top:45});
+  const confirm = $("#confirmMarked"), cancel = $("#panel .actions [data-action=hide]");
+  cancel.focus();
+  confirm.closest('[role="alertdialog"]').onkeydown = e => {
+    if (e.key !== "Tab" || e.altKey || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    (e.target === cancel ? confirm : cancel).focus();
+  };
+  // Keep the snapshot on this dialog only. Background title and icon updates are harmless.
+  confirm.isCurrent = () => {
+    if (id !== state.active || targets.length >= state.tabs.length) return false;
+    let i = 0;
+    for (const tab of state.tabs) {
+      if (!markedTabs.has(tab.id) || tab.pinned) continue;
+      const target = targets[i++];
+      if (!target || tab.id !== target.id || tab.url !== target.url) return false;
+    }
+    return i === targets.length;
+  };
+  confirm.onclick = () => {
+    if (!confirm.isConnected) return;
+    const valid = confirm.isCurrent();
+    hide();
+    if (!valid) return notify(tr("Open tabs changed. Try again."));
+    clearMarks();
+    send(cmd, fields);
+  };
+}
 function confirmTabClose(cmd, id) {
   const targets = tabTargets(cmd, id);
   if (!targets.length) return;
@@ -2073,6 +2146,11 @@ function action(cmd, id) {
       break;
     case "unloadMarked":
       if (markedTabs.has(id)) confirmUnloadBackground(state.active, true);
+      break;
+    case "pinMarked":
+    case "unpinMarked":
+    case "closeMarked":
+      changeMarked(cmd, id);
       break;
     case "unloadBackground":
       confirmUnloadBackground(id);
@@ -2512,12 +2590,19 @@ function tabContext(el, left, top) {
   const hints = active && !isMac;
   const modifier = isMac ? tr("⌘+Click") : tr("Ctrl+Click");
   const marked = markedTabs.has(t.id);
+  let unpinned = 0;
+  if (marked) {
+    for (const tab of state.tabs) if (!tab.pinned && markedTabs.has(tab.id)) unpinned++;
+  }
   const items = marked
     ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
+      entry("min", tr("Clear marks"), "clearMarks") + "<hr>" +
+      (unpinned ? entry("pin", tr("Pin marked tabs"), "pinMarked")
+        : entry("pin", tr("Unpin marked tabs"), "unpinMarked")) +
       (state.tabs.some(markedPage) ? entry("star", tr("Bookmark marked tabs"), "bookmarkMarked") : "") +
       (state.tabs.some(tab => markedTabs.has(tab.id) && canUnload(tab))
         ? entry("sleep", tr("Unload marked tabs"), "unloadMarked") : "") +
-      entry("cross", tr("Clear marks"), "clearMarks")
+      "<hr>" + entry("cross", tr("Close marked tabs"), "closeMarked", "", !unpinned || unpinned === state.tabs.length)
     : entry("plus", tr("New tab"), "new", "Ctrl+T") +
       entry("tabs", tr("New tab to the right"), "newRight") +
       entry("duplicate", tr("Duplicate"), "duplicate") +
@@ -2655,6 +2740,10 @@ function receive(m) {
       }
     }
     if (!selection && (markedTabs.size || markAnchor != null)) reconcileMarks();
+    if (panel === "confirmMarked" && !$("#confirmMarked").isCurrent()) {
+      hide();
+      notify(tr("Open tabs changed. Try again."));
+    }
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection);
     if (scopeView) refreshSuggestions("state");

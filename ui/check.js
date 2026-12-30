@@ -219,6 +219,36 @@ async function checkTabGroups(wait) {
   action("closeOthers", keep);
   $("#confirmTabs").click();
   await wait("close other tabs", () => state.tabs.length === 1 && state.active === keep);
+  const opened = [];
+  for (let i = 1; i <= 3; i++) {
+    send("new");
+    await wait("add tab to mark " + i, () => state.tabs.length === i + 1 && !current().pinned);
+    opened.push(state.active);
+  }
+  const [a, b, c] = opened;
+  function mark(...ids) {
+    for (const id of ids) tabNodes.get(id).dispatchEvent(new MouseEvent("mousedown", {
+      bubbles:true, cancelable:true, button:0, metaKey:isMac, ctrlKey:!isMac,
+    }));
+  }
+  const order = [keep, a, c, b];
+  mark(c, a);
+  choose(c, "pinMarked", []);
+  await wait("pin marked tabs in strip order", () => !markedTabs.size && state.active === c &&
+    state.tabs.every((t, i) => t.id === order[i] && t.pinned === (i < 3)));
+  mark(a, c);
+  choose(a, "unpinMarked", []);
+  await wait("unpin without selecting or reordering", () => !markedTabs.size && state.active === c &&
+    state.tabs.every((t, i) => t.id === order[i] && t.pinned === (i === 0)));
+  mark(a, keep, c);
+  choose(c, "closeMarked", []);
+  if (!$("#markedSummary").textContent.includes("2") ||
+      document.activeElement !== $("#panel .actions [data-action=hide]")) throw Error("Marked close prompt");
+  $("#confirmMarked").click();
+  await wait("close marked tabs except pins and select nearest survivor", () =>
+    !markedTabs.size && state.active === b && state.tabs.length === 2 && state.tabs[0].id === keep && state.tabs[0].pinned);
+  send("close", {id:b});
+  await wait("return to pinned tab", () => state.tabs.length === 1 && state.active === keep);
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }

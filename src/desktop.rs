@@ -606,24 +606,23 @@ impl App {
                 }
                 return;
             }
-            "closeOthers" | "closeRight" => {
-                if let Ok(ids) = serde_json::from_value::<Vec<u64>>(m["targets"].clone()) {
-                    let removed = crate::tab_order::take_group(
-                        &mut self.tabs,
-                        id,
-                        cmd == "closeRight",
-                        &ids,
-                        |t| (t.id, t.pinned),
-                    );
-                    if !removed.is_empty() {
-                        for t in removed.into_iter().rev() {
-                            native("close", t.id, "");
-                            self.closed.push(&t.url);
-                        }
-                        if self.index(self.active).is_none() {
-                            self.select(id);
-                        }
-                    }
+            "closeOthers" | "closeRight" | "closeMarked" => {
+                let Some((fallback, removed)) =
+                    crate::tab_order::take_batch(&mut self.tabs, self.active, &m)
+                else {
+                    return;
+                };
+                for t in removed.into_iter().rev() {
+                    native("close", t.id, "");
+                    self.closed.push(&t.url);
+                }
+                if self.index(self.active).is_none() {
+                    return self.select(fallback);
+                }
+            }
+            "pinMarked" => {
+                if !crate::tab_order::pin_marked(&mut self.tabs, &m, |t| &mut t.pinned) {
+                    return;
                 }
             }
             "togglePinned" => {
@@ -1728,6 +1727,122 @@ mod tests {
         app.command(json!({"cmd":"new"}));
         assert_eq!(app.tabs.last().unwrap().id, app.active);
         assert!(app.tabs.iter().all(|t| t.loaded == (t.id == 5)));
+    }
+
+    fn marked_targets(app: &App, ids: &[u64]) -> Vec<Value> {
+        use crate::tab_state::Describe;
+        ids.iter()
+            .map(|&id| {
+                let row = app.tabs[app.index(id).unwrap()].describe();
+                json!({"id":id,"pinned":row.pinned,"url":row.url})
+            })
+            .collect()
+    }
+
+    #[test]
+    fn marked_pins_keep_both_partitions_stable_without_waking_pages() {
+        let mut app = background_tabs();
+        app.tabs[3].home = true;
+        app.tabs[4].loaded = false;
+        let targets = marked_targets(&app, &[1, 3, 4, 5]);
+        assert_eq!(targets[2]["url"], "");
+        let pin = json!({"cmd":"pinMarked","pinned":true,"targets":targets});
+        let sent = messages(|| app.command(pin.clone()));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["kind"], "state");
+        assert_eq!(
+            order(&app),
+            [(1, true), (3, true), (4, true), (5, true), (2, false)]
+        );
+        assert!(messages(|| app.command(pin)).is_empty());
+        let targets = marked_targets(&app, &[1, 4, 2]);
+        app.command(json!({"cmd":"pinMarked","pinned":false,"targets":targets}));
+        assert_eq!(
+            order(&app),
+            [(3, true), (5, true), (1, false), (4, false), (2, false)]
+        );
+        assert_eq!(app.active, 3);
+        assert!(!app.tabs[1].loaded);
+        assert!(app.tabs[3].home && !app.tabs[3].url.is_empty());
+        assert!(app.tabs[4].muted && app.closed.is_empty());
+    }
+
+    #[test]
+    fn marked_close_preserves_the_active_tab_or_wakes_only_the_nearest_survivor() {
+        for (ids, next) in [
+            (vec![2, 4], 3),
+            (vec![3], 4),
+            (vec![3, 4], 2),
+            (vec![2, 3, 4, 5], 1),
+        ] {
+            let mut app = background_tabs();
+            for t in &mut app.tabs {
+                t.url = format!("https://example.org/{}", t.id);
+                t.loaded = t.id == app.active;
+            }
+            let targets = marked_targets(&app, &ids);
+            let close = json!({"cmd":"closeMarked","id":app.active,"targets":targets});
+            let sent = messages(|| app.command(close.clone()));
+            assert_eq!(sent.iter().filter(|m| m["kind"] == "state").count(), 1);
+            assert_eq!(app.active, next);
+            assert!(app.tabs.iter().all(|t| t.loaded == (t.id == next)));
+            let kept: Vec<_> = (1..=5)
+                .filter(|i| !ids.contains(i))
+                .map(|id| (id, id == 1))
+                .collect();
+            assert_eq!(order(&app), kept);
+            let urls: Vec<_> = targets.iter().map(|t| &t["url"]).collect();
+            assert_eq!(recent_list(&mut app)["urls"], json!(urls));
+            assert!(messages(|| app.command(close)).is_empty());
+        }
+    }
+
+    #[test]
+    fn malformed_or_stale_marks_never_apply_a_partial_operation() {
+        let mut app = background_tabs();
+        let original = order(&app);
+        let valid = marked_targets(&app, &[2, 4]);
+        let mut invalid = vec![
+            json!([]),
+            json!(marked_targets(&app, &[2, 2])),
+            json!(marked_targets(&app, &[4, 2])),
+        ];
+        for (key, value) in [
+            ("id", json!(9)),
+            ("id", json!("4")),
+            ("url", json!("https://changed.invalid/")),
+            ("url", Value::Null),
+            ("pinned", json!(true)),
+            ("pinned", json!(0)),
+        ] {
+            let mut stale = json!(valid);
+            stale[1][key] = value;
+            invalid.push(stale);
+        }
+        for targets in invalid {
+            assert!(messages(|| {
+                app.command(json!({"cmd":"pinMarked","pinned":true,"targets":targets}));
+                app.command(json!({"cmd":"closeMarked","id":3,"targets":targets}));
+            })
+            .is_empty());
+        }
+        let pinned = marked_targets(&app, &[1, 2]);
+        assert!(messages(|| {
+            app.command(json!({"cmd":"pinMarked","pinned":"true","targets":valid}));
+            app.command(json!({"cmd":"closeMarked","id":3,"targets":pinned}));
+            app.command(json!({"cmd":"closeMarked","id":5,"targets":valid}));
+            app.command(json!({"cmd":"closeMarked","targets":valid}));
+        })
+        .is_empty());
+        assert_eq!(order(&app), original);
+        app.tabs[0].pinned = false;
+        let all = marked_targets(&app, &[1, 2, 3, 4, 5]);
+        assert!(
+            messages(|| app.command(json!({"cmd":"closeMarked","id":3,"targets":all}))).is_empty()
+        );
+        assert_eq!(app.tabs.len(), 5);
+        assert_eq!(app.active, 3);
+        assert!(app.closed.is_empty());
     }
 
     #[test]

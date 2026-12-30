@@ -1,4 +1,7 @@
 //! Pinned tabs form a prefix. These operations do not select or wake a page.
+use crate::tab_state::Describe;
+use serde_json::Value;
+
 pub fn toggle<T>(tabs: &mut Vec<T>, index: usize, pin: impl Fn(&mut T) -> &mut bool) {
     if index >= tabs.len() {
         return;
@@ -57,6 +60,91 @@ pub fn move_one<T>(
     true
 }
 
+/// Match only the fields shown by the shell, including the empty URL on Home.
+/// A single forward scan rejects missing, duplicated and reordered target IDs.
+fn marked<T: Describe>(tabs: &[T], message: &Value) -> Option<Vec<bool>> {
+    let targets = message["targets"].as_array()?;
+    if targets.is_empty() || targets.len() > tabs.len() {
+        return None;
+    }
+    let mut selected = vec![false; tabs.len()];
+    let mut remaining = tabs.iter().map(Describe::describe).enumerate();
+    for target in targets {
+        let id = target["id"].as_u64().filter(|id| *id != 0)?;
+        let (i, row) = remaining.find(|(_, row)| row.id == id)?;
+        if target["pinned"].as_bool()? != row.pinned || target["url"].as_str()? != row.url {
+            return None;
+        }
+        selected[i] = true;
+    }
+    Some(selected)
+}
+
+pub fn pin_marked<T: Describe>(
+    tabs: &mut [T],
+    message: &Value,
+    pin: impl Fn(&mut T) -> &mut bool,
+) -> bool {
+    let Some(pinned) = message["pinned"].as_bool() else {
+        return false;
+    };
+    let Some(selected) = marked(tabs, message) else {
+        return false;
+    };
+    let mut changed = false;
+    for (tab, selected) in tabs.iter_mut().zip(selected) {
+        if selected {
+            let flag = pin(tab);
+            changed |= *flag != pinned;
+            *flag = pinned;
+        }
+    }
+    if changed {
+        // Stable ordering puts the moved tabs at the existing pin boundary.
+        tabs.sort_by_key(|tab| !tab.describe().pinned);
+    }
+    changed
+}
+
+/// Return the fallback selection and closed tabs in display order. The host
+/// tears down views only after the complete confirmation has been validated.
+pub fn take_batch<T: Describe>(
+    tabs: &mut Vec<T>,
+    active: u64,
+    message: &Value,
+) -> Option<(u64, Vec<T>)> {
+    let cmd = message["cmd"].as_str()?;
+    if matches!(cmd, "closeOthers" | "closeRight") {
+        let anchor = message["id"].as_u64().unwrap_or(active);
+        let ids = serde_json::from_value::<Vec<u64>>(message["targets"].clone()).ok()?;
+        let removed = take_group(tabs, anchor, cmd == "closeRight", &ids, |t| {
+            let row = t.describe();
+            (row.id, row.pinned)
+        });
+        return (!removed.is_empty()).then_some((anchor, removed));
+    }
+    if cmd != "closeMarked" || active == 0 || message["id"].as_u64()? != active {
+        return None;
+    }
+    let selected = marked(tabs, message)?;
+    let index = tabs.iter().position(|t| t.describe().id == active)?;
+    if tabs
+        .iter()
+        .zip(&selected)
+        .any(|(t, &close)| close && t.describe().pinned)
+    {
+        return None;
+    }
+    // Prefer the right on a tie, as in a single close. No survivor means no
+    // change, even if the active tab was included in the confirmation.
+    let next = (0..tabs.len())
+        .filter(|&i| !selected[i])
+        .min_by_key(|&i| (i.abs_diff(index), i < index))?;
+    let fallback = tabs[next].describe().id;
+    let count = message["targets"].as_array()?.len();
+    Some((fallback, remove_group(tabs, count, |i, _| selected[i])))
+}
+
 /// Validate the exact list that was shown in the confirmation. Another tab
 /// can open, close or move before the native host receives the command.
 pub fn take_group<T>(
@@ -78,8 +166,12 @@ pub fn take_group<T>(
     if requested.is_empty() || !ids.eq(requested.iter().copied()) {
         return Vec::new();
     }
-    let mut removed = Vec::with_capacity(requested.len());
-    let mut kept = Vec::with_capacity(tabs.len() - requested.len());
+    remove_group(tabs, requested.len(), target)
+}
+
+fn remove_group<T>(tabs: &mut Vec<T>, count: usize, target: impl Fn(usize, &T) -> bool) -> Vec<T> {
+    let mut removed = Vec::with_capacity(count);
+    let mut kept = Vec::with_capacity(tabs.len() - count);
     for (i, t) in tabs.drain(..).enumerate() {
         if target(i, &t) {
             removed.push(t)

@@ -1027,26 +1027,24 @@ impl Browser {
                     self.choose_with(self.tabs[j].id, true, SyncMode::Selection);
                 }
             }
-            "closeOthers" | "closeRight" => {
-                if let Ok(ids) = serde_json::from_value::<Vec<u64>>(m["targets"].clone()) {
-                    let removed = crate::tab_order::take_group(
-                        &mut self.tabs,
-                        id,
-                        name == "closeRight",
-                        &ids,
-                        |t| (t.id, t.pinned),
-                    );
-                    if !removed.is_empty() {
-                        for t in removed.into_iter().rev() {
-                            self.find.end(t.id);
-                            self.closed.push(&t.url);
-                        }
-                        if self.index(self.active).is_none() {
-                            self.choose(id, true);
-                        } else {
-                            self.sync();
-                        }
+            "closeOthers" | "closeRight" | "closeMarked" => {
+                if let Some((fallback, removed)) =
+                    tab_order::take_batch(&mut self.tabs, self.active, &m)
+                {
+                    for t in removed.into_iter().rev() {
+                        self.find.end(t.id);
+                        self.closed.push(&t.url);
                     }
+                    if self.index(self.active).is_none() {
+                        self.choose(fallback, true);
+                    } else {
+                        self.sync();
+                    }
+                }
+            }
+            "pinMarked" => {
+                if tab_order::pin_marked(&mut self.tabs, &m, |t| &mut t.pinned) {
+                    self.sync();
                 }
             }
             "togglePinned" => {

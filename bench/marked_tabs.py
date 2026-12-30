@@ -1,4 +1,4 @@
-"""Offline tab marking, bookmarking and selective unloading on all Luma shell targets."""
+"""Offline tab marking, pinning, closing, bookmarking and unloading on all shell targets."""
 import json
 import os
 
@@ -6,7 +6,7 @@ import psutil
 from playwright.sync_api import expect, sync_playwright
 
 from bookmark_folder import document, offline
-from bookmarks import shell
+from bookmarks import ROOT, shell
 from downloads import commands, deliver
 from tabs import GEOMETRY, MENU
 
@@ -23,6 +23,7 @@ def exercise(page, host):
     panel = page.locator("#panel")
     menu = panel.locator('#tabContext[role="menu"]')
     confirm = panel.locator("#confirmUnloadBackground")
+    close = panel.locator("#confirmMarked")
     cancel = panel.locator('.actions [data-action="hide"]')
     form = panel.locator("#bookmarkForm")
     folder = form.locator("#newFolder")
@@ -104,6 +105,24 @@ def exercise(page, host):
         targets = [dict(id=tabs[i]["id"], url=tabs[i]["url"]) for i in indices]
         assert commands(page) == [dict(cmd="unloadBackground", id=tabs[active]["id"], targets=targets)]
 
+    def targets_for(indices):
+        return [{key: tabs[i][key] for key in ("id", "pinned", "url")} for i in indices]
+
+    def ask_close(i, count, keyboard=False):
+        assert "closeMarked" in context(i, keyboard)
+        if keyboard:
+            page.keyboard.press("End")
+            page.keyboard.press("Enter")
+        else:
+            menu.locator('[data-action="closeMarked"]').click()
+        dialog = panel.get_by_role("alertdialog")
+        expect(dialog).to_have_accessible_name("Close marked tabs?")
+        expect(dialog).to_have_accessible_description(
+            f"Tabs to close: {count}. Pinned tabs stay open. Unsaved changes may be lost.")
+        expect(cancel).to_be_focused()
+        assert dialog.evaluate(MENU)["fits"]
+        assert not commands(page), "Closed before confirmation"
+
     def bookmark(i):
         assert "bookmarkMarked" in context(i)
         menu.locator('[data-action="bookmarkMarked"]').click()
@@ -165,6 +184,123 @@ def exercise(page, host):
     assert "bookmarkMarked" not in context(9)
     menu.locator('[data-action="clearMarks"]').click()
     check([])
+
+    # A mixed set has one common destination. Include Home, sleeping, busy, active
+    # and duplicate addresses, with IDs in strip order regardless of marking order.
+    indices = [0, 1, 2, 3, 4, 5, 9]
+    for i in reversed(indices):
+        click(i, modifier)
+    actions = context(1, keyboard=True)
+    assert "pinMarked" in actions and "unpinMarked" not in actions
+    for _ in range(actions.index("pinMarked")):
+        page.keyboard.press("ArrowDown")
+    page.keyboard.press("Enter")
+    assert commands(page) == [dict(cmd="pinMarked", pinned=True, targets=targets_for(indices))]
+    check([])
+    tabs[1]["pinned"] = True
+    publish()
+    click(0, modifier)
+    click(1, modifier)
+    actions = context(1)
+    assert "unpinMarked" in actions and "pinMarked" not in actions and "closeMarked" not in actions
+    expect(menu.locator('[data-action="closeMarked"]')).to_be_disabled()
+    menu.locator('[data-action="unpinMarked"]').click()
+    assert commands(page) == [dict(cmd="pinMarked", pinned=False, targets=targets_for([0, 1]))]
+    check([])
+
+    # Never offer to close the last tab. Keeping even one pinned tab makes it safe.
+    tabs[0]["pinned"] = tabs[1]["pinned"] = False
+    publish()
+    click(0, modifier)
+    click(-1, "Shift")
+    assert "closeMarked" not in context(1)
+    expect(menu.locator('[data-action="closeMarked"]')).to_be_disabled()
+    page.keyboard.press("Escape")
+    tabs[0]["pinned"] = True
+    publish()
+    ask_close(1, len(tabs) - 1, keyboard=True)
+    page.keyboard.press("Enter")
+    expect(panel).to_be_hidden()
+    expect(tab(1)).to_be_focused()
+    check(range(len(tabs)))
+    click(active)
+
+    for i in reversed(indices):
+        click(i, modifier)
+    ask_close(3, 6)
+    page.keyboard.press("Shift+Tab")
+    expect(close).to_be_focused()
+    page.keyboard.press("Tab")
+    expect(cancel).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(tab(3)).to_be_focused()
+    check(indices)
+    for change in ("url", "pin", "order", "active", "missing"):
+        ask_close(3, 6)
+        detached = close.element_handle()
+        original = [t.copy() for t in tabs]
+        if change == "active":
+            deliver(page, dict(kind="selection", active=tabs[6]["id"], revision=revision, home=False,
+                               back=False, forward=False, zoom=100, reopen=False, max=False, full=False, recovery=0))
+        else:
+            if change == "url":
+                tabs[4]["url"] = "https://changed.invalid/"
+            elif change == "pin":
+                tabs[1]["pinned"] = True
+            elif change == "order":
+                tabs[1], tabs[4] = tabs[4], tabs[1]
+            else:
+                tabs.pop(9)
+            publish()
+        expect(panel).to_be_hidden()
+        tabs = original
+        publish()
+        detached.evaluate("el => el.click()")
+        if change == "missing":
+            click(9, modifier)
+        check(indices)
+    ask_close(3, 6, keyboard=True)
+    tabs[4]["title"] = "Background title change"
+    publish()
+    page.keyboard.press("Tab")
+    expect(close).to_be_focused()
+    page.keyboard.press("Enter")
+    assert commands(page) == [dict(cmd="closeMarked", id=tabs[active]["id"], targets=targets_for(indices[1:]))]
+    check([])
+
+    # Localized prompts and menu items remain usable on a short desktop.
+    viewport = page.viewport_size
+    page.set_viewport_size(dict(width=viewport["width"], height=280))
+    click(1, modifier)
+    for lang in ("es", "ru"):
+        labels = json.loads((ROOT / "locales" / (lang + ".json")).read_text("utf-8"))
+        deliver(page, dict(kind="locale", locale=lang, labels=labels))
+        assert "closeMarked" in context(1)
+        menu.get_by_text(labels["Close marked tabs"], exact=True).click()
+        expect(panel.get_by_role("alertdialog")).to_have_accessible_name(labels["Close marked tabs?"])
+        assert panel.evaluate(MENU)["fits"]
+        cancel.click()
+    deliver(page, dict(kind="locale", locale="en", labels={}))
+    page.set_viewport_size(viewport)
+    click(active)
+    check([])
+
+    # Six targets easily fit as UTF-16 code units and exceed the bridge's UTF-8 limit.
+    original = [t.copy() for t in tabs]
+    for t in tabs[1:7]:
+        t["url"] += "界" * 1900
+    publish()
+    click(1, modifier)
+    click(6, "Shift")
+    for command in ("pinMarked", "closeMarked"):
+        assert command in context(1)
+        menu.locator(f'[data-action="{command}"]').click()
+        expect(panel).to_be_hidden()
+        expect(page.locator("#toast")).to_have_text("Too many tab addresses. Mark fewer tabs and try again.")
+        check(range(1, 7))
+    tabs = original
+    publish()
+    click(active)
 
     # Include pinned, active, sleeping and busy pages, with two separate IDs
     # for the same address. Exclude marked Home (9) and the unmarked page (10).
