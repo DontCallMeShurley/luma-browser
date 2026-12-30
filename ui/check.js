@@ -565,26 +565,39 @@ async function checkHomeControl(wait, url) {
   const button = () => $("#homeButton");
   if (db.show_home || db.home_url || button()?.offsetWidth) throw Error("Home defaults");
   action("settings");
+  const search = $("#settingsSearch");
+  if (document.activeElement !== search) throw Error("Settings search focus");
+  search.value = tr("Show Home button");
+  search.dispatchEvent(new Event("input", {bubbles:true}));
+  const enter = new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true});
+  search.dispatchEvent(enter);
+  if (!enter.defaultPrevented || document.activeElement !== $("#showHome") ||
+      !$("#showHome").offsetWidth || $("#language").offsetWidth || db.show_home)
+    throw Error("Settings search target");
   $("#showHome").click();
   $("#saveHome").click();
   await wait("show Home without changing the startup page", () => db.show_home && !db.home_url &&
     db.startup === "new" && button()?.offsetWidth && $("#homeStatus")?.textContent);
   hide();
+  const rows = state.tabs;
   button().click();
   await wait("go Home in the current tab", () => state.home && state.forward &&
     state.active === original && state.tabs.length === count);
+  if (state.tabs !== rows || addr.value || !current().title) throw Error("Home tab update");
   $("#forward").click();
   await wait("return from Home without losing this page", () => !state.home && state.active === original &&
     current().title === "Luma Second" && !current().busy);
+  if (state.tabs !== rows || addr.value !== current().url) throw Error("Forward tab update");
   send("setHome", {enabled:true, url});
   await wait("set the isolated test Home address", () => db.home_url === url && db.show_home);
   $("#newtab").click();
   await wait("new tab stays blank with a configured Home", () => state.active !== original &&
     state.tabs.length === count + 1 && state.home && !current().busy);
-  const added = state.active;
+  const added = state.active, newRows = state.tabs;
   button().click();
   await wait("use the configured Home address in this tab", () => current().title === "Luma First" &&
     state.active === added && !state.home && !current().busy && state.tabs.length === count + 1);
+  if (state.tabs !== newRows || addr.value !== current().url) throw Error("Custom Home tab update");
   send("select", {id:original});
   await wait("reselect the original page after testing Home", () => state.active === original);
   send("close", {id:added});

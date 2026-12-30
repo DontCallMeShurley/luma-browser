@@ -47,9 +47,9 @@ impl SyncMode {
     /// Decide before a cold selection creates a view or changes the busy flag.
     pub fn for_target(self, home: bool, loaded: bool, busy: bool) -> Self {
         match self {
-            // The inserted row includes its new busy state. Other compact
-            // selections require the replacement row to be unchanged.
-            Self::Insert(_) => self,
+            // Insertion and navigation in the active tab send the resulting
+            // row, including any change to Home, loading or sleeping state.
+            Self::Insert(_) | Self::Update(_) => self,
             Self::Selection | Self::Remove { .. } if home || (loaded && !busy) => self,
             _ => Self::Full,
         }
@@ -379,6 +379,20 @@ mod tests {
         assert!(update.len() < 1024 && update.len() * 100 < full.len());
         assert_eq!(tabs.iter().map(|t| t.1.get()).sum::<usize>(), 1);
         assert_eq!(tabs[index].1.get(), 1);
+    }
+
+    #[test]
+    fn active_navigation_can_send_a_busy_row_while_switching_tabs_requires_a_snapshot() {
+        for (loaded, busy) in [(false, false), (false, true), (true, true)] {
+            assert!(matches!(
+                SyncMode::Update(3).for_target(false, loaded, busy),
+                SyncMode::Update(3)
+            ));
+            assert!(matches!(
+                SyncMode::Selection.for_target(false, loaded, busy),
+                SyncMode::Full
+            ));
+        }
     }
 
     #[test]

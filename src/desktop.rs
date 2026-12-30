@@ -523,7 +523,7 @@ impl App {
         if tab.loaded {
             native("load", tab.id, &tab.url)
         }
-        self.select(self.active);
+        self.select_with(self.active, SyncMode::Update(i));
     }
     fn unload(&mut self, id: u64, url: &str) -> bool {
         let Some(i) = self.index(id) else {
@@ -855,7 +855,7 @@ impl App {
                 return match home_address(&self.db.home_url, self.test_origin.as_deref()) {
                     Ok(address) if address.is_empty() => {
                         self.tabs[i].home = true;
-                        self.select(self.active);
+                        self.select_with(self.active, SyncMode::Update(i));
                     }
                     Ok(address) => self.navigate(&address),
                     Err(error) => notice(error),
@@ -863,11 +863,11 @@ impl App {
             }
             "back" if !self.current().home && !self.current().back => {
                 self.tabs[i].home = true;
-                self.select(self.active)
+                return self.select_with(self.active, SyncMode::Update(i));
             }
             "forward" if self.current().home && !self.current().url.is_empty() => {
                 self.tabs[i].home = false;
-                self.select(self.active)
+                return self.select_with(self.active, SyncMode::Update(i));
             }
             "back" | "forward" | "reload" | "reloadBypass" | "stop"
                 if !self.current().home && self.current().loaded =>
@@ -1802,17 +1802,70 @@ mod tests {
         let moved = messages(|| app.command(json!({"cmd":"moveLeft","id":5})));
         assert_eq!(moved[0]["kind"], "state");
         assert_eq!(moved[0]["tabs"][3]["id"], 5);
-        for cmd in [json!({"cmd":"new"}), json!({"cmd":"close","id":6})] {
+        for cmd in [
+            json!({"cmd":"new"}),
+            json!({"cmd":"close","id":6}),
+            json!({"cmd":"go","url":"https://example.org/new"}),
+        ] {
             assert_eq!(one_tab_update(&mut app, cmd)["kind"], "state");
         }
         app.ready = true;
         for cmd in [
             json!({"cmd":"togglePinned","id":3}),
-            json!({"cmd":"go","url":"https://example.org/new"}),
             json!({"cmd":"closeRight","id":2,"targets":[5,4]}),
         ] {
             assert_eq!(one_tab_update(&mut app, cmd)["kind"], "state");
         }
+    }
+
+    #[test]
+    fn submitting_an_address_and_crossing_home_only_replace_the_active_row() {
+        let mut app = background_tabs();
+        app.ready = true;
+        app.sync();
+        app.command(json!({"cmd":"newRight","id":2}));
+        let before = order(&app);
+        let url = "https://example.org/article?q=1#end";
+        assert!(TEST_VIEWS
+            .with(|cell| cell.replace(Some(Vec::new())))
+            .is_none());
+        let go = one_tab_update(&mut app, json!({"cmd":"go","url":url}));
+        let home = one_tab_update(&mut app, json!({"cmd":"back"}));
+        let forward = one_tab_update(&mut app, json!({"cmd":"forward"}));
+        // The page is still loading behind Home. Going forward must not reload it.
+        assert_eq!(
+            TEST_VIEWS.with(|cell| cell.take().unwrap()),
+            [
+                json!(["load", 6, url]),
+                json!(["select", 6, ""]),
+                json!(["focus", 6, ""]),
+                json!(["select", 0, ""]),
+                json!(["focus", 0, ""]),
+                json!(["select", 6, ""]),
+                json!(["focus", 6, ""]),
+            ]
+        );
+        for (message, revision, local) in [(&go, 3, false), (&home, 4, true), (&forward, 5, false)]
+        {
+            assert_eq!(message["kind"], "tabUpdated");
+            assert_eq!(message["revision"], revision);
+            assert_eq!(message["active"], 6);
+            assert_eq!(message["index"], 2);
+            assert_eq!(message["tab"]["id"], 6);
+            assert_eq!(message["tab"]["url"], if local { "" } else { url });
+            assert_eq!(message["tab"]["busy"], !local);
+            assert_eq!(message["tab"]["sleeping"], false);
+            assert_eq!(message["home"], local);
+            assert_eq!(message["back"], !local);
+            assert_eq!(message["forward"], local);
+            assert!(message.get("tabs").is_none());
+        }
+        let full = one_tab_update(&mut app, json!({"cmd":"syncTabs"}));
+        assert_eq!(full["kind"], "state");
+        assert_eq!(full["revision"], 6);
+        assert_eq!(full["tabs"][2], forward["tab"]);
+        assert_eq!(order(&app), before);
+        assert!(app.db.history.is_empty());
     }
 
     #[test]
@@ -3077,17 +3130,30 @@ mod tests {
         let before = order(&app);
         let url = app.current().url.clone();
         assert!(app.current().back && !app.db.show_home);
-        for _ in 0..2 {
+        app.sync();
+        for revision in [2, 3] {
             let sent = messages(|| app.command(json!({"cmd":"goHome"})));
+            assert_eq!(sent.len(), 3);
             assert_eq!(sent[0]["kind"], "dismiss");
+            assert_eq!(sent[1]["kind"], "tabUpdated");
+            assert_eq!(sent[1]["revision"], revision);
+            assert_eq!(sent[1]["index"], 2);
+            assert_eq!(sent[1]["active"], 3);
             assert_eq!(sent[1]["home"], true);
+            assert_eq!(sent[1]["back"], false);
             assert_eq!(sent[1]["forward"], true);
-            assert_eq!(sent[1]["tabs"][2]["url"], "");
+            assert_eq!(sent[1]["tab"]["url"], "");
+            assert!(sent[1].get("tabs").is_none());
             assert_eq!(sent[2]["cmd"], "address");
             assert!(app.current().home && app.current().loaded && app.current().resumable);
             assert_eq!(app.current().url, url);
         }
-        app.command(json!({"cmd":"forward"}));
+        let shown = one_tab_update(&mut app, json!({"cmd":"forward"}));
+        assert_eq!(shown["kind"], "tabUpdated");
+        assert_eq!(shown["revision"], 4);
+        assert_eq!(shown["tab"]["url"], url);
+        assert_eq!(shown["tab"]["busy"], false);
+        assert_eq!(shown["forward"], false);
         assert_eq!(order(&app), before);
         assert_eq!(app.active, 3);
         assert!(!app.current().home && !app.current().busy && app.current().back);
@@ -3127,7 +3193,16 @@ mod tests {
             [json!({"kind":"homeSaved","ok":false,"error":"Could not save Home settings."})]
         );
         assert!(!app.db.show_home);
-        app.command(json!({"cmd":"goHome","url":"https://ignored.example/","id":5}));
+        app.sync();
+        let custom = one_tab_update(
+            &mut app,
+            json!({"cmd":"goHome","url":"https://ignored.example/","id":5}),
+        );
+        assert_eq!(custom["kind"], "tabUpdated");
+        assert_eq!(custom["home"], false);
+        assert_eq!(custom["tab"]["id"], 3);
+        assert_eq!(custom["tab"]["busy"], true);
+        assert_eq!(custom["tab"]["url"], "https://work.example/");
         assert_eq!(app.active, 3);
         assert_eq!(order(&app), before);
         assert!(app.current().busy && !app.current().home && !app.current().resumable);

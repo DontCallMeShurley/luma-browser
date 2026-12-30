@@ -194,13 +194,13 @@ FIXTURE = """async ({work, candidate, diagnostic}) => {
 }"""
 
 
-def compare(browser, host, pages, work, pairs):
+def compare(browser, host, pages, work, pairs, fixture):
     warmup, samples, summary = [], [], {}
     for pair in range(pairs + 1):
         for variant in (pages if pair % 2 else reversed(pages)):
             candidate = variant == "candidate"
             with offline(browser, pages[variant], host) as page:
-                values = page.evaluate(FIXTURE, dict(work=work, candidate=candidate, diagnostic=candidate and not pair))
+                values = page.evaluate(fixture, dict(work=work, candidate=candidate, diagnostic=candidate and not pair))
             (samples if pair else warmup).append(dict(pair=pair, variant=variant, **values))
     if len({s["initial_bytes"] for s in warmup + samples}) != 1:
         raise RuntimeError("Initial state differs between samples")
@@ -216,8 +216,8 @@ def compare(browser, host, pages, work, pairs):
     return dict(warmup=warmup, samples=samples, summary=summary)
 
 
-def main():
-    cli = argparse.ArgumentParser(description=__doc__, epilog=METHOD)
+def run(fixture, scenarios, method, excludes, baseline, updates, path, description):
+    cli = argparse.ArgumentParser(description=description, epilog=method)
     mode = cli.add_mutually_exclusive_group()
     mode.add_argument("--pairs", type=int, default=6, help="Even number of measured pairs per scenario")
     mode.add_argument("--check", action="store_true", help="Only validate the warm-up pair")
@@ -228,13 +228,14 @@ def main():
     if os.name == "nt":
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
-    source = {"baseline": shell(BASELINE), "candidate": shell(None)}
+    source = {"baseline": shell(baseline), "candidate": shell(None)}
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).strip()
-    report = dict(revision=revision, baseline=BASELINE, candidate="workspace", scenarios=SCENARIOS,
-                  updates_per_batch=18, pairs=args.pairs, warmup_pairs=1, viewport=VIEWPORT, metric=METHOD,
-                  excludes=EXCLUDES, playwright=version("playwright"), engines={},
-                  fixture_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
+    report = dict(revision=revision, baseline=baseline or "workspace (full state)", candidate="workspace",
+                  scenarios=scenarios,
+                  updates_per_batch=updates, pairs=args.pairs, warmup_pairs=1, viewport=VIEWPORT, metric=method,
+                  excludes=excludes, playwright=version("playwright"), engines={},
+                  fixture_sha256=hashlib.sha256(path.read_bytes()).hexdigest())
     flags = ["--disable-background-networking", "--disable-component-update", "--disable-sync",
              "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"]
     with sync_playwright() as p:
@@ -242,8 +243,8 @@ def main():
             pages = {key: document(html, host) for key, html in source.items()}
             browser = engine.launch(headless=True, args=flags if engine == p.chromium else [])
             try:
-                cases = {k: compare(browser, host, pages, work, 0 if args.check else args.pairs)
-                         for k, work in SCENARIOS.items()}
+                cases = {k: compare(browser, host, pages, work, 0 if args.check else args.pairs, fixture)
+                         for k, work in scenarios.items()}
                 report["engines"][engine.name] = dict(
                     host=host, version=browser.version, scenarios=cases,
                     html_sha256={k: hashlib.sha256(v.encode()).hexdigest() for k, v in pages.items()})
@@ -255,4 +256,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    run(FIXTURE, SCENARIOS, METHOD, EXCLUDES, BASELINE, 18, Path(__file__), __doc__)

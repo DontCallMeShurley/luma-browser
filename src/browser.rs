@@ -158,6 +158,35 @@ mod tab_tests {
     }
 
     #[test]
+    fn submission_before_controller_creation_keeps_the_active_row_awake() {
+        let mut tabs = [Tab::new(2), Tab::new(7)];
+        let revision = TabRevision::default();
+        let update = |rows: &[Tab]| {
+            let tab = &rows[1];
+            let mode = SyncMode::Update(1).for_target(tab.home, tab.view.is_some(), tab.busy);
+            serde_json::to_value(revision.payload(mode, rows)).unwrap()
+        };
+        assert_eq!(update(&tabs)["kind"], "state");
+        let address = "https://example.org/article";
+        assert!(tabs[1].begin_navigation(address.into(), |view, _| view.is_none()));
+        let submitted = update(&tabs);
+        assert_eq!(submitted["kind"], "tabUpdated");
+        assert_eq!(submitted["index"], 1);
+        assert_eq!(submitted["tab"]["id"], 7);
+        assert_eq!(submitted["tab"]["url"], address);
+        assert_eq!(submitted["tab"]["busy"], true);
+        assert_eq!(submitted["tab"]["sleeping"], false);
+
+        tabs[1].home = true;
+        let home = update(&tabs);
+        assert_eq!(home["tab"]["url"], "");
+        assert_eq!(home["tab"]["busy"], false);
+        assert_eq!(tabs[1].url, address);
+        tabs[1].home = false;
+        assert_eq!(update(&tabs)["tab"], submitted["tab"]);
+    }
+
+    #[test]
     fn rejected_navigation_preserves_the_displayed_document_and_history_controls() {
         let mut tab = Tab::opening(1, Some("https://example.org/one".into())).unwrap();
         tab.title = "Previous page".into();
@@ -745,7 +774,7 @@ impl Browser {
                 post(Event::Error(id, e.to_string()))
             }
         }
-        self.choose(id, true);
+        self.choose_with(id, true, SyncMode::Update(idx));
         Ok(())
     }
     unsafe fn unload(&mut self, id: u64, url: &str) {
@@ -1416,7 +1445,7 @@ impl Browser {
                 match home_address(&self.db.home_url, self.test_origin.as_deref()) {
                     Ok(address) if address.is_empty() => {
                         self.tabs[i].home = true;
-                        self.choose(self.active, true);
+                        self.choose_with(self.active, true, SyncMode::Update(i));
                     }
                     Ok(address) => self.navigate(address)?,
                     Err(error) => self.notify(error),
@@ -1424,11 +1453,11 @@ impl Browser {
             }
             "back" if !self.active().home && !self.active().back => {
                 self.tabs[i].home = true;
-                self.choose(self.active, true);
+                self.choose_with(self.active, true, SyncMode::Update(i));
             }
             "forward" if self.active().home && !self.active().url.is_empty() => {
                 self.tabs[i].home = false;
-                self.choose(self.active, true);
+                self.choose_with(self.active, true, SyncMode::Update(i));
             }
             "back" | "forward" | "reload" | "reloadBypass" | "stop" | "zoom" | "devtools"
                 if !self.active().home =>
