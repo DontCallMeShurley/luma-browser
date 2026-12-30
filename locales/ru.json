@@ -33,6 +33,7 @@
   "Maximize": "Развернуть",
   "Stop": "Остановить",
   "Reload (Ctrl+R)": "Обновить (Ctrl+R)",
+  "Reload without cache": "Обновить без кеша",
   "Close": "Закрыть",
   "Open in Luma": "Открыть в Luma",
   "Open in Chrome": "Открыть в Chrome",

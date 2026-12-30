@@ -3,7 +3,20 @@ use std::sync::mpsc;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub type Outcome<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+// Visibility is only changed by the host. Avoid one cross-process setter per
+// sleeping or background view on every layout. Retry after a failed setter.
+#[derive(Default)]
+struct Visibility(Cell<Option<bool>>);
+impl Visibility {
+    fn update(&self, visible: bool, apply: impl FnOnce() -> bool) {
+        if self.0.get() != Some(visible) {
+            self.0.set(apply().then_some(visible));
+        }
+    }
+}
+
 pub struct View {
+    visibility: Visibility,
     pub ctl: ICoreWebView2Controller,
     pub web: ICoreWebView2,
 }
@@ -72,7 +85,9 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x54 => "new",
             0x57 | 0x73 => "close",
             0x4c | 0x4b | 0x45 => "address",
+            0x52 if shift => "reloadBypass",
             0x52 => "reload",
+            0x74 => "reloadBypass",
             0x46 if !shift => "find",
             0x50 if !shift => "print",
             0x48 => "history",
@@ -100,6 +115,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
         }
     } else if !alt && !ctrl {
         match key {
+            0x74 if shift => "reloadBypass",
             0x74 => "reload",
             0x75 => "address",
             0x7a => "fullscreen",
@@ -331,7 +347,15 @@ impl View {
                 );
             }
         }
-        Ok(Self { web, ctl })
+        Ok(Self {
+            web,
+            ctl,
+            visibility: Visibility::default(),
+        })
+    }
+    pub unsafe fn set_visible(&self, visible: bool) {
+        self.visibility
+            .update(visible, || self.ctl.SetIsVisible(visible).is_ok());
     }
     pub unsafe fn focus(&self) {
         let _ = self
@@ -342,6 +366,14 @@ impl View {
         if let Ok(json) = serde_json::to_string(&message) {
             let _ = self.web.PostWebMessageAsJson(&HSTRING::from(json));
         }
+    }
+    pub unsafe fn reload_bypass(&self) -> windows::core::Result<()> {
+        // Fixed, page-scoped request. Never retry on cancellation of a form repost.
+        self.web.CallDevToolsProtocolMethod(
+            w!("Page.reload"),
+            w!(r#"{"ignoreCache":true,"checkForRepost":true}"#),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        )
     }
     pub unsafe fn icon(&self, id: u64) {
         if let Ok(w) = self.web.cast::<ICoreWebView2_15>() {
@@ -376,7 +408,50 @@ impl View {
 }
 #[cfg(test)]
 mod test {
+    #[test]
+    fn visibility_skips_unchanged_views_but_retries_errors() {
+        let state = super::Visibility::default();
+        let mut requests = Vec::new();
+        for (visible, success) in [
+            (false, true),
+            (false, true),
+            (true, false),
+            (true, true),
+            (true, true),
+            (false, true),
+            (false, true),
+        ] {
+            state.update(visible, || {
+                requests.push(visible);
+                success
+            });
+        }
+        assert_eq!(requests, [false, true, true, false]);
+    }
+
     use super::*;
+    #[test]
+    fn reload_shortcuts_keep_normal_and_bypass_distinct() {
+        let normal = json!({"cmd":"reload"});
+        let bypass = json!({"cmd":"reloadBypass"});
+        for (key, ctrl, shift, expected) in [
+            (0x52, true, false, &normal),
+            (0x52, true, true, &bypass),
+            (0x74, false, false, &normal),
+            (0x74, false, true, &bypass),
+            (0x74, true, false, &bypass),
+            (0x74, true, true, &bypass),
+        ] {
+            assert_eq!(
+                key_command(key, ctrl, shift, false).as_ref(),
+                Some(expected)
+            );
+            assert!(key_command(key, ctrl, shift, true).is_none());
+        }
+        assert!(key_command(0x52, false, false, false).is_none());
+        assert!(key_command(0x52, false, true, false).is_none());
+    }
+
     #[test]
     fn moving_tabs_uses_shift_and_keeps_page_navigation_distinct() {
         for (key, select, reorder) in [(0x21, "prev", "moveLeft"), (0x22, "next", "moveRight")] {

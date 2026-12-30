@@ -152,7 +152,9 @@ pub struct Browser {
     benchmark_url: Option<String>,
     visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
-    page_controller: Option<Event>,
+    // Only one restored page can load before the first native UI snapshot.
+    startup_event: Option<Event>,
+    shell_html: Option<HSTRING>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -165,7 +167,8 @@ impl Browser {
         create(&env, frame.bar, 0)?;
         let mut app = Self {
             startup_notice: None,
-            page_controller: None,
+            startup_event: None,
+            shell_html: None,
             frame,
             find: find::PageFind::default(),
             env,
@@ -212,6 +215,8 @@ impl Browser {
             return Err("The navigation test requires a loopback benchmark port".into());
         }
         app.prepare_startup();
+        // Convert the static HTML while the controllers are starting on WebView2's side.
+        app.shell_html = Some(HSTRING::from(interface_html()));
         Ok(app)
     }
     // Defer controller creation for restored background tabs until selection.
@@ -279,16 +284,20 @@ impl Browser {
         if let Some(notice) = self.startup_notice.take() {
             self.notify(notice);
         }
-        // The controller may be ready early, but start navigation only when the UI is ready.
-        if let Some(event) = self.page_controller.take() {
-            post(event);
-        }
         self.resize();
         self.sync();
+        // A fast local page can finish before the shell has its library and tab state.
+        if let Some(event) = self.startup_event.take() {
+            post(event);
+        }
         if self.pending.is_some() {
             self.ui_cmd("recovery");
         } else if self.active().home {
             self.ui_cmd("address");
+        } else if !self.testing {
+            if let Some(view) = &self.active().view {
+                view.focus();
+            }
         }
     }
     fn checkpoint(&mut self, clean: bool) {
@@ -396,7 +405,7 @@ impl Browser {
         );
         if let Some(v) = &self.ui {
             let _ = v.ctl.SetBounds(bar);
-            let _ = v.ctl.SetIsVisible(!self.frame.full());
+            v.set_visible(!self.frame.full());
         }
         for tab in &self.tabs {
             if let Some(v) = &tab.view {
@@ -404,7 +413,7 @@ impl Browser {
                 if visible {
                     let _ = v.ctl.SetBounds(web);
                 }
-                let _ = v.ctl.SetIsVisible(visible);
+                v.set_visible(visible);
             }
         }
     }
@@ -890,11 +899,14 @@ impl Browser {
                 self.tabs[i].home = false;
                 self.choose(self.active, true);
             }
-            "back" | "forward" | "reload" | "stop" | "zoom" | "devtools" if !self.active().home => {
+            "back" | "forward" | "reload" | "reloadBypass" | "stop" | "zoom" | "devtools"
+                if !self.active().home =>
+            {
                 if let Some(v) = &self.tabs[i].view {
                     let _ = match name {
                         "back" => v.web.GoBack(),
                         "forward" => v.web.GoForward(),
+                        "reloadBypass" => v.reload_bypass(),
                         "stop" => v.web.Stop(),
                         "devtools" => v.web.OpenDevToolsWindow(),
                         "zoom" => v
@@ -1155,17 +1167,23 @@ impl Browser {
             Event::Command(m) => return self.command(m),
             Event::Created(0, c) => {
                 let v = View::attach(c, 0, self.db.save_passwords)?;
-                let html = interface_html();
+                let html = self.shell_html.take().ok_or("Unexpected second shell")?;
                 self.ui = Some(v);
                 self.resize();
-                self.ui
-                    .as_ref()
-                    .unwrap()
-                    .web
-                    .NavigateToString(&HSTRING::from(html))?;
+                self.ui.as_ref().unwrap().web.NavigateToString(&html)?;
+                // Overlap the selected page's navigation with parsing the local UI.
+                // A crash prompt never creates a page until the user chooses Restore.
+                if matches!(self.startup_event, Some(Event::Created(..))) {
+                    if let Some(event) = self.startup_event.take() {
+                        post(event);
+                    }
+                }
             }
-            Event::Created(1.., _) | Event::Error(1.., _) if !self.ready => {
-                self.page_controller = Some(e);
+            Event::Created(1.., _) if self.ui.is_none() => {
+                self.startup_event = Some(e);
+            }
+            Event::Visit(_) | Event::Error(1.., _) if !self.ready => {
+                self.startup_event = Some(e);
             }
             Event::Created(id, c) => {
                 let Some(i) = self.index(id) else {
@@ -1187,7 +1205,7 @@ impl Browser {
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
                     post(Event::Error(id, "Address unavailable".into()))
                 }
-                if self.active == id && !self.testing && !self.active().home {
+                if self.ready && self.active == id && !self.testing && !self.active().home {
                     v.focus()
                 }
             }

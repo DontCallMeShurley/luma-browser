@@ -1,11 +1,54 @@
-use std::{env, fs, path::PathBuf, process::Command};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+fn ui_asset(name: &str) -> Vec<u8> {
+    let path = format!("ui/{name}");
+    println!("cargo:rerun-if-changed={path}");
+    fs::read(&path).unwrap_or_else(|err| panic!("Read {path}: {err}"))
+}
+
+fn build_shell(out: &Path, target_os: &str) {
+    let mut marks = serde_json::Map::new();
+    for (key, mime, file) in [
+        ("app", "svg+xml", "app.svg"),
+        ("g", "png", "g.png"),
+        ("google", "png", "google.png"),
+        ("yt", "png", "yt.png"),
+        ("chatgpt", "svg+xml", "chatgpt.svg"),
+        ("github", "png", "github.png"),
+        ("maps", "png", "maps.png"),
+        ("vk", "png", "vk.png"),
+        ("wiki", "x-icon", "wiki.ico"),
+    ] {
+        let data = STANDARD.encode(ui_asset(&format!("marks/{file}")));
+        let uri = format!("data:image/{mime};base64,{data}");
+        marks.insert(key.to_owned(), uri.into());
+    }
+    let marks = serde_json::to_string(&marks).expect("Serialize built-in icons");
+    let text = |name| String::from_utf8(ui_asset(name)).expect("UTF-8 shell source");
+    let html = text("shell.html")
+        .replace("/*STYLE*/", &text("style.css"))
+        .replace("/*SCRIPT*/", &text("app.js"))
+        .replace("LUMA_BUILD_VERSION", env!("CARGO_PKG_VERSION"))
+        .replace("LUMA_TARGET_OS", target_os)
+        .replace("LUMA_BUILTIN_MARKS", &marks);
+    fs::write(out.join("shell.html"), html).expect("Write embedded interface");
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    if env::var("CARGO_CFG_TARGET_OS").unwrap() != "windows" {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    build_shell(&out, &target_os);
+    if target_os != "windows" {
         build_webkit();
         return;
     }
-    let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     println!("cargo:rerun-if-env-changed=LUMA_NOTICES_FILE");
     let notices = out.join("notices.txt");
     if let Some(path) = env::var_os("LUMA_NOTICES_FILE") {

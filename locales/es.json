@@ -33,6 +33,7 @@
   "Maximize": "Maximizar",
   "Stop": "Detener",
   "Reload (Ctrl+R)": "Recargar (Ctrl+R)",
+  "Reload without cache": "Recargar sin caché",
   "Close": "Cerrar",
   "Open in Luma": "Abrir en Luma",
   "Open in Chrome": "Abrir en Chrome",

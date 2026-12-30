@@ -1,36 +1,6 @@
-use serde_json::json;
-
-const SHELL: &str = include_str!("../ui/shell.html");
-const STYLE: &str = include_str!("../ui/style.css");
-const SCRIPT: &str = include_str!("../ui/app.js");
-
-pub fn interface_html() -> String {
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    macro_rules! mark {
-        ($mime:literal,$file:literal) => {
-            format!(
-                concat!("data:image/", $mime, ";base64,{}"),
-                STANDARD.encode(include_bytes!(concat!("../ui/marks/", $file)))
-            )
-        };
-    }
-    let images = json!({
-        "app":mark!("svg+xml","app.svg"),
-        "g":mark!("png","g.png"),
-        "google":mark!("png","google.png"),
-        "yt":mark!("png","yt.png"),
-        "chatgpt":mark!("svg+xml","chatgpt.svg"),
-        "github":mark!("png","github.png"),
-        "maps":mark!("png","maps.png"),
-        "vk":mark!("png","vk.png"),
-        "wiki":mark!("x-icon","wiki.ico")
-    });
-    SHELL
-        .replace("/*STYLE*/", STYLE)
-        .replace("/*SCRIPT*/", SCRIPT)
-        .replace("LUMA_BUILD_VERSION", env!("CARGO_PKG_VERSION"))
-        .replace("LUMA_TARGET_OS", std::env::consts::OS)
-        .replace("LUMA_BUILTIN_MARKS", &images.to_string())
+/// The build script inlines the styles, script and icons for the target OS.
+pub fn interface_html() -> &'static str {
+    include_str!(concat!(env!("OUT_DIR"), "/shell.html"))
 }
 
 /// Borrow large collections for both native hosts. The revision identifies
@@ -51,6 +21,38 @@ pub enum LibraryUpdate<'a> {
 mod tests {
     use super::*;
     use crate::library::{Library, Link};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use serde_json::json;
+
+    #[test]
+    fn embedded_interface_matches_the_original_template() {
+        fn mark(mime: &str, bytes: &[u8]) -> String {
+            format!("data:image/{mime};base64,{}", STANDARD.encode(bytes))
+        }
+        let images = json!({
+            "app": mark("svg+xml", include_bytes!("../ui/marks/app.svg")),
+            "g": mark("png", include_bytes!("../ui/marks/g.png")),
+            "google": mark("png", include_bytes!("../ui/marks/google.png")),
+            "yt": mark("png", include_bytes!("../ui/marks/yt.png")),
+            "chatgpt": mark("svg+xml", include_bytes!("../ui/marks/chatgpt.svg")),
+            "github": mark("png", include_bytes!("../ui/marks/github.png")),
+            "maps": mark("png", include_bytes!("../ui/marks/maps.png")),
+            "vk": mark("png", include_bytes!("../ui/marks/vk.png")),
+            "wiki": mark("x-icon", include_bytes!("../ui/marks/wiki.ico"))
+        });
+        let expected = include_str!("../ui/shell.html")
+            .replace("/*STYLE*/", include_str!("../ui/style.css"))
+            .replace("/*SCRIPT*/", include_str!("../ui/app.js"))
+            .replace("LUMA_BUILD_VERSION", env!("CARGO_PKG_VERSION"))
+            .replace("LUMA_TARGET_OS", std::env::consts::OS)
+            .replace("LUMA_BUILTIN_MARKS", &images.to_string());
+        let html = interface_html();
+        assert!(
+            html == expected,
+            "Generated shell differs from source bytes"
+        );
+        assert!(!html.contains('\0'), "WebKit expects a C string");
+    }
 
     #[test]
     fn library_revision_is_separate_from_history_only_updates() {

@@ -242,11 +242,13 @@ impl App {
         self.ready = true;
         self.language();
         self.library();
+        let mut restored = false;
         match Snapshot::load(&self.dir, self.db.startup, None) {
             Ok(Some(s)) => {
                 self.cached = Some(s.clone());
                 if s.clean {
-                    self.restore(s)
+                    self.restore(s);
+                    restored = true;
                 } else {
                     self.previous = Some(s)
                 }
@@ -254,12 +256,15 @@ impl App {
             Ok(None) => {}
             Err(_) => notice("Could not open the tab file"),
         }
-        self.size();
-        self.sync();
-        if self.previous.is_some() {
-            self.action("recovery")
-        } else if self.current().home {
-            self.action("address")
+        // Restoring a clean session already selected, laid out and focused the active tab.
+        if !restored {
+            self.size();
+            self.sync();
+            if self.previous.is_some() {
+                self.action("recovery")
+            } else if self.current().home {
+                self.action("address")
+            }
         }
         if self.test {
             match smoke::server() {
@@ -545,7 +550,9 @@ impl App {
                 self.tabs[i].home = false;
                 self.select(self.active)
             }
-            "back" | "forward" | "reload" | "stop" if !self.current().home => {
+            "back" | "forward" | "reload" | "reloadBypass" | "stop"
+                if !self.current().home && self.current().loaded =>
+            {
                 native(cmd, self.active, "")
             }
             "find" if !self.current().home => self.action("find"),

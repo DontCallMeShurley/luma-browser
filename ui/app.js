@@ -54,7 +54,11 @@ function setLocale(message) {
   document.documentElement.lang = locale;
   labels.forEach((update) => update());
   for (const el of $$("[data-icon][title]")) el.setAttribute("aria-label", el.title);
-  lastLib = barToken = "";
+  // The native hosts send the locale before the first library and tab state.
+  // Apply labels immediately, without building a placeholder profile.
+  if (!hasLibrary && !hasState) return;
+  lastLib = "";
+  barSource = null;
   for (const node of tabNodes.values()) node.summary = null;
   library();
   refresh();
@@ -144,6 +148,7 @@ const exactHost = (url) => {
   }
 };
 const urlHost = (url) => exactHost(url).replace(/^www\./, "");
+let hasLibrary = false, hasState = false;
 let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" },
   state = { active: 1, tabs: [{ id: 1, title: tr("New tab"), url: "" }], home: true, zoom: 100 },
   panel = "",
@@ -217,24 +222,35 @@ const bookmarkBatch = 80;
 let libraryRevision = 0,
   barItems = [],
   barLimit = 0,
-  barToken = "";
+  barSource = null;
+// Snapshots are immutable. Compare just the fields shown in the bar instead
+// of serializing every bookmark and keeping another string copy of the list.
+function sameBarLinks(a, b) {
+  if (a === b) return true;
+  if (!a || a.length !== b.length) return false;
+  return a.every((link, i) => {
+    const other = b[i];
+    return link.title === other.title && link.url === other.url && link.group === other.group &&
+      (link.folders?.length || 0) === (other.folders?.length || 0) &&
+      (!link.folders?.length || link.folders.every((part, j) => part === other.folders[j]));
+  });
+}
 function renderBar() {
   const enabled = !!db.show_bar;
   document.body.classList.toggle("withbar", enabled);
   $("#bookmarkbar").hidden = !enabled;
   $("#pins").hidden = db.show_pins === false;
   if (!enabled) {
-    if (barToken) {
+    if (barSource || barItems.length) {
       $("#barlinks").replaceChildren();
       barItems = [];
       barLimit = 0;
-      barToken = "";
+      barSource = null;
     }
     return;
   }
-  const key = JSON.stringify(db.stars);
-  if (barToken === key) return;
-  barToken = key;
+  if (sameBarLinks(barSource, db.stars)) return;
+  barSource = db.stars;
   barItems = [];
   const folders = new Map();
   for (const l of db.stars) {
@@ -352,12 +368,12 @@ function library() {
         ? `<div class="pin"><button data-action="pin"><span class="orb add">${icon("plus")}</span><span>${esc(tr("Add shortcut"))}</span></button></div>`
         : "");
   }
-  updateStar();
   if (panel === "stars") list(panel);
   if (panel === "history") refreshHistory();
 }
 function updateStar() {
-  const saved = db.stars.some((l) => l.url === current().url),
+  const url = current().url;
+  const saved = !state.home && db.stars.some((l) => l.url === url),
     star = $("#star");
   star.classList.toggle("saved", saved);
   star.title = (saved ? tr("Remove bookmark") : tr("Bookmark this tab")) + " (Ctrl+D)";
@@ -650,6 +666,7 @@ function menu() {
       item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
       item("tabs", tr("Bookmark all tabs"), "bookmarkAll", "Ctrl+Shift+D", state.tabs.some(t => t.url) ? "" : "disabled") +
       `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
+      item("reload", tr("Reload without cache"), "reloadBypass", isMac ? "⇧⌘R" : "Ctrl+Shift+R", disabled) +
       item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
       item("print", tr("Print…"), "print", "Ctrl+P", disabled) +
       item("code", tr("Developer tools"), "devtools", "F12", disabled) +
@@ -1626,6 +1643,10 @@ document.addEventListener("click", (e) => {
     prefs();
     return;
   }
+  if (data.action === "reload" && e.shiftKey && !state.home) {
+    action("reloadBypass");
+    return;
+  }
   if (data.action) action(data.action, data.onid ? +data.onid : undefined);
 });
 document.addEventListener("auxclick", (e) => {
@@ -1761,6 +1782,7 @@ function receive(m) {
     if (panel === "find" && (m.active !== findTab || m.home ||
         m.tabs.some(t => t.id === findTab && t.busy && !current().busy))) hide();
     state = m;
+    hasState = true;
     if (panel === "recovery" && !state.recovery) hide();
     refresh();
   }
@@ -1770,6 +1792,7 @@ function receive(m) {
     if (panel === "profile") $("#panel [data-action=history] kbd").textContent = String(db.history.length);
   }
   if (m.kind === "library") {
+    hasLibrary = true;
     libraryRevision = m.revision;
     db = m.data;
     if ($("#startup")) $("#startup").value = db.startup || "new";
@@ -1782,7 +1805,7 @@ function receive(m) {
       const el = document.querySelector('input[data-switch="' + k + '"]');
       if (el) el.checked = !!v;
     }
-    refresh();
+    if (hasState) refresh();
   }
   if (m.kind === "dismiss") {
     editing = false;
@@ -1985,6 +2008,24 @@ async function checkTabGroups(wait) {
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
+async function checkReloadBypass(wait, url) {
+  const probe = url + "reload-probe", original = state.active, count = state.tabs.length;
+  send("open", { url: probe });
+  await wait("initial cache probe", () => state.tabs.length === count + 1 &&
+    current().url === probe && !current().busy && current().title === "Luma cache 1");
+  const id = state.active;
+  // A second document must reuse the script before we can prove a cache bypass.
+  go(probe + "-warm");
+  await wait("normal navigation reuses cached script", () => state.active === id &&
+    current().url === probe + "-warm" && !current().busy && current().title === "Luma warm 1");
+  $("#reload").dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
+  await wait("reload bypasses cached resource", () => state.active === id &&
+    current().url === probe + "-warm" && !current().busy && current().title === "Luma warm 2");
+  send("select", { id: original });
+  send("close", { id });
+  await wait("close cache probe", () => state.active === original && state.tabs.length === count &&
+    !state.tabs.some(t => t.id === id));
+}
 async function checkFind(wait) {
   action("menu");
   if ($("#panel [data-action=print]")?.disabled !== false) throw Error("Print action");
@@ -2045,6 +2086,7 @@ async function checkDesktop(url) {
     go(url + "second");
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
+    await checkReloadBypass(wait, url);
     send("back");
     await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
     go(url + "download");
@@ -2136,6 +2178,7 @@ async function check(url, online) {
     go(url + "second");
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
+    await checkReloadBypass(wait, url);
     $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();
@@ -2286,6 +2329,5 @@ async function check(url, online) {
   }
 }
 bridge?.addEventListener("message", (e) => receive(e.data));
-library();
-refresh();
+// The first native state draws the actual selected tab and toolbar.
 send("ready");

@@ -804,6 +804,8 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
     guint mods = event->state & gtk_accelerator_get_default_mod_mask();
     gboolean shift = (mods & GDK_SHIFT_MASK) != 0;
     mods &= ~GDK_SHIFT_MASK;
+    if ((event->state & GDK_MOD5_MASK) && (key == GDK_KEY_r || key == GDK_KEY_F5))
+        return FALSE; // Leave AltGr combinations to the input method.
     const char *cmd = NULL;
     if (mods == GDK_CONTROL_MASK) {
         switch (key) {
@@ -811,7 +813,8 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_a: if (shift) cmd = "tabs"; break;
         case GDK_KEY_w: case GDK_KEY_F4: cmd = "close"; break;
         case GDK_KEY_l: case GDK_KEY_k: case GDK_KEY_e: cmd = "address"; break;
-        case GDK_KEY_r: cmd = "reload"; break;
+        case GDK_KEY_r: cmd = shift ? "reloadBypass" : "reload"; break;
+        case GDK_KEY_F5: cmd = "reloadBypass"; break;
         case GDK_KEY_f: if (!shift) cmd = "find"; break;
         case GDK_KEY_p: if (!shift) cmd = "print"; break;
         case GDK_KEY_h: cmd = "history"; break;
@@ -854,7 +857,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         }
     } else if (!mods) {
         switch (key) {
-        case GDK_KEY_F5: cmd = "reload"; break;
+        case GDK_KEY_F5: cmd = shift ? "reloadBypass" : "reload"; break;
         case GDK_KEY_F6: cmd = "address"; break;
         case GDK_KEY_F11: cmd = "fullscreen"; break;
         case GDK_KEY_Escape: if (app.fullscreen) cmd = "fullscreen"; break;
@@ -958,6 +961,8 @@ void luma_native(const char *action, uint64_t id, const char *value)
             find_text(page, value, !strcmp(action, "findPrevious"));
         else if (!strcmp(action, "reload"))
             webkit_web_view_reload(page->view);
+        else if (page == app.selected && !strcmp(action, "reloadBypass"))
+            webkit_web_view_reload_bypass_cache(page->view);
         else if (!strcmp(action, "stop"))
             webkit_web_view_stop_loading(page->view);
         else if (!strcmp(action, "back"))

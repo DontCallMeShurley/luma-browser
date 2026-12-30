@@ -85,6 +85,8 @@ jobs:
           python -B bench/bookmark_edit.py
           python -B bench/downloads.py
           python -B bench/history_filters.py
+      - name: Compare the first new tab layout with 0.13.0
+        run: python -B bench/first_layout.py --pairs 6 --output first-layout.json
       - name: Check folder actions and compare the popup with 0.11.0
         run: python -B bench/bookmark_folder.py --pairs 6 --output folder-list.json
       - name: Compare a 1,000-tab strip with 0.12.0
@@ -104,4 +106,5 @@ jobs:
             history-updates.json
             tab-switch.json
             large-tabs.json
+            first-layout.json
             folder-list.json

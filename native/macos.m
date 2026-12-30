@@ -446,6 +446,7 @@ static BOOL checkDownloadCollision(NSURL *directory) {
 - (instancetype)initWithID:(uint64_t)tab store:(WKWebsiteDataStore *)store;
 - (void)load:(NSURL *)url;
 - (void)reload;
+- (void)reloadBypassingCache;
 - (void)find:(NSString *)query backwards:(BOOL)backwards;
 - (void)endFind;
 - (void)close;
@@ -567,6 +568,19 @@ static NSArray<NSString *> *observations(void) {
 - (void)reload {
     if (_error && _requested) [self load:_requested];
     else [_web reload];
+}
+
+- (void)reloadBypassingCache {
+    if (_error) {
+        // A failed provisional load can leave an older document in the web view.
+        if (!webURL(_requested)) return;
+        [self invalidateFind];
+        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:_requested];
+        request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        _navigation = [_web loadRequest:request];
+    } else if (webURL(_web.URL)) {
+        [_web reloadFromOrigin];
+    }
 }
 
 - (void)openLink:(WKNavigationAction *)action {
@@ -791,6 +805,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 
     NSMenu *view = submenu(@"View");
     item(view, @"Reload Page", @"r", @"reload");
+    item(view, @"Reload Without Cache", @"R", @"reloadBypass");
     item(view, @"Stop Loading", @".", @"stop");
     item(view, @"Show Bookmarks Bar", @"B", @"toggleBar");
     [view addItem:NSMenuItem.separatorItem];
@@ -1088,6 +1103,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         [page.web goForward];
     } else if ([action isEqualToString:@"reload"]) {
         [page reload];
+    } else if ([action isEqualToString:@"reloadBypass"] && tab == _selected) {
+        [page reloadBypassingCache];
     } else if ([action isEqualToString:@"stop"]) {
         [page.web stopLoading];
     } else if ([action isEqualToString:@"zoom"]) {
