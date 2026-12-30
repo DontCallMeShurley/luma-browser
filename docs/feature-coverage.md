@@ -1,0 +1,107 @@
+# Desktop feature coverage
+
+Use this checklist alongside the [448-row Chromium command index](chromium-commands.md).
+The index includes internal markers and aliases. This page covers user workflows, including features that have no single command. Neither list proves full Chrome compatibility.
+
+The reference is desktop Chrome 159. Compare the [Chrome Help topics](https://support.google.com/chrome/?hl=en), [keyboard shortcuts](https://support.google.com/chrome/answer/157179?hl=en) and [pinned command definitions](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
+Google account integration has separate [access requirements](https://www.chromium.org/developers/how-tos/api-keys/#signing-in-to-chromium-is-restricted).
+
+**Route** means there is an implementation to exercise. **Partial** means a known limitation remains. **Gap** means Luma does not implement this workflow. **Review** needs an engine or manual check. **Service** requires an external service or product decision. A route does not guarantee the same behavior as Chrome.
+
+## Daily browsing
+
+| Workflow | Windows | macOS | Linux | Check or missing behavior |
+| --- | --- | --- | --- | --- |
+| Open a URL or search from the address bar | Route | Route | Route | Check domains, ports and encoded queries in [address handling](../src/library.rs). |
+| Search engine choice | Partial | Partial | Partial | Three providers. Custom search templates and site shortcuts remain open. |
+| Local address suggestions | Partial | Partial | Partial | [Shell](../ui/app.js) suggests six distinct local matches. No synced suggestions. |
+| Address-bar actions | Gap | Gap | Gap | Test action keywords separately from ordinary web searches. |
+| Back, forward, reload and stop | Route | Route | Route | Follow two local links and traverse both directions. |
+| Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
+| Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |
+| Print and save to PDF | Partial | Partial | Partial | Dialog entry points exist. Check cancellation, page ranges, printers and PDF output manually. |
+| Zoom for a site | Route | Route | Route | Change zoom and revisit a host. Check default zoom separately. |
+| Full screen | Route | Route | Route | Check browser controls and embedded video exit independently. |
+| Save complete web page | Gap | Gap | Gap | Check offline resources and links after closing the tab. |
+| Share a page, selected text or a QR code | Gap | Gap | Gap | Check URL fragments and private fields before sharing. |
+| Page translation | Gap | Gap | Gap | Interface language and page translation are distinct. |
+| PDF viewing and annotations | Review | Review | Review | Check built-in viewer controls and saving across the three engines. |
+| Reader mode and read aloud | Gap | Gap | Gap | Test documents, text size and keyboard access. |
+| Offline reading list | Gap | Gap | Gap | Keep saved pages separate from bookmarks. |
+| Page source and developer tools | Partial | Gap | Gap | [Windows](../src/browser.rs) exposes WebView2 developer tools. |
+
+## Tabs, windows and profiles
+
+| Workflow | Windows | macOS | Linux | Check or missing behavior |
+| --- | --- | --- | --- | --- |
+| Create, select, duplicate and close a tab | Route | Route | Route | [Windows](../src/browser.rs) and [WebKit](../src/desktop.rs) have independent tab models. |
+| Reopen closed tabs | Partial | Partial | Partial | Reopens a URL. Session history and form state are separate work. |
+| Reorder and search tabs | Route | Route | Route | Check the first, last and active tab in narrow windows. |
+| Pin tabs in the strip | Gap | Gap | Gap | New-tab shortcuts are separate. Check pinning, ordering and restore. |
+| Multi-select tabs | Gap | Gap | Gap | Range selection, nonadjacent selection and batch actions. |
+| Tab groups | Gap | Gap | Gap | Create, rename, collapse, move, remove and save groups. |
+| Close other tabs and tabs to the right | Gap | Gap | Gap | Protect pinned tabs and support undo. |
+| Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
+| Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
+| New window | Gap | Gap | Gap | The current profile has a single writer. |
+| Restore after exit or crash | Partial | Partial | Partial | [Recovery](../src/session.rs) filters URLs and loads background tabs on demand. |
+| Sleep or discard inactive tabs | Partial | Partial | Partial | Deferred restore exists. No idle-tab policy yet. |
+| Per-tab mute | Route | Gap | Route | Check reload and reactivation. Site-wide mute rules are separate. |
+| Global media controls and picture-in-picture | Review | Review | Review | Check playback controls and media keys on physical desktops. |
+| Guest browsing | Gap | Gap | Gap | Needs distinct temporary state and cleanup after crashes. |
+| Private windows | Gap | Gap | Gap | Verify storage isolation, history, downloads and recovery before offering this mode. |
+| Profile chooser and management | Gap | Gap | Gap | Test profile separation and blocked concurrent writes. |
+| Browser account and Google sync | Service | Service | Service | Website sign-in does not grant Chrome Sync access. |
+| Send tabs and browse other devices | Gap | Gap | Gap | Requires an explicit paired-device design. |
+
+## Personal data and settings
+
+| Workflow | Windows | macOS | Linux | Check or missing behavior |
+| --- | --- | --- | --- | --- |
+| Add, show and remove bookmarks | Route | Route | Route | Check the star, bookmarks bar, overflow menu and search results. |
+| Manage bookmark folders | Partial | Partial | Partial | Folder display exists. Create, move and rename still need controls. |
+| Import and export bookmarks | Gap | Gap | Gap | Provide an explicit file picker and an import preview. |
+| History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
+| Filter history by date, site or visit group | Gap | Gap | Gap | Check time zones and duplicate visits. |
+| Clear history and recovery | Route | Route | Route | [Guide](guide.md) describes what clearing history removes. |
+| Clear cookies, site storage and cached files | Gap | Gap | Gap | Require clear scope, time range and confirmation. |
+| Save and manage downloads | Partial | Gap | Gap | Windows exposes the engine dialog. Check cancel, retry, destination and reveal. |
+| Password prompts and local import | Partial | Gap | Gap | [Windows vault](../src/vault.rs) supports explicit CSV import. Imported records are separate from engine autofill. |
+| Passkeys and password health | Review | Review | Review | Platform support needs verification. No Luma health dashboard. |
+| Address autofill | Gap | Gap | Gap | Require consent and per-profile management. |
+| Payment methods and virtual cards | Service | Service | Service | Provider and availability constraints require separate review. |
+| Default browser registration | Gap | Gap | Gap | Only register through a deliberate user action. |
+| Custom home and startup URLs | Partial | Partial | Partial | New tab and recovery choices exist. A list of custom sites is missing. |
+| New-tab shortcuts and themes | Route | Route | Route | Check add, edit, remove, system theme and custom colors. |
+| Toolbar customization | Partial | Partial | Partial | Bookmark bar visibility exists. No toolbar editor. |
+| Language preferences | Partial | Partial | Partial | English default, optional Spanish and Russian UI. Check page-language negotiation separately. |
+| Accessibility | Review | Review | Review | Test keyboard-only use, screen readers, high contrast and 200% scaling. |
+| Reset and portable export | Gap | Gap | Gap | Confirm each affected category and preserve a recovery path. |
+
+## Permissions, services and platform integration
+
+| Workflow | Windows | macOS | Linux | Check or missing behavior |
+| --- | --- | --- | --- | --- |
+| Site identity and certificate viewer | Partial | Partial | Partial | The page address is visible. A full connection panel is missing. |
+| Site permission dashboard | Gap | Gap | Gap | Show and revoke grants by origin. |
+| Camera, microphone and screen sharing | Review | Review | Review | Test prompts, denial, active indicators and revocation. |
+| Location, clipboard and notifications | Review | Review | Review | Test each origin and OS permission independently. |
+| USB, serial, Bluetooth and HID | Review | Review | Review | Check compatibility and consent before claiming support. |
+| Tracking protections and cookie controls | Review | Review | Review | Distinguish engine defaults from controls exposed in Luma. |
+| Unsafe site and download warnings | Review | Review | Review | Review engine handling and visible warnings with benign fixtures. |
+| Proxy, DNS and network preferences | Review | Review | Review | Document OS inheritance and missing controls. |
+| Energy and memory controls | Gap | Gap | Gap | Measure inactive tabs, CPU use and memory over time. |
+| Install and manage extensions | Gap | Gap | Gap | Define permission prompts, isolation, updates and removal. |
+| Chrome Web Store integration | Service | Service | Service | Do not promise store compatibility based on engine choice. |
+| Install web apps and shortcuts | Gap | Gap | Gap | Check manifest processing, launch mode, app identity and removal. |
+| Cast and remote playback | Gap | Gap | Gap | Require user-selected devices and explicit sharing. |
+| Side panel and visual search | Gap | Gap | Gap | Keep local UI and external image processing distinct. |
+| Shopping, AI and account-linked tools | Service | Service | Service | Availability depends on provider, account and region. |
+| Enterprise policies and parental controls | Review | Review | Review | Separate OS restrictions from browser management features. |
+| Crash reports, component updates and browser updates | Partial | Partial | Partial | [Release CI](../.github/workflows/desktop.yml) publishes packages. Luma has no automatic application updater. |
+
+## Keeping the comparison honest
+
+When a workflow changes, update this file and its command rows together. Link the implementation, add a repeatable test and record manual gaps. Use synthetic profiles and local fixtures for automated runs. Do not use a working browser profile as test data.
+
+Run `python scripts/check-commands.py` to verify row identity, order and evidence links. Pass `--header path/to/chrome_command_ids.h` to compare with the pinned public source file. See [benchmarks](benchmarks.md) for measured performance and methodology.

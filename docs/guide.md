@@ -29,8 +29,15 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Toggle bookmark | Ctrl+D | ⌘D |
 | Open bookmarks | Ctrl+Shift+O | ⇧⌘O |
 | History | Ctrl+H | ⌘Y |
+| Find in page | Ctrl+F | ⌘F |
+| Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
+| Print | Ctrl+P | ⌘P |
 
 Use the arrow at the left of the tab strip to search tabs. Right-click a tab for more actions.
+
+**Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.
+
+**Print** opens the browser preview on Windows or a system dialog on macOS and Linux. Review the destination before confirming. Available PDF options depend on the platform.
 
 ## Restore tabs
 

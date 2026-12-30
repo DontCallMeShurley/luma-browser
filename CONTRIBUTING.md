@@ -45,6 +45,10 @@ bash scripts/package-linux.sh
 - `src/windows.rs`, `src/browser.rs` and `src/engine.rs` handle Win32 and WebView2. The WebKit ports share `src/desktop.rs` and use `native/luma.h` to call the platform adapters.
 - Write user-facing strings in English. Include translations under `locales` and preserve named placeholders. The shell uses `tr` for labels, not for website titles or personal data.
 
+## Feature comparison
+
+Check the [workflow checklist](docs/feature-coverage.md) and [command index](docs/chromium-commands.md) when adding features. Update platform cells and link relevant code or tests. Run `python scripts/check-commands.py` from the repository root to verify the baseline offline.
+
 ## Releases
 
 [Desktop CI](.github/workflows/desktop.yml) tests pushes and pull requests on Windows x64, Ubuntu x64 and macOS Intel. The same Mac app includes Intel and Apple Silicon code. Select **Run workflow → Run the Universal 2 app on Apple Silicon** to run the native tests on arm64 when a runner is available. Only a push to `main` can publish. Set a new numeric version in `Cargo.toml` and `Cargo.lock` and write brief English notes under `.github/releases/vX.Y.Z.md`. Once the matrix passes, CI verifies the packages and creates a release with checksums. Existing releases are skipped.

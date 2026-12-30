@@ -1,7 +1,10 @@
 # Luma roadmap
 
-## Available in 0.5.2
+Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and the [Chromium command index](docs/chromium-commands.md) for individual actions. Track functionality alongside [performance](docs/benchmarks.md).
 
+## Available in 0.6.0
+
+- Find on the current page with previous and next controls, plus native print dialogs.
 - English by default, with optional Spanish and Russian translations.
 - A shared shell, bookmark folders, browsing history, search, shortcuts and themes.
 - Windows with WebView2, macOS with WKWebView and Linux with WebKitGTK.
@@ -17,6 +20,9 @@
 - [ ] Add pinned tabs and keep the active tab visible in narrow windows.
 - [ ] Add a retry action to failed navigations.
 - [ ] Improve bookmark editing, folder management and history filters.
-- [ ] Extend download handling, find-in-page and printing across platforms.
+- [ ] Add file selection, cancellation, progress and reveal controls to WebKit downloads.
+- [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.
+- [ ] Add profile switching, private sessions and explicit per-site data controls.
+- [ ] Track tab grouping, multiple windows, reading lists, accessibility and extension compatibility against the workflow checklist.
 - [ ] Verify keyboard navigation, high DPI, screen readers, contrast and fullscreen behavior on physical desktops.
 - [ ] Expand compatibility tests and arrange an independent security review before recommending Luma for sensitive accounts.

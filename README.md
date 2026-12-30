@@ -4,6 +4,7 @@
 <p align="center">
   <strong><a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest">Download Luma</a></strong> ·
   <a href="docs/guide.md">Guide</a> ·
+  <a href="docs/feature-coverage.md">Feature coverage</a> ·
   <a href="CONTRIBUTING.md">Build</a> ·
   <a href="LICENSE">MIT</a>
 </p>
