@@ -14,7 +14,9 @@ Luma is experimental. Use test accounts. There’s no independent security audit
 
 English is the default. Choose Spanish or Russian in **Menu → Settings → Language**. Restart for web content and WebView2 menus. Websites and system dialogs may use other languages.
 
-**Customize Luma** controls themes, search, shortcuts and the bookmarks bar. In **Settings → Show Home button**, enter a simple HTTPS address or leave it blank for New tab. The Home shortcut works even with the button hidden.
+**Customize Luma** controls themes, search, shortcuts and the bookmarks bar. In **Settings → Show Home button**, enter a simple HTTPS address or leave it blank for New tab. The Home shortcut also works when hidden.
+
+After a connection failure, **Retry** can replace Reload for a direct address. It never resubmits a form.
 
 ## Everyday controls
 
@@ -59,7 +61,7 @@ Middle-click a bookmark or history link to open it in the background. Pages load
 
 ## History
 
-Search up to 400 distinct URLs by title or address. Filter by exact hostname and date. Choose **Group by site** to expand visits under each hostname.
+Search up to 400 distinct URLs by title or address. Filter by exact hostname and date. Choose **Group by site** to expand visits under each hostname. **Most pages** puts sites with more matching pages first.
 
 **Delete matches** includes collapsed groups. Removing addresses also removes them from tab recovery and **Recently closed tabs** (up to 30 links). **Clear all history** empties all three lists regardless of filters. Open tabs and bookmarks stay.
 

@@ -367,6 +367,7 @@ def check_launch_pair(report, populated=False):
             "0.34.0": "9f40315341c0e8ab7d844c21ca4751516fe9109c28698ff255927c83df790994",
             "0.35.0": "e5642c8bfd5470d6986d13a2c32c4814b5dded0bc7b07947575f00b5998da28b",
             "0.36.0": "57212b02f81115eeecb54c9800d71defaf989cc082dadc1b6115f9c577512b26",
+            "0.37.0": "76ecb153b4a1cca77ed0505c8ed9a08e0c5534edf5593ccf7f0dba5e45656e9d",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1364,6 +1365,68 @@ def check_resident_intro(message, memory, populated):
                 and f"{a:.2f} → {b:.2f} ms" in intro, "populated interface layout gain")
 
 
+def check_history_refresh(report):
+    from hashlib import sha256
+
+    data = report.get("history_refresh")
+    require(isinstance(data, dict) and data.get("revision") == report["machine"]["revision"]
+            and re.fullmatch(r"[0-9a-f]{40}", data["revision"]) and data["revision"] != data.get("baseline")
+            and data.get("baseline") == "841fd1a277012504085837ba5049400ae47b9d88"
+            and data.get("candidate") == "workspace", "grouped history revisions")
+    workload = dict(visits=400, sites=20, updates=1, pairs=6, warmup_pairs=1)
+    require(all(type(data.get(k)) is int and data[k] == v for k, v in workload.items())
+            and data["viewport"] == dict(width=1280, height=900)
+            and set(data["engines"]) == {"chromium", "webkit"}, "grouped history workload")
+    require("One historyPush with Group by site in its default order." in data.get("metric", "")
+            and "forced layout and focused link readback" in data["metric"]
+            and "native work, storage, IPC, asynchronous events, paint" in data.get("excludes", ""),
+            "grouped history timing scope")
+    fixture = ROOT / "bench" / "history_refresh.py"
+    require(data.get("fixture_sha256") == sha256(fixture.read_bytes()).hexdigest()
+            and data.get("payload_sha256") == "cf7409f50e952a80503b886e7409bc9f13640ba21a8abb75fdf72f5917207626",
+            "grouped history fixture and payload")
+    baseline = {
+        "chromium": "8507665f8b05b13840ab83938f5643ef838112ef44fe18b25695f906147d87a0",
+        "webkit": "e80f55ed617ee326882c1a1f33b2f88f5ecc279e8f0d420df3f4b39433f4daaa",
+    }
+    for name, host in (("chromium", "windows"), ("webkit", "linux")):
+        engine = data["engines"][name]
+        hashes = engine["html_sha256"]
+        require(engine["host"] == host and hashes["baseline"] == baseline[name]
+                and re.fullmatch(r"[0-9a-f]{64}", hashes["candidate"])
+                and hashes["candidate"] != baseline[name], "grouped history shells")
+        for key in ("scope_edits", "tab_wake"):
+            other = report[key]["engines"][name]
+            require(data["playwright"] == report[key]["playwright"]
+                    and engine["version"] == other["version"]
+                    and hashes["candidate"] == other["html_sha256"]["candidate"],
+                    "grouped history candidate and engine")
+        for row in engine["warmup"] + engine["samples"]:
+            require(type(row["pair"]) is int and row["focused"] is True
+                    and (row["visits"], row["sites"]) == (400, 20)
+                    and type(row["refresh_ms"]) in (int, float) and 0 < row["refresh_ms"] < math.inf,
+                    "grouped history timing, coverage and focus")
+        validate_pairs(engine, ("refresh_ms",))
+        wins = dict(baseline=[], candidate=[], ties=[])
+        rows = engine["samples"]
+        for a, b in zip(rows[::2], rows[1::2]):
+            winner = min((a, b), key=lambda row: row["refresh_ms"])["variant"]
+            wins["ties" if a["refresh_ms"] == b["refresh_ms"] else winner].append(a["pair"])
+        require(engine["wins"] == dict(refresh_ms=wins)
+                and all(type(i) is int for ids in engine["wins"]["refresh_ms"].values() for i in ids),
+                "grouped history paired wins")
+    return data["engines"]["chromium"]
+
+
+def check_history_refresh_claim(message, engine):
+    before, after = (engine["summary"][key]["refresh_ms"]["median"] for key in ("baseline", "candidate"))
+    scope = f" With 400 pages across 20 expanded sites, adding a visit went from {before:.2f} to {after:.2f} ms in my Chromium test."
+    allowed = ["I compared grouped history updates with Luma 0.36.0." + scope]
+    if engine["wins"]["refresh_ms"]["candidate"] == list(range(1, 7)) and before / after >= 1.05:
+        allowed.append(f"I made grouped history updates **{before / after:.2f}× faster** than in Luma 0.36.0." + scope)
+    require(message.partition("\n\n")[0] in allowed, "grouped history claim and scope")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1412,6 +1475,8 @@ def main():
     if release >= (0, 35, 0):
         next_view = check_next_view(report)
         check_wake(report)
+    if release >= (0, 37, 0):
+        refresh = check_history_refresh(report)
 
     # Earlier releases also measured a feature specific to that release.
     if version == "0.19.0":
@@ -1557,6 +1622,8 @@ def main():
             check_next_claim(message, next_view, report["next_view"]["wins"]["one_to_eight_ms"]["next_view"])
         if version == "0.36.0":
             check_resident_intro(message, memory, report["populated_pair"])
+        if version == "0.37.0":
+            check_history_refresh_claim(message, refresh)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
