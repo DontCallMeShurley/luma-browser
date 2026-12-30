@@ -56,6 +56,18 @@ pub struct Library {
     pub engine: String,
     pub show_bar: bool,
     pub show_pins: bool,
+    #[serde(
+        default,
+        deserialize_with = "home_field",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub show_home: bool,
+    #[serde(
+        default,
+        deserialize_with = "home_field",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub home_url: String,
     pub save_passwords: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reduce_background_memory: bool,
@@ -87,6 +99,8 @@ impl Default for Library {
             engine: "Google".into(),
             show_bar: false,
             show_pins: true,
+            show_home: false,
+            home_url: String::new(),
             save_passwords: false,
             reduce_background_memory: false,
             startup: crate::session::Startup::default(),
@@ -98,6 +112,28 @@ impl Default for Library {
         }
     }
 }
+// An incorrectly typed optional Home field must not force restoration of
+// the entire library from its history-free backup.
+fn home_field<'de, D, T>(input: D) -> Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned + Default,
+{
+    let value = serde_json::Value::deserialize(input)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+// Validate both on save and on use. Only the explicit empty string selects
+// the local new-tab page, independently of the toolbar visibility setting.
+pub fn home_address(raw: &str, test_origin: Option<&str>) -> Result<String, &'static str> {
+    if raw.is_empty() {
+        return Ok(String::new());
+    }
+    crate::session::startup_pages(std::iter::once(raw), test_origin)?
+        .pop()
+        .ok_or(crate::session::PAGE_URL_ERROR)
+}
+
 impl Library {
     /// Stored profiles must include history, stars and pins, even when empty.
     /// Keep the more permissive Library defaults for imports and older settings.
@@ -374,6 +410,55 @@ mod tests {
         let damaged = Library::from_profile(&data.to_string()).unwrap();
         assert!(damaged.site_search.is_empty());
         assert_eq!(damaged.stars.len(), 1);
+    }
+
+    #[test]
+    fn home_defaults_are_optional_and_damaged_fields_do_not_discard_history() {
+        use serde_json::json;
+        let mut data = json!({"history":[{"url":"https://example.org/"}],"stars":[],"pins":[]});
+        let old = Library::from_profile(&data.to_string()).unwrap();
+        assert!(!old.show_home && old.home_url.is_empty());
+        let saved = json!(old);
+        assert!(saved.get("show_home").is_none() && saved.get("home_url").is_none());
+
+        data["show_home"] = json!("false");
+        data["home_url"] = json!("https://work.example/");
+        let db = Library::from_profile(&data.to_string()).unwrap();
+        assert!(!db.show_home);
+        assert_eq!(db.home_url, "https://work.example/");
+        data["show_home"] = json!(true);
+        data["home_url"] = json!({"url":"https://other.example/"});
+        let db = Library::from_profile(&data.to_string()).unwrap();
+        assert!(db.show_home && db.home_url.is_empty());
+        assert_eq!(db.history[0].url, "https://example.org/");
+    }
+
+    #[test]
+    fn home_addresses_follow_startup_rules_and_only_allow_the_isolated_test_origin() {
+        assert_eq!(home_address("", None).as_deref(), Ok(""));
+        assert_eq!(
+            home_address(" https://WORK.example ", None).as_deref(),
+            Ok("https://work.example/")
+        );
+        for raw in [
+            " ",
+            "test.example",
+            "http://test.example/",
+            "javascript:alert(1)",
+            "https://@example.org/",
+            "https://example.org/?query",
+            "https://example.org/#",
+            "https://office.local/",
+            "https://example.org/signin",
+            "https://127.0.0.1/",
+        ] {
+            assert_eq!(home_address(raw, None), Err(crate::session::PAGE_URL_ERROR));
+        }
+        let origin = "http://127.0.0.1:1234/";
+        assert!(home_address(origin, None).is_err());
+        assert_eq!(home_address(origin, Some(origin)).as_deref(), Ok(origin));
+        assert!(home_address("http://127.0.0.1:1235/", Some(origin)).is_err());
+        assert!(home_address("http://127.0.0.1:1234/?private", Some(origin)).is_err());
     }
 
     #[test]

@@ -863,7 +863,10 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_Left: cmd = "back"; break;
         case GDK_KEY_Right: cmd = "forward"; break;
         case GDK_KEY_d: cmd = "address"; break;
-        case GDK_KEY_Home: cmd = "new"; break;
+        case GDK_KEY_Home:
+            if (!shift && !(event->state & (GDK_MOD4_MASK | GDK_MOD5_MASK)))
+                cmd = "goHome";
+            break;
         }
     } else if (!mods) {
         switch (key) {

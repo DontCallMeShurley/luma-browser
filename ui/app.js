@@ -49,6 +49,14 @@ function tabSearchHint() {
 }
 tabSearchHint();
 labels.push(tabSearchHint);
+const homeKeys = isMac ? "⇧⌘H" : "Alt+Home";
+const homeButton = $("#homeButton");
+homeButton.setAttribute("aria-keyshortcuts", isMac ? "Meta+Shift+H" : "Alt+Home");
+function homeHint() {
+  homeButton.title = tr("Home") + " (" + homeKeys + ")";
+}
+homeHint();
+labels.push(homeHint);
 function setLocale(message) {
   locale = message.locale;
   translations = Object.assign(Object.create(null), message.labels);
@@ -94,6 +102,7 @@ const ico = {
   restore: "M8 8V4h12v12h-4 M4 8h12v12H4z",
   cross: "M5 5l14 14M19 5 5 19",
   reload: "M19 10a7.4 7.4 0 1 0 .1 5M19 4v6h-6",
+  home: "M3 10.5 12 3l9 7.5M5 9v11h5v-6h4v6h5V9",
   star: "M12 2.6 15 9l7 .9-5.1 4.9 1.2 6.9-6.1-3.3-6.1 3.3 1.2-6.9L2 9.9 9 9z",
   book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
   check: "M5 12l4.5 4.5L19 7",
@@ -480,6 +489,8 @@ document.addEventListener("change", (e) => {
 
 function library() {
   theme();
+  const hideHome = db.show_home !== true;
+  if (homeButton.hidden !== hideHome) homeButton.disabled = homeButton.hidden = hideHome;
   renderBar();
   const q = tr("Search {engine} or type a URL", { engine: tr(db.engine) });
   addr.placeholder = q;
@@ -2367,6 +2378,83 @@ function recovery() {
   $("#panel [data-action=restoreTabs]").focus();
 }
 // The library remains authoritative. An unsaved draft belongs only to its editor.
+// The native host also checks eligibility, including private and sign-in paths.
+const addressError = "Use simple HTTPS addresses without sign-in paths, queries or fragments.";
+function simpleAddress(raw) {
+  if (!/^https:\/\/[^/]/i.test(raw) || /[\s\\?#\x00-\x1f\x7f]/.test(raw) ||
+      raw.split("/")[2].includes("@")) return null;
+  try { return new URL(raw); } catch { return null; }
+}
+let pendingHome = null;
+function setupHome(previous) {
+  const editor = $("#homeEditor"), enabled = $("#showHome"), field = $("#homeUrl");
+  const error = $("#homeError"), save = $("#saveHome"), status = $("#homeStatus");
+  function busy(value) {
+    enabled.disabled = field.readOnly = save.disabled = value;
+    editor.setAttribute("aria-busy", value);
+  }
+  function feedback(message = "", warning = "") {
+    status.textContent = tr(message);
+    error.textContent = tr(warning);
+    error.hidden = !warning;
+    if (!warning) field.removeAttribute("aria-invalid");
+  }
+  function fail(message) {
+    feedback("Not saved", message);
+    field.setAttribute("aria-invalid", "true");
+    field.focus();
+    error.scrollIntoView({block:"nearest"});
+  }
+  editor.sync = () => {
+    if (editor.draft) return;
+    enabled.checked = db.show_home === true;
+    field.value = typeof db.home_url === "string" ? db.home_url : "";
+  };
+  editor.oninput = () => {
+    editor.draft = true;
+    feedback("Not saved");
+  };
+  if (previous?.draft) {
+    field.value = previous.querySelector("#homeUrl").value;
+    enabled.checked = previous.querySelector("#showHome").checked;
+    editor.oninput();
+    if (pendingHome === previous) pendingHome = editor;
+  } else editor.sync();
+  busy(!!pendingHome);
+  editor.busy = busy;
+  editor.finish = (ok, warning) => {
+    if (!ok) return fail(warning);
+    editor.draft = false;
+    editor.sync();
+    feedback(warning ? "" : "Home settings saved.", warning);
+  };
+  field.onkeydown = e => {
+    if (e.key !== "Enter" || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    if (!e.repeat) save.click();
+  };
+  save.onclick = () => {
+    if (pendingHome || !editor.isConnected) return;
+    const url = field.value.trim();
+    if (new TextEncoder().encode(url).length > 1024) return fail("Each address can be up to 1,024 bytes.");
+    if (url && !simpleAddress(url)) return fail(addressError);
+    editor.draft = true;
+    pendingHome = editor;
+    feedback();
+    busy(true);
+    send("setHome", {enabled:enabled.checked, url});
+  };
+}
+function homeSaved(m) {
+  if (!pendingHome || typeof m.ok !== "boolean") return;
+  const editor = pendingHome;
+  pendingHome = null;
+  $("#homeEditor")?.busy(false);
+  const warning = !m.ok ? m.error || "Could not save Home settings." :
+    m.backup === false ? "Home settings saved. Could not update the backup." : "";
+  if (editor.isConnected) editor.finish(m.ok, warning);
+  else if (warning) notify(tr(warning));
+}
 let pendingStartup = null;
 function showStartupMode() {
   const mode = $("#startup"), pages = mode.value === "pages";
@@ -2402,15 +2490,12 @@ function saveStartupPages() {
   if (pendingStartup || $("#startup").value !== "pages") return;
   const pages = field.value.split("\n").map(line => line.trim()).filter(Boolean);
   const countError = "Enter 1 to 16 different HTTPS addresses.";
-  const addressError = "Use simple HTTPS addresses without sign-in paths, queries or fragments.";
   if (!pages.length || pages.length > 16) return startupError(countError);
   const seen = new Set(), encoder = new TextEncoder();
   for (const raw of pages) {
     if (encoder.encode(raw).length > 1024) return startupError("Each address can be up to 1,024 bytes.");
-    if (!/^https:\/\/[^/]/i.test(raw) || /[\s\\?#\x00-\x1f\x7f]/.test(raw) ||
-        raw.split("/")[2].includes("@")) return startupError(addressError);
-    let url;
-    try { url = new URL(raw); } catch { return startupError(addressError); }
+    const url = simpleAddress(raw);
+    if (!url) return startupError(addressError);
     if (seen.has(url.href)) return startupError(countError);
     seen.add(url.href);
   }
@@ -2632,7 +2717,7 @@ function siteSearchResult(m) {
   else dialog.finish(m.error || siteChanged);
 }
 function prefs() {
-  const previous = $("#startupPages");
+  const previous = $("#startupPages"), previousHome = $("#homeEditor");
   const themes = [
     ["system", tr("System default"), "linear-gradient(90deg,#eee 50%,#222 50%)"],
     ["light", tr("Light"), "#fff"],
@@ -2677,6 +2762,17 @@ function prefs() {
         <p id="startupPagesNote" class="note">${esc(tr("Luma stores these addresses locally. Only the first page loads at startup. Other tabs load when selected."))}
           ${esc(tr("Choosing another startup option clears the saved list."))}</p>
       </div><hr>` +
+      '<div id="homeEditor">' +
+      '<label class="switch">' + esc(tr("Show Home button")) + '<input id="showHome" type="checkbox"></label>' +
+      '<label for="homeUrl">' + esc(tr("Home page")) + '</label>' +
+      '<input id="homeUrl" class="input" dir="ltr" spellcheck="false" autocomplete="off" autocapitalize="off" ' +
+      'aria-describedby="homeNote homeError" placeholder="' + esc(tr("New tab page")) + '">' +
+      '<p class="note" id="homeNote">' +
+      esc(tr("Enter an HTTPS address or leave blank for the New tab page. {keys} works even when the button is hidden.", {keys:homeKeys})) +
+      '</p><p id="homeError" class="note" role="alert" hidden></p>' +
+      '<div class="actions"><span id="homeStatus" role="status"></span>' +
+      '<button class="primary" type="button" id="saveHome" aria-label="' + esc(tr("Save Home settings")) + '">' +
+      esc(tr("Save")) + '</button></div></div><hr>' +
       optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar) +
       optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false) +
       memorySetting() +
@@ -2699,6 +2795,7 @@ function prefs() {
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   $("#engine").onchange = (e) => send("engine", { value: e.target.value });
   setupStartup(previous);
+  setupHome(previousHome);
 }
 function pinEditor(index) {
   const link = db.pins[index];
@@ -3333,6 +3430,9 @@ function action(cmd, id) {
   hide();
   switch (cmd) {
     case "hide":
+      break;
+    case "goHome":
+      send("goHome");
       break;
     case "downloads":
       if (isWindows) send(cmd);
@@ -4242,6 +4342,7 @@ function receive(m) {
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "readingResult") readingResult(m);
   if (m.kind === "startupResult") startupResult(m);
+  if (m.kind === "homeSaved") homeSaved(m);
   if (m.kind === "siteSearchResult") siteSearchResult(m);
   if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
     memoryControl = m.available === true;
@@ -4361,6 +4462,7 @@ function receive(m) {
     db = m.data;
     if (panel === "siteSearch" && !pendingSiteSearch) $("#siteSearch").sync();
     syncStartupMode();
+    $("#homeEditor")?.sync();
     library();
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,

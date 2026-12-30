@@ -225,6 +225,7 @@ struct App {
     seq: u64,
     closed: crate::recent::RecentTabs,
     test: bool,
+    test_origin: Option<String>,
     panel: Option<[i32; 4]>,
     previous: Option<Snapshot>,
     cached: Option<Snapshot>,
@@ -246,6 +247,7 @@ impl App {
             seq: 1,
             closed: Default::default(),
             test,
+            test_origin: None,
             panel: None,
             previous: None,
             cached: None,
@@ -401,7 +403,10 @@ impl App {
         }
         if self.test {
             match smoke::server() {
-                Ok(url) => tell(json!({"kind":"desktopTest","url":url})),
+                Ok(url) => {
+                    self.test_origin = Some(url);
+                    tell(json!({"kind":"desktopTest","url":self.test_origin}));
+                }
                 Err(_) => native("finish", 0, "failed"),
             }
         }
@@ -819,6 +824,16 @@ impl App {
                     notice("Enter an HTTP or HTTPS address or a search query")
                 }
             }
+            "goHome" if self.ready => {
+                return match home_address(&self.db.home_url, self.test_origin.as_deref()) {
+                    Ok(address) if address.is_empty() => {
+                        self.tabs[i].home = true;
+                        self.select(self.active);
+                    }
+                    Ok(address) => self.navigate(&address),
+                    Err(error) => notice(error),
+                };
+            }
             "back" if !self.current().home && !self.current().back => {
                 self.tabs[i].home = true;
                 self.select(self.active)
@@ -1098,6 +1113,21 @@ impl App {
                 self.db.locale = serde_json::from_value(m["value"].clone()).unwrap_or_default();
                 self.language();
                 self.save()
+            }
+            "setHome" if self.ready => {
+                let saved = crate::profile::save_home(
+                    &self.dir,
+                    &mut self.db,
+                    &m,
+                    self.test_origin.as_deref(),
+                );
+                return match saved {
+                    Ok(backup) => {
+                        self.library();
+                        tell(json!({"kind":"homeSaved","ok":true,"backup":backup}));
+                    }
+                    Err(error) => tell(json!({"kind":"homeSaved","ok":false,"error":error})),
+                };
             }
             "startup" => {
                 let backup = match crate::profile::save_startup(&self.dir, &mut self.db, &m, None) {
@@ -2894,6 +2924,76 @@ mod tests {
         assert_eq!(app.db.stars[1].folders, ["Work"]);
         assert!(!app.tabs[1].loaded);
         assert_eq!(app.active, active);
+    }
+
+    #[test]
+    fn local_home_preserves_the_current_page_and_its_forward_path() {
+        let mut app = background_tabs();
+        app.ready = true;
+        app.tabs[2].forward = false;
+        let before = order(&app);
+        let url = app.current().url.clone();
+        assert!(app.current().back && !app.db.show_home);
+        for _ in 0..2 {
+            let sent = messages(|| app.command(json!({"cmd":"goHome"})));
+            assert_eq!(sent[0]["kind"], "dismiss");
+            assert_eq!(sent[1]["home"], true);
+            assert_eq!(sent[1]["forward"], true);
+            assert_eq!(sent[1]["tabs"][2]["url"], "");
+            assert_eq!(sent[2]["cmd"], "address");
+            assert!(app.current().home && app.current().loaded && app.current().resumable);
+            assert_eq!(app.current().url, url);
+        }
+        app.command(json!({"cmd":"forward"}));
+        assert_eq!(order(&app), before);
+        assert_eq!(app.active, 3);
+        assert!(!app.current().home && !app.current().busy && app.current().back);
+        assert_eq!(app.current().url, url);
+        assert_eq!(app.current().title, "Page 3");
+        assert!(app.db.history.is_empty());
+    }
+
+    #[test]
+    fn home_save_replies_after_library_and_shortcut_uses_only_the_stored_address() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = background_tabs();
+        app.ready = true;
+        app.dir = d.0.clone();
+        let before = order(&app);
+        let save = json!({"cmd":"setHome","enabled":false,"url":"https://WORK.example"});
+        let saved = messages(|| app.command(save));
+        assert_eq!(saved.len(), 2);
+        assert_eq!(saved[0]["kind"], "library");
+        assert_eq!(saved[0]["data"]["home_url"], "https://work.example/");
+        assert_eq!(
+            saved[1],
+            json!({"kind":"homeSaved","ok":true,"backup":true})
+        );
+        assert_eq!(app.current().title, "Page 3");
+        let rejected = messages(|| {
+            app.command(json!({"cmd":"setHome","enabled":true,"url":"https://example.org/?q=1"}))
+        });
+        assert_eq!(
+            rejected,
+            [json!({"kind":"homeSaved","ok":false,"error":session::PAGE_URL_ERROR})]
+        );
+        app.dir = d.0.join("missing");
+        let failed = messages(|| app.command(json!({"cmd":"setHome","enabled":true,"url":""})));
+        assert_eq!(
+            failed,
+            [json!({"kind":"homeSaved","ok":false,"error":"Could not save Home settings."})]
+        );
+        assert!(!app.db.show_home);
+        app.command(json!({"cmd":"goHome","url":"https://ignored.example/","id":5}));
+        assert_eq!(app.active, 3);
+        assert_eq!(order(&app), before);
+        assert!(app.current().busy && !app.current().home && !app.current().resumable);
+        assert_eq!(app.current().url, "https://work.example/");
+        app.db.home_url = "https://example.org/login".into();
+        let invalid = messages(|| app.command(json!({"cmd":"goHome"})));
+        assert_eq!(invalid.len(), 1);
+        assert_eq!(invalid[0]["kind"], "notice");
+        assert_eq!(app.current().url, "https://work.example/");
     }
 
     #[test]

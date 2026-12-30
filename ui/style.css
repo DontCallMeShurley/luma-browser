@@ -515,6 +515,13 @@ nav .icon svg {
   height: 33px;
   border-radius: 50%;
 }
+@media (max-width: 480px) {
+  nav:has(#homeButton:not([hidden])) { padding-inline: 3px; gap: 0; }
+  nav:has(#homeButton:not([hidden])) > .icon,
+  nav:has(#homeButton:not([hidden])) > #user { width: 29px; height: 29px; }
+  #homeButton:not([hidden]) ~ .sep { display: none; }
+  #homeButton:not([hidden]) + #omni { margin-inline: 3px; gap: 2px; }
+}
 #user span,
 .avatar {
   display: grid;
@@ -1099,14 +1106,17 @@ nav .icon svg {
   margin-bottom: 7px;
 }
 #startupPages::placeholder { color: var(--dim); }
-#panel #startupEditor .actions {
+#panel #startupEditor .actions, #panel #homeEditor .actions {
   align-items: center;
   justify-content: space-between;
   padding: 0 14px 8px 17px;
 }
-#startupPagesStatus { font-size: 12px; color: var(--accent); }
-#panel #startupPagesError { border-left: 3px solid #ef8264; padding-left: 9px; }
-#saveStartupPages:disabled { opacity: .6; }
+#startupPagesStatus, #homeStatus { font-size: 12px; color: var(--accent); }
+#panel #startupPagesError, #panel #homeError { border-left: 3px solid #ef8264; padding-left: 9px; }
+#saveStartupPages:disabled, #saveHome:disabled { opacity: .6; }
+#panel #homeEditor .switch { margin-block: 3px; }
+#panel #homeEditor label[for="homeUrl"] { margin-block: 4px; }
+#panel #homeUrl { margin-block: 4px 7px; }
 #siteSearchRows [role=listitem] { display: flex; align-items: center; padding-right: 10px; }
 #siteSearchRows .row { flex: 1; min-width: 0; padding-right: 9px; font-weight: 600; }
 #siteSearchRows .row small { font-weight: 400; }

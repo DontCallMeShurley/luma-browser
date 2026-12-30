@@ -485,6 +485,40 @@ async function checkLiveDraft(wait, url) {
   await wait("close draft and return to original tab", () => state.active === previous &&
     !state.tabs.some(t => t.id === draft));
 }
+async function checkHomeControl(wait, url) {
+  const count = state.tabs.length, original = state.active;
+  const button = () => $("#homeButton");
+  if (db.show_home || db.home_url || button()?.offsetWidth) throw Error("Home defaults");
+  action("settings");
+  $("#showHome").click();
+  $("#saveHome").click();
+  await wait("show Home without changing the startup page", () => db.show_home && !db.home_url &&
+    db.startup === "new" && button()?.offsetWidth && $("#homeStatus")?.textContent);
+  hide();
+  button().click();
+  await wait("go Home in the current tab", () => state.home && state.forward &&
+    state.active === original && state.tabs.length === count);
+  $("#forward").click();
+  await wait("return from Home without losing this page", () => !state.home && state.active === original &&
+    current().title === "Luma Second" && !current().busy);
+  send("setHome", {enabled:true, url});
+  await wait("set the isolated test Home address", () => db.home_url === url && db.show_home);
+  $("#newtab").click();
+  await wait("new tab stays blank with a configured Home", () => state.active !== original &&
+    state.tabs.length === count + 1 && state.home && !current().busy);
+  const added = state.active;
+  button().click();
+  await wait("use the configured Home address in this tab", () => current().title === "Luma First" &&
+    state.active === added && !state.home && !current().busy && state.tabs.length === count + 1);
+  send("select", {id:original});
+  await wait("reselect the original page after testing Home", () => state.active === original);
+  send("close", {id:added});
+  await wait("return to the original page after testing Home", () => state.active === original &&
+    state.tabs.length === count && current().title === "Luma Second");
+  send("setHome", {enabled:false, url:""});
+  await wait("clear the Home address and hide its button", () =>
+    !db.show_home && !db.home_url && !button()?.offsetWidth);
+}
 async function checkSiteSearch(wait) {
   const template = "https://library.invalid/find?q=%s";
   action("settings");
@@ -748,6 +782,7 @@ async function checkDesktop(url) {
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
     await checkHistoryMenu(wait, url);
+    await checkHomeControl(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
     await checkUnloadBackground(wait, url);
@@ -872,6 +907,7 @@ async function check(url, online) {
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
     await checkHistoryMenu(wait, url);
+    await checkHomeControl(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
     await checkUnloadBackground(wait, url);

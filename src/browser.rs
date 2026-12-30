@@ -1137,6 +1137,15 @@ impl Browser {
                     self.sync();
                 }
             }
+            "setHome" if self.ready => {
+                match profile::save_home(&self.dir, &mut self.db, &m, self.test_origin.as_deref()) {
+                    Ok(backup) => {
+                        self.library();
+                        self.tell(json!({"kind":"homeSaved","ok":true,"backup":backup}));
+                    }
+                    Err(error) => self.tell(json!({"kind":"homeSaved","ok":false,"error":error})),
+                }
+            }
             "startup" => {
                 let pages = m["value"] == "pages";
                 let saved =
@@ -1325,6 +1334,16 @@ impl Browser {
                     }
                 } else {
                     self.notify("Enter an HTTP or HTTPS address or a search query")
+                }
+            }
+            "goHome" if self.ready => {
+                match home_address(&self.db.home_url, self.test_origin.as_deref()) {
+                    Ok(address) if address.is_empty() => {
+                        self.tabs[i].home = true;
+                        self.choose(self.active, true);
+                    }
+                    Ok(address) => self.navigate(address)?,
+                    Err(error) => self.notify(error),
                 }
             }
             "back" if !self.active().home && !self.active().back => {

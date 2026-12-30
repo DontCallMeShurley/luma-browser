@@ -318,7 +318,7 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x25 => "back",
             0x27 => "forward",
             0x44 => "address",
-            0x24 => "new",
+            0x24 if !shift => "goHome",
             _ => return None,
         }
     } else if !alt && !ctrl {
@@ -387,6 +387,9 @@ impl View {
                         let mut key = 0;
                         a.VirtualKey(&mut key)?;
                         let down = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+                        if key == u32::from(VK_HOME.0) && (down(VK_LWIN) || down(VK_RWIN)) {
+                            return Ok(());
+                        }
                         if let Some(cmd) =
                             key_command(key, down(VK_CONTROL), down(VK_SHIFT), down(VK_MENU))
                         {
@@ -963,6 +966,20 @@ mod test {
         first.update(new, || true);
         assert_eq!(first.0.get(), Some(new));
         assert_eq!(second.0.get(), Some(old));
+    }
+
+    #[test]
+    fn only_alt_home_opens_home() {
+        for ctrl in [false, true] {
+            for shift in [false, true] {
+                for alt in [false, true] {
+                    assert_eq!(
+                        key_command(0x24, ctrl, shift, alt),
+                        (alt && !ctrl && !shift).then(|| json!({"cmd":"goHome"}))
+                    );
+                }
+            }
+        }
     }
 
     #[test]

@@ -902,6 +902,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(go, @"Open Location…", @"l", @"address");
     item(go, @"Back", @"[", @"back");
     item(go, @"Forward", @"]", @"forward");
+    item(go, @"Home", @"h", @"goHome").keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagShift;
     [go addItem:NSMenuItem.separatorItem];
     item(go, @"Show History", @"y", @"history");
     item(go, @"Downloads", @"j", @"downloads").keyEquivalentModifierMask =

@@ -273,6 +273,30 @@ pub fn save_startup(
     Ok(snapshot(dir, library, &bytes).is_ok())
 }
 
+pub fn save_home(
+    dir: &Path,
+    library: &mut Library,
+    message: &serde_json::Value,
+    test_origin: Option<&str>,
+) -> Result<bool, &'static str> {
+    const WRITE_ERROR: &str = "Could not save Home settings.";
+    let enabled = message["enabled"].as_bool().ok_or(WRITE_ERROR)?;
+    let raw = message["url"]
+        .as_str()
+        .ok_or(crate::session::PAGE_URL_ERROR)?;
+    let address = crate::library::home_address(raw, test_origin)?;
+    let prior = (
+        library.show_home,
+        std::mem::replace(&mut library.home_url, address),
+    );
+    library.show_home = enabled;
+    let Ok(bytes) = write_primary(dir, library) else {
+        (library.show_home, library.home_url) = prior;
+        return Err(WRITE_ERROR);
+    };
+    Ok(snapshot(dir, library, &bytes).is_ok())
+}
+
 pub fn save_site_search(
     dir: &Path,
     library: &mut Library,
@@ -499,6 +523,62 @@ pub(crate) mod tests {
                 .startup_pages,
             ["https://work.example/"]
         );
+    }
+
+    #[test]
+    fn home_changes_are_atomic_and_independent_of_startup_and_visit_saves() {
+        let tmp = Temp::new();
+        let mut db = visit_library();
+        let startup = json!({"value":"pages","pages":["https://launch.example/"]});
+        save_startup(&tmp.0, &mut db, &startup, None).unwrap();
+        check_visit(
+            &tmp.0,
+            &mut db,
+            Link::new("Private", "https://history.example/"),
+        );
+        let edit = json!({"enabled":true,"url":"https://WORK.example"});
+        assert_eq!(save_home(&tmp.0, &mut db, &edit, None), Ok(true));
+        assert!(db.show_home && db.tail.is_none());
+        assert_eq!(db.home_url, "https://work.example/");
+        assert_recovery(&tmp.0, &db);
+
+        let primary = tmp.0.join(PRIMARY);
+        let before = fs::read(&primary).unwrap();
+        for bad in [
+            json!({"enabled":false}),
+            json!({"enabled":false,"url":null}),
+            json!({"url":""}),
+            json!({"enabled":"true","url":""}),
+            json!({"enabled":false,"url":"https://login.example/"}),
+        ] {
+            assert!(save_home(&tmp.0, &mut db, &bad, None).is_err());
+        }
+        let hide = json!({"enabled":false,"url":db.home_url});
+        assert!(save_home(&primary, &mut db, &json!({"enabled":false,"url":""}), None).is_err());
+        assert_eq!(fs::read(&primary).unwrap(), before);
+        assert!(db.show_home);
+        assert_eq!(db.home_url, "https://work.example/");
+
+        let backup = tmp.0.join(BACKUP);
+        fs::remove_file(&backup).unwrap();
+        fs::create_dir(&backup).unwrap();
+        assert_eq!(save_home(&tmp.0, &mut db, &hide, None), Ok(false));
+        fs::remove_dir(&backup).unwrap();
+        let stored = load(&primary).unwrap();
+        assert!(!stored.show_home && !db.show_home);
+        assert_eq!(stored.home_url, "https://work.example/");
+        assert_eq!(stored.startup, crate::session::Startup::Pages);
+        assert_eq!(stored.startup_pages, ["https://launch.example/"]);
+        assert_eq!(stored.history.len(), 1);
+        check_visit(&tmp.0, &mut db, Link::new("Next", "https://next.example/"));
+        assert_recovery(&tmp.0, &db);
+        assert_eq!(load(&backup).unwrap().home_url, stored.home_url);
+        let clear = json!({"enabled":true,"url":""});
+        assert_eq!(save_home(&tmp.0, &mut db, &clear, None), Ok(true));
+        for file in [primary, backup] {
+            let stored = load(&file).unwrap();
+            assert!(stored.show_home && stored.home_url.is_empty());
+        }
     }
 
     #[test]
