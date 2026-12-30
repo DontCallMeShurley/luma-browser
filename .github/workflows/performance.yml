@@ -135,6 +135,7 @@ jobs:
           python -B bench/scoped_search.py
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py
+          python -B bench/reading_list.py
           python -B bench/memory_settings.py
           python -B bench/startup_pages.py
           python -B bench/folder_rename.py

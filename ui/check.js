@@ -112,7 +112,28 @@ async function checkHistoryFilters(wait, url) {
   await wait("ungroup matching visits", () => !$("#rows summary") && $("#rows [data-go]")?.dataset.go === url + "second");
   hide();
 }
+async function checkReadingList(wait, url) {
+  const stars = db.stars, first = libraryRevision;
+  action("readingList");
+  if (document.activeElement !== $("#readingFilter") || $("#readingAdd").disabled)
+    throw Error("Reading list opens for the selected page");
+  $("#readingAdd").click();
+  await wait("save a separate unread link", () => libraryRevision === first + 1 &&
+    db.reading?.length === 1 && db.reading[0].url === url && !db.reading[0].read &&
+    $("#readingRows [data-go]")?.dataset.go === url && $("#readingAdd").disabled);
+  $("#readingRows [data-reading-mark]").click();
+  await wait("mark saved link read", () => libraryRevision === first + 2 && db.reading[0]?.read &&
+    !!$('#readingRows [data-read="true"]'));
+  $("#readingRows [data-reading-mark]").click();
+  await wait("mark saved link unread", () => libraryRevision === first + 3 && db.reading[0]?.read === false);
+  $("#readingRows [data-reading-remove]").click();
+  await wait("remove only the saved link", () => libraryRevision === first + 4 &&
+    !db.reading.length && !$("#readingRows [data-go]") && !$("#readingAdd").disabled);
+  if (stars !== db.stars || current().url !== url) throw Error("Reading list touched unrelated data");
+  hide();
+}
 async function checkBookmarkEdits(wait, url) {
+  await checkReadingList(wait, url);
   action("stars");
   $("#rows [data-action=editBookmark]").click();
   $("#bookmarkTitle").value = "First page";

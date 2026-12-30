@@ -95,6 +95,9 @@ const ico = {
   cross: "M5 5l14 14M19 5 5 19",
   reload: "M19 10a7.4 7.4 0 1 0 .1 5M19 4v6h-6",
   star: "M12 2.6 15 9l7 .9-5.1 4.9 1.2 6.9-6.1-3.3-6.1 3.3 1.2-6.9L2 9.9 9 9z",
+  book: "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
+  check: "M5 12l4.5 4.5L19 7",
+  unread: "M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 12h.01",
   download: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
   search: "M16 10.5A6.5 6.5 0 1 1 3 10.5a6.5 6.5 0 0 1 13 0ZM14 15l6 6",
   sliders:
@@ -488,6 +491,7 @@ function library() {
     returnToBookmarks(bookmarkReview, tr("Bookmarks changed. Choose the file again."), true);
   else if (panel === "stars") list(panel);
   if (panel === "history") refreshHistory();
+  if (panel === "readingList") $("#readingList").reload();
 }
 // The library can arrive before we know whether the user restored a page.
 // Build the logo and shortcuts synchronously on the first visible Home state.
@@ -761,6 +765,7 @@ function refresh(selection = false, change = null, toolbar = true) {
   if (toolbar) refreshToolbar();
   if (first && strip && !strip.windowed) tabSize();
   if (panel === "tabs" && !selection) refreshTabSearch();
+  if (toolbar && panel === "readingList") $("#readingList").updateAdd();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function refreshToolbar() {
@@ -936,6 +941,7 @@ function menu() {
       item("download", tr("Downloads"), "downloads", "Ctrl+J") +
       item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
       item("tabs", tr("Bookmark all tabs"), "bookmarkAll", "Ctrl+Shift+D", state.tabs.some(t => t.url) ? "" : "disabled") +
+      item("book", tr("Reading list"), "readingList", "", 'aria-haspopup="dialog"') +
       `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
       item("reload", tr("Reload without cache"), "reloadBypass", isMac ? "⇧⌘R" : "Ctrl+Shift+R", disabled) +
       item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
@@ -947,6 +953,167 @@ function menu() {
       item("cross", tr("Exit"), "closeWindow", "Alt+F4"),
     { width: 344 },
   );
+}
+// Only canonical web links may become navigation controls, even if the
+// profile was edited outside Luma. Preserve the full URL as the entry key.
+function readingHost(url) {
+  if (typeof url !== "string" || !/^https?:\/\//.test(url) || /[\x00-\x1f\x7f-\x9f]/.test(url) ||
+      url.length > 4096 || new TextEncoder().encode(url).length > 4096) return "";
+  try {
+    const u = new URL(url);
+    return u.href === url && !u.username && !u.password ? u.host : "";
+  } catch { return ""; }
+}
+let pendingReading = null;
+function readingStatus(text, error = false) {
+  const status = $("#readingStatus");
+  status.setAttribute("role", error ? "alert" : "status");
+  status.textContent = text;
+  bounds();
+}
+function readingResult(m) {
+  const request = pendingReading;
+  if (!request) return;
+  if (m.ok === true) {
+    if (!Array.isArray(m.entries) || !Number.isSafeInteger(m.revision) ||
+        m.revision !== request.revision + 1) return;
+  } else if (m.ok !== false || typeof m.error !== "string") return;
+  pendingReading = null;
+  const saved = m.ok && request.revision === libraryRevision;
+  if (saved) {
+    db.reading = m.entries;
+    libraryRevision = m.revision;
+  }
+  const warning = m.ok && m.backup === false;
+  const message = warning ? tr("Reading list saved. Could not update the backup.") :
+    !m.ok ? m.error : saved ? request.notice : tr("Reading list changed. Try again.");
+  const dialog = $("#readingList");
+  if (dialog) {
+    const same = dialog.request === request;
+    dialog.request = null;
+    dialog.reload(same ? request.focus : null);
+    if (same || warning) readingStatus(message, !saved || warning);
+  } else if (warning || (!panel && !m.ok)) notify(message);
+}
+function showReadingList() {
+  const title = tr("Reading list"), search = esc(tr("Search reading list"));
+  show("readingList", `<div id="readingList" role="dialog" aria-label="${esc(title)}">` +
+    heading(title, false, '<span id="readingCount"></span>') +
+    `<div class="readingTools"><input id="readingFilter" class="input" type="search" autocomplete="off" spellcheck="false" ` +
+    `aria-label="${search}" placeholder="${esc(tr("Search"))}" aria-controls="readingRows">` +
+    `<button id="readingAdd">${icon("plus")}${esc(tr("Add current tab"))}</button></div>` +
+    '<p id="readingStatus" role="status"></p><p id="readingEmpty" role="status"></p>' +
+    '<div id="readingRows" role="list"></div><button class="moreBookmarks" id="moreReading" aria-controls="readingRows" hidden>' +
+    esc(tr("Show more")) + '</button></div>', {width:432});
+  const dialog = $("#readingList"), field = $("#readingFilter"), add = $("#readingAdd");
+  const rows = $("#readingRows"), more = $("#moreReading");
+  let entries = [], matches = [], limit = bookmarkBatch;
+  const column = button => button.hasAttribute("data-reading-mark") ? "[data-reading-mark]" :
+    button.hasAttribute("data-reading-remove") ? "[data-reading-remove]" : "[data-go]";
+  function position(button) {
+    const row = button?.closest(".readingItem");
+    if (!row) return null;
+    return {index:[...rows.children].indexOf(row), url:row.querySelector("[data-go]").dataset.go, column:column(button)};
+  }
+  function render(append = false) {
+    const start = append ? rows.childElementCount : 0;
+    if (!append) {
+      const term = field.value.trim().toLowerCase();
+      matches = term ? entries.filter(e => (e.title + " " + e.url).toLowerCase().includes(term)) : entries;
+      rows.replaceChildren();
+    }
+    const html = matches.slice(start, limit).map(({url, title, host, read}) => {
+      const mark = read ? tr("Mark as unread") : tr("Mark as read");
+      const action = (key, label, glyph) => `<button class="icon" data-reading-${key} ${pendingReading ? "disabled" : ""} title="${esc(label)}" aria-label="${esc(label + " · " + title)}">${icon(glyph)}</button>`;
+      return `<div class="readingItem" role="listitem" data-read="${read}">` +
+        `<button class="row" data-go="${esc(url)}" title="${esc(url)}" aria-label="${esc((read ? tr("Read") : tr("Unread")) + " · " + title + " · " + host)}">` +
+        `<span class="ellipsis" dir="auto">${esc(title)}<small dir="ltr">${esc(host)}</small></span></button>` +
+        action("mark", mark, read ? "unread" : "check") + action("remove", tr("Remove"), "bin") + "</div>";
+    });
+    rows.insertAdjacentHTML("beforeend", html.join(""));
+    more.hidden = limit >= matches.length;
+    $("#readingEmpty").textContent = matches.length ? "" : entries.length ? tr("No matches") : tr("Your reading list is empty.");
+    if (append) rows.children[start]?.querySelector("[data-go]").focus();
+    bounds();
+  }
+  dialog.updateAdd = () => {
+    const tab = current(), url = tab?.url;
+    const reason = tab?.busy ? tr("Loading…") :
+      state.home || !readingHost(url) ? tr("This address cannot be saved to the reading list.") :
+      entries.some(e => e.url === url) ? tr("This page is already on the reading list.") :
+      db.reading?.length >= 500 ? tr("The reading list is full. Remove a page to add another.") : "";
+    add.title = reason || tr("Add current tab");
+    add.disabled = !!reason || !!pendingReading || !Number.isSafeInteger(libraryRevision) || libraryRevision < 1;
+  };
+  dialog.reload = fallback => {
+    const focus = document.activeElement, scroll = rows.scrollTop;
+    const target = position(focus) || (focus === document.body && fallback);
+    entries = [];
+    for (const entry of db.reading || []) {
+      const host = readingHost(entry?.url);
+      if (host) entries.push({url:entry.url, title:entry.title || host, host, read:entry.read === true});
+    }
+    entries.sort((a, b) => Number(a.read) - Number(b.read));
+    $("#readingCount").textContent = tr("Unread: {count}", {count:entries.filter(e => !e.read).length});
+    if (pendingReading) dialog.setAttribute("aria-busy", "true");
+    else dialog.removeAttribute("aria-busy");
+    dialog.updateAdd();
+    render();
+    rows.scrollTop = scroll;
+    if (target?.add) (add.disabled ? field : add).focus();
+    else if (target) {
+      const row = [...rows.children].find(row => row.querySelector("[data-go]").dataset.go === target.url) ||
+        rows.children[Math.min(target.index, rows.childElementCount - 1)];
+      (row?.querySelector(target.column) || field).focus();
+    } else if ((focus === more && more.hidden) || (focus === add && add.disabled)) field.focus();
+  };
+  function save(button, cmd, fields, notice) {
+    if (pendingReading || !button.isConnected || button.disabled || !Number.isSafeInteger(libraryRevision) || libraryRevision < 1) return;
+    dialog.request = pendingReading = {revision:libraryRevision, focus:position(button) || {add:true}, notice};
+    dialog.setAttribute("aria-busy", "true");
+    add.disabled = true;
+    for (const action of rows.querySelectorAll(".icon")) action.disabled = true;
+    readingStatus(tr("Saving…"));
+    send(cmd, {revision:libraryRevision, ...fields});
+  }
+  add.onclick = () => save(add, "readingAdd", {url:current().url}, tr("Added to reading list"));
+  rows.onclick = e => {
+    const button = e.target.closest("[data-reading-mark],[data-reading-remove]");
+    if (!button) return;
+    const {url} = position(button);
+    if (button.hasAttribute("data-reading-remove"))
+      return save(button, "readingRemove", {url}, tr("Removed from reading list"));
+    const read = button.closest(".readingItem").dataset.read !== "true";
+    save(button, "readingMark", {url, read}, read ? tr("Marked as read") : tr("Marked as unread"));
+  };
+  field.oninput = () => { limit = bookmarkBatch; rows.scrollTop = 0; render(); };
+  more.onclick = () => { limit += bookmarkBatch; render(true); };
+  dialog.onkeydown = e => {
+    if (e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+      $("#menu").focus();
+      return;
+    }
+    if (e.target !== field && !rows.contains(e.target)) return;
+    if (e.key === "Enter" && e.target === field) {
+      e.preventDefault();
+      rows.querySelector("[data-go]")?.click();
+      return;
+    }
+    const down = e.key === "ArrowDown";
+    if (!down && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const row = e.target.closest(".readingItem");
+    if (down && row === rows.lastElementChild && !more.hidden) return more.click();
+    const next = row ? (down ? row.nextElementSibling : row.previousElementSibling) :
+      (down ? rows.firstElementChild : rows.lastElementChild);
+    (next?.querySelector(column(e.target)) || field).focus();
+  };
+  dialog.reload();
+  field.focus();
 }
 // Only counters outlive the popover. Late replies cannot repopulate a
 // dismissed list, even if it was reopened before the reply arrived.
@@ -2481,6 +2648,9 @@ function action(cmd, id) {
     case "menu":
       menu();
       break;
+    case "readingList":
+      showReadingList();
+      break;
     case "tabs":
     case "history":
     case "stars":
@@ -3238,6 +3408,7 @@ function receive(m) {
   if (panel === "recentTabs" && (compact || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
+  if (m.kind === "readingResult") readingResult(m);
   if (m.kind === "startupResult") startupResult(m);
   if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
     memoryControl = m.available === true;

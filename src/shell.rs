@@ -84,6 +84,12 @@ pub enum LibraryUpdate<'a> {
         history_revision: u64,
         data: &'a crate::library::Library,
     },
+    ReadingResult {
+        revision: u64,
+        entries: &'a [crate::reading::Entry],
+        ok: bool,
+        backup: bool,
+    },
     HistoryPush {
         #[serde(rename = "historyRevision")]
         history_revision: u64,
@@ -94,6 +100,22 @@ pub enum LibraryUpdate<'a> {
         history_revision: u64,
         history: &'a [crate::library::Link],
     },
+}
+
+// A reading-list edit never changes bookmarks, history or preferences.
+pub fn reading_saved<'a>(
+    revision: &std::cell::Cell<u64>,
+    entries: &'a [crate::reading::Entry],
+    backup: bool,
+) -> LibraryUpdate<'a> {
+    let next = revision.get() + 1;
+    revision.set(next);
+    LibraryUpdate::ReadingResult {
+        revision: next,
+        entries,
+        ok: true,
+        backup,
+    }
 }
 
 #[cfg(test)]

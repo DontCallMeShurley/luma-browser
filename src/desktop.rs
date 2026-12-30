@@ -804,6 +804,27 @@ impl App {
                 }
                 return;
             }
+            "readingAdd" | "readingMark" | "readingRemove" if self.ready => {
+                let tab = self.current();
+                let link = (m["cmd"] == "readingAdd" && !tab.home && !tab.busy).then(|| tab.link());
+                match crate::profile::change_reading(
+                    &self.dir,
+                    &mut self.db,
+                    self.revision.get(),
+                    &m,
+                    link,
+                ) {
+                    Ok(backup) => tell(crate::shell::reading_saved(
+                        &self.revision,
+                        &self.db.reading,
+                        backup,
+                    )),
+                    Err(error) => {
+                        tell(json!({"kind":"readingResult","ok":false,"error":tr(error)}))
+                    }
+                }
+                return;
+            }
             "saveBookmark"
             | "saveAllBookmarks"
             | "saveMarkedBookmarks"
@@ -2261,6 +2282,51 @@ mod tests {
         );
         assert_eq!(app.revision.get(), 2);
         assert_eq!(app.db.stars[0].folders, ["Work", "Drafts"]);
+        assert_eq!(order(&app), [(1, false)]);
+    }
+
+    #[test]
+    fn reading_edits_send_only_the_confirmed_list_and_reject_replays() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.db.stars = vec![Link::new("Other", "https://example.org/"); 5000];
+        app.start();
+        let url = "https://read.invalid/one";
+        app.tabs[0].url = url.into();
+        app.tabs[0].title = "Trusted".into();
+        let add = json!({"cmd":"readingAdd","revision":app.revision.get(),"url":url});
+        assert_eq!(messages(|| app.command(add.clone()))[0]["ok"], false);
+        app.tabs[0].home = false;
+        app.tabs[0].loaded = true;
+        app.tabs[0].busy = true;
+        assert_eq!(messages(|| app.command(add.clone()))[0]["ok"], false);
+        app.tabs[0].busy = false;
+        let saved = messages(|| app.command(add));
+        assert_eq!(saved.len(), 1);
+        assert_eq!(
+            saved[0],
+            json!({"kind":"readingResult","revision":2,"ok":true,
+            "entries":app.db.reading,"backup":true})
+        );
+        assert_eq!(saved[0]["entries"][0]["title"], "Trusted");
+        assert!(saved[0].to_string().len() < 512);
+        let mut mark = json!({"cmd":"readingMark","revision":1,"url":url,"read":true});
+        let stale = messages(|| app.command(mark.clone()));
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0]["ok"], false);
+        assert!(!app.db.reading[0].read);
+        assert_eq!(app.revision.get(), 2);
+        mark["revision"] = json!(2);
+        assert_eq!(
+            messages(|| app.command(mark))[0]["entries"][0]["read"],
+            true
+        );
+        let remove = json!({"cmd":"readingRemove","revision":3,"url":url});
+        let sent = messages(|| app.command(remove));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["entries"], json!([]));
+        assert_eq!(app.revision.get(), 4);
+        assert_eq!(app.db.stars.len(), 5000);
         assert_eq!(order(&app), [(1, false)]);
     }
 

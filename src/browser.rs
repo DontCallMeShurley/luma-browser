@@ -1352,6 +1352,26 @@ impl Browser {
                     self.tell(reply.message);
                 }
             }
+            "readingAdd" | "readingMark" | "readingRemove" if self.ready => {
+                let tab = self.active();
+                let link = (m["cmd"] == "readingAdd" && !tab.home && !tab.busy).then(|| tab.link());
+                match crate::profile::change_reading(
+                    &self.dir,
+                    &mut self.db,
+                    self.revision.get(),
+                    &m,
+                    link,
+                ) {
+                    Ok(backup) => self.tell(crate::shell::reading_saved(
+                        &self.revision,
+                        &self.db.reading,
+                        backup,
+                    )),
+                    Err(error) => {
+                        self.tell(json!({"kind":"readingResult","ok":false,"error":tr(error)}))
+                    }
+                }
+            }
             "saveBookmark"
             | "saveAllBookmarks"
             | "saveMarkedBookmarks"

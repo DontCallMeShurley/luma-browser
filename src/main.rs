@@ -5,6 +5,7 @@ mod bookmarks;
 mod i18n;
 mod library;
 mod profile;
+mod reading;
 mod recent;
 mod session;
 mod shell;

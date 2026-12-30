@@ -259,6 +259,24 @@ pub fn remove_matches(
     })
 }
 
+/// Keep the original in memory until the new list has reached the primary file.
+pub fn change_reading(
+    dir: &Path,
+    library: &mut Library,
+    revision: u64,
+    message: &serde_json::Value,
+    active: Option<crate::library::Link>,
+) -> Result<bool, &'static str> {
+    let mut edited = library.reading.clone();
+    crate::reading::apply(&mut edited, revision, message, active)?;
+    std::mem::swap(&mut library.reading, &mut edited);
+    let Ok(primary) = write_primary(dir, library) else {
+        library.reading = edited;
+        return Err("Could not save the reading list. Check the profile folder.");
+    };
+    Ok(snapshot(dir, library, &primary).is_ok())
+}
+
 // If the primary file fails, keep both the previous library and the editor.
 // If only the backup fails, the edit is committed. Never ask to add it twice.
 pub fn change_bookmarks<'a>(
@@ -604,6 +622,63 @@ pub(crate) mod tests {
         assert_eq!(json!(db.history), old["history"]);
         assert_eq!(json!(load(&primary).unwrap()), json!(db));
         assert_recovery(&tmp.0, &db);
+    }
+
+    #[test]
+    fn reading_list_edits_roll_back_before_commit_and_recover_without_history() {
+        let tmp = Temp::new();
+        let mut db = Library::default();
+        let url = "https://read.invalid/paper?edition=2#chapter";
+        let article = Link::new("Saved", url);
+        db.visit(Link::new("Other", "https://example.org/"));
+        db.stars.push(article.clone());
+        db.save(&tmp.0).unwrap();
+        let primary = tmp.0.join(PRIMARY);
+        let before = json!(db);
+        let add = json!({"cmd":"readingAdd", "revision":1, "url":url});
+        assert!(change_reading(&primary, &mut db, 1, &add, Some(article.clone())).is_err());
+        assert_eq!(json!(db), before);
+        assert_eq!(json!(load(&primary).unwrap()), before);
+        assert_eq!(
+            change_reading(&tmp.0, &mut db, 1, &add, Some(article)),
+            Ok(true)
+        );
+        let mark = json!({"cmd":"readingMark", "revision":2, "url":url, "read":true});
+        assert!(change_reading(&primary, &mut db, 2, &mark, None).is_err());
+        assert!(!db.reading[0].read);
+        assert_eq!(change_reading(&tmp.0, &mut db, 2, &mark, None), Ok(true));
+        assert_eq!(json!(load(&primary).unwrap()), json!(db));
+        assert_recovery(&tmp.0, &db);
+        fs::write(&primary, b"{").unwrap();
+        let mut recovered = open(&tmp.0).unwrap();
+        assert!(recovered.recovered && recovered.library.history.is_empty());
+        assert!(recovered.library.reading[0].read);
+        let remove = json!({"cmd":"readingRemove", "revision":3, "url":url});
+        assert!(change_reading(&primary, &mut recovered.library, 3, &remove, None).is_err());
+        assert_eq!(recovered.library.reading.len(), 1);
+        assert_eq!(
+            change_reading(&tmp.0, &mut recovered.library, 3, &remove, None),
+            Ok(true)
+        );
+        let saved = open(&tmp.0).unwrap().library;
+        assert!(saved.reading.is_empty());
+        assert_eq!(json!(saved.stars), before["stars"]);
+        assert_recovery(&tmp.0, &saved);
+    }
+
+    #[test]
+    fn reading_backup_failure_preserves_the_committed_edit() {
+        let tmp = Temp::new();
+        let mut db = Library::default();
+        let link = Link::new("Saved", "https://read.invalid/");
+        fs::create_dir(tmp.0.join(BACKUP)).unwrap();
+        let add = json!({"cmd":"readingAdd", "revision":1, "url":link.url});
+        assert_eq!(
+            change_reading(&tmp.0, &mut db, 1, &add, Some(link)),
+            Ok(false)
+        );
+        assert_eq!(db.reading.len(), 1);
+        assert_eq!(json!(load(&tmp.0.join(PRIMARY)).unwrap()), json!(db));
     }
 
     #[test]

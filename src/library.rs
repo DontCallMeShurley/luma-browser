@@ -44,6 +44,8 @@ pub struct Library {
     pub history: Vec<Link>,
     pub stars: Vec<Link>,
     pub pins: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reading: Vec<crate::reading::Entry>,
     pub theme: String,
     pub engine: String,
     pub show_bar: bool,
@@ -73,6 +75,7 @@ impl Default for Library {
             pins: sites.iter().map(|(a, b)| Link::new(a, b)).collect(),
             stars: vec![],
             history: vec![],
+            reading: vec![],
             theme: "system".into(),
             engine: "Google".into(),
             show_bar: false,
@@ -89,7 +92,7 @@ impl Default for Library {
     }
 }
 impl Library {
-    /// Stored profiles must include all three collections, even when empty.
+    /// Stored profiles must include history, stars and pins, even when empty.
     /// Keep the more permissive Library defaults for imports and older settings.
     pub(crate) fn from_profile(text: &str) -> serde_json::Result<Self> {
         #[derive(Deserialize)]
@@ -97,6 +100,8 @@ impl Library {
             history: Vec<Link>,
             stars: Vec<Link>,
             pins: Vec<Link>,
+            #[serde(default)]
+            reading: Vec<crate::reading::Entry>,
             #[serde(flatten)]
             settings: Library,
         }
@@ -105,6 +110,7 @@ impl Library {
             history: profile.history,
             stars: profile.stars,
             pins: profile.pins,
+            reading: profile.reading,
             ..profile.settings
         })
     }
@@ -299,6 +305,34 @@ mod tests {
         assert_eq!(restored.stars[0].folders[0], "Folder");
         assert!(!restored.save_passwords);
         assert!(!restored.reduce_background_memory);
+    }
+    #[test]
+    fn reading_is_optional_in_older_profiles_and_typed_when_present() {
+        use serde_json::json;
+        let mut stored = json!({"history":[],"stars":[],"pins":[]});
+        let old = Library::from_profile(&stored.to_string()).unwrap();
+        assert!(old.reading.is_empty());
+        assert!(json!(old).get("reading").is_none());
+
+        let page =
+            json!({"url":"https://example.org/page?q=1#part","title":"Café","time":42,"read":true});
+        stored["reading"] = json!([page]);
+        let loaded = Library::from_profile(&stored.to_string()).unwrap();
+        assert_eq!(json!(loaded.reading), stored["reading"]);
+        let copy: Library = serde_json::from_slice(&serde_json::to_vec(&loaded).unwrap()).unwrap();
+        assert_eq!(copy.reading, loaded.reading);
+        assert!(copy.stars.is_empty() && copy.history.is_empty());
+
+        for bad in [
+            json!(null),
+            json!({}),
+            json!([{}]),
+            json!([{"url":"https://example.org/",
+            "title":"Test","time":42,"read":"yes"}]),
+        ] {
+            stored["reading"] = bad;
+            assert!(Library::from_profile(&stored.to_string()).is_err());
+        }
     }
     #[test]
     fn background_memory_setting_is_opt_in_and_persists() {
