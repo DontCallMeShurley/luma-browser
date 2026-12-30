@@ -18,7 +18,11 @@ struct Probes {
     #[cfg(windows)]
     redirects: AtomicUsize,
     #[cfg(windows)]
+    accepted: AtomicUsize,
+    #[cfg(windows)]
     posts: AtomicUsize,
+    #[cfg(windows)]
+    unexpected: AtomicUsize,
 }
 
 // Abort only a connection accepted by the disposable loopback smoke server.
@@ -59,19 +63,30 @@ fn retry_probe(mut stream: TcpStream, request: &[u8], probes: &Probes) -> std::i
     } else if request.starts_with(b"GET /retry-target HTTP/") {
         probes.redirects.fetch_add(1, Ordering::Relaxed);
         return reset(stream);
+    } else if request.starts_with(b"GET /retry-valid-form HTTP/") {
+        "<form method='post' action='/retry-accept'></form><script>document.forms[0].submit()</script>".into()
+    } else if request.starts_with(b"POST /retry-accept HTTP/") {
+        let accepted = probes.accepted.fetch_add(1, Ordering::SeqCst) + 1;
+        format!("<title>Accepted {accepted}</title>")
     } else if request.starts_with(b"GET /retry-form HTTP/") {
         "<form method='post' action='/retry-submit'></form><script>document.forms[0].submit()</script>".into()
     } else if request.starts_with(b"POST /retry-submit HTTP/") {
         probes.posts.fetch_add(1, Ordering::Relaxed);
         return reset(stream);
-    } else if request.starts_with(b"GET /retry-counts HTTP/") {
+    } else if request.starts_with(b"GET /retry-counts HTTP/")
+        || request.starts_with(b"GET /retry-audit HTTP/")
+    {
         format!(
-            "<title>Requests {} {} {}</title>",
-            probes.direct.load(Ordering::Relaxed),
-            probes.redirects.load(Ordering::Relaxed),
-            probes.posts.load(Ordering::Relaxed)
+            "<title>Requests {} {} {} {} {}</title>",
+            probes.direct.load(Ordering::SeqCst),
+            probes.redirects.load(Ordering::SeqCst),
+            probes.accepted.load(Ordering::SeqCst),
+            probes.posts.load(Ordering::SeqCst),
+            probes.unexpected.load(Ordering::SeqCst)
         )
     } else {
+        // A fresh GET to either POST endpoint is also a test failure.
+        probes.unexpected.fetch_add(1, Ordering::SeqCst);
         return write!(
             stream,
             "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

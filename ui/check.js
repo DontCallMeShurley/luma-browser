@@ -1022,18 +1022,47 @@ async function checkRetry(wait, url) {
   go(url + "retry-redirect");
   await wait("no retry on redirected failure", () => state.active === id && current().url === target &&
     !current().busy && !state.retry && $("#reload").dataset.action === "reload");
+  const counts = async (label, path, tab, expected) => {
+    await wait(label, () => state.active === tab && current().url === url + path &&
+      !current().busy && /^Requests(?: \d+){5}$/.test(current().title));
+    const observed = current().title.split(" ").slice(1).map(Number);
+    const names = ["direct GET", "redirected GET", "accepted POST", "interrupted POST", "wrong method"];
+    expected.forEach((value, i) => {
+      if (value === null ? observed[i] < 1 : observed[i] !== value)
+        throw Error(label + " — " + names[i] + " expected " + (value ?? "at least one") + ", observed " + observed[i]);
+    });
+    return observed;
+  };
   go(url + "retry-counts");
-  await wait("record redirected GET attempts", () => state.active === id && !current().busy &&
-    current().url === url + "retry-counts" && /^Requests [1-9]\d* [1-9]\d* 0$/.test(current().title));
-  const redirects = Number(current().title.split(" ")[2]);
+  const [, redirects] = await counts("record redirected GET attempts", "retry-counts", id, [hits, null, 0, 0, 0]);
+  go(url + "retry-valid-form");
+  await wait("exactly one successful form POST", () => state.active === id && !current().busy &&
+    current().url === url + "retry-accept" && !state.retry && current().title === "Accepted 1");
+  send("retry", {id, token});
   go(url + "retry-form");
   await wait("no retry after POST", () => state.active === id && current().url === submit &&
     !current().busy && !state.retry && $("#reload").dataset.action === "reload");
+
+  // WebView2 can reconnect internally before reporting the interrupted POST.
+  // Read the resulting counters in another tab, leaving the failed form open.
+  send("open", {url:url + "retry-counts"});
+  await wait("read failed POST attempts from another tab", () => state.active !== id && state.tabs.length === count + 2);
+  const audit = state.active;
+  const baseline = await counts("capture interrupted POST baseline", "retry-counts", audit, [hits, redirects, 1, null, 0]);
+  send("select", {id});
+  await wait("return to failed form", () => state.active === id && current().url === submit && !state.retry);
+  const revision = state.revision;
+  action("retry");
   send("retry", {id, token});
-  go(url + "retry-counts");
-  await wait("one explicit GET retry, no redirected or POST replay", () =>
-    state.active === id && !current().busy && current().title === "Requests " + hits + " " + redirects + " 1");
+  send("syncTabs");
+  await wait("stale retry leaves failed form in place", () => state.revision > revision &&
+    state.active === id && current().url === submit && !current().busy && !state.retry);
+  send("select", {id:audit});
+  await wait("return to counter tab", () => state.active === audit);
+  go(url + "retry-audit");
+  await counts("no extra GET or POST after retry", "retry-audit", audit, baseline);
   send("select", {id:original});
+  send("close", {id:audit});
   send("close", {id});
   await wait("close retry probe", () => state.active === original && state.tabs.length === count);
 }
