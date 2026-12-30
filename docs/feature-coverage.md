@@ -13,7 +13,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Workflow | Windows | macOS | Linux | Check or missing behavior |
 | --- | --- | --- | --- | --- |
 | Open a URL or search from the address bar | Route | Route | Route | Check domains, ports and encoded queries in [address handling](../src/library.rs). |
-| Search engine choice | Partial | Partial | Partial | Three defaults and [custom site search](../bench/site_search.py) with HTTPS query templates. No custom default engine. |
+| Search engine choice | Route | Route | Route | Choose a preset or [use a saved HTTPS shortcut by default](../bench/default_search.py). |
 | Local address suggestions | Partial | Partial | Partial | [Six distinct matches](../bench/omnibox.py). No synced suggestions. |
 | Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks, history and reading list](../bench/scoped_search.py) with `@`. No settings shortcuts. |
 | Back, forward, reload and stop | Route | Route | Route | [Jump through tab history](../bench/page_history.py) or [verify an updated script](../src/smoke.rs) after a forced reload. |
@@ -73,7 +73,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Default browser registration | Gap | Gap | Gap | Only register through a deliberate user action. |
 | Custom home and startup URLs | Route | Route | Route | [Choose a Home address](../bench/home_control.py) independently of [startup pages](../bench/startup_pages.py). Both accept simple HTTPS addresses. |
 | New-tab shortcuts and themes | Route | Route | Route | Check add, edit, remove, system theme and custom colors. |
-| Toolbar customization | Partial | Partial | Partial | Bookmark bar visibility exists. No toolbar editor. |
+| Toolbar customization | Partial | Partial | Partial | [Search Settings](../bench/settings_search.py) to toggle Home and the bookmarks bar. No toolbar editor. |
 | Language preferences | Partial | Partial | Partial | English default, optional Spanish and Russian UI. Check page-language negotiation separately. |
 | Accessibility | Review | Review | Review | Test keyboard-only use, screen readers, high contrast and 200% scaling. |
 | Reset and portable export | Gap | Gap | Gap | Confirm each affected category and preserve a recovery path. |

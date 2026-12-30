@@ -82,7 +82,7 @@ def check_folder_speedup(message, machine):
             require(f"{ratio:.1f}×" in message.splitlines()[0], "folder speedup in release notes")
 
 
-def validate_pairs(section, metrics, count=6):
+def validate_pairs(section, metrics, count=6, *, rounded=()):
     rows = section["samples"]
     require(len(rows) == count * 2 and [(s["pair"], s["variant"]) for s in section["warmup"]] ==
             [(0, "candidate"), (0, "baseline")], "sample count and warm-up")
@@ -93,7 +93,8 @@ def validate_pairs(section, metrics, count=6):
     for metric in metrics:
         for variant in ["baseline", "candidate"]:
             times = [s[metric] for s in rows if s["variant"] == variant]
-            coarse = metric in ("startup_minus_page_ms", "open_ms", "full_ms", "search_ms", "search_full_ms")
+            coarse = metric in rounded or metric in (
+                "startup_minus_page_ms", "open_ms", "full_ms", "search_ms", "search_full_ms")
             require(all(math.isfinite(t) and (t >= 0 if coarse else t > 0)
                         for t in times), metric)
             require(section["summary"][variant][metric] ==
@@ -362,6 +363,7 @@ def check_launch_pair(report, populated=False):
             "0.30.0": "78896a704673b0c773b7c78d5f7d5730b16800ec9126cbe2f00edfe7777b3a30",
             "0.31.0": "74be8d19660c1a63472a499dcb87596576fd054ef42c44b2b8abd88269465038",
             "0.32.0": "779e0f5d7e0491d36e65826bd669365e5bd9b865d037b339745e4a13d537cd8d",
+            "0.33.0": "651fdeae043fb48d041854987504d0d93ddd72e0074d166f681255b07f9b9ba5",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -972,7 +974,10 @@ def check_recent_filter(report):
             lengths = section["url_bytes"]
             require(len(lengths) == 30 and (min(lengths), max(lengths)) == (low, high),
                     "closed tab address lengths")
-            validate_pairs(section, ("type_ms", "erase_ms", "combined_ms"))
+            # WebKit rounds individual events. All twelve in a half can round to zero.
+            # Still require a positive full cycle and recompute every sum below.
+            validate_pairs(section, ("type_ms", "erase_ms", "combined_ms"),
+                           rounded=("type_ms", "erase_ms") if name == "webkit" else ())
             for row in section["warmup"] + section["samples"]:
                 times = row["input_ms"]
                 require(len(times) == 24 and all(math.isfinite(t) and t >= 0 for t in times)
@@ -1093,6 +1098,63 @@ def check_typing_claims(message, timing):
             "draft memory scope")
 
 
+def check_recovery_plan(report):
+    tests = report["checkpoints"]
+    require(tests["pairs"] == 20 and tests["warmup_pairs"] == 2 and tests["unit"] == "ns_per_batch"
+            and tests["limit"] == 64 and tests["previous"] == "scan every eligible tab"
+            and tests["current"] == "stop once full and active included",
+            "recovery planning method")
+    rows = tests["cases"]
+    expected = [("unchanged", 8, 7), ("unchanged", 64, 63), ("active_beyond_cap", 96, 95),
+                ("pending_recovery", 64, 63), ("selection_changed", 64, 63),
+                ("first", 1000, 0), ("first", 5000, 0), ("middle", 5000, 2499),
+                ("last", 5000, 4999), ("omitted", 5000, None)]
+    require([(row["name"], row["tabs"], row["selected"]) for row in rows] == expected,
+            "recovery cases and active positions")
+    for row in rows:
+        require(row["iterations"] == 1000 and all(len(row[key]) == 20 and
+                all(type(value) is int and 0 < value < 2**62 for value in row[key])
+                for key in ("previous", "current")), "recovery paired batches")
+
+
+def check_address_updates(report):
+    data = report["address_updates"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "workspace (full state)"
+            and (data["pairs"], data["warmup_pairs"], data["updates_per_batch"]) == (6, 1, 12),
+            "address submission workload")
+    sizes = {8: (1187, 14948, 3944), 64: (8797, 106268, 3980),
+             1000: (138794, 1666232, 4016), 5000: (706793, 8482220, 4052)}
+    for engine, host in [("chromium", "windows"), ("webkit", "linux")]:
+        browser = data["engines"][engine]
+        hashes = browser["html_sha256"]
+        require(browser["host"] == host and hashes["candidate"] == hashes["baseline"],
+                "compare both messages in the same shell")
+        for count, (initial, before, after) in sizes.items():
+            require(data["scenarios"][str(count)] == dict(tabs=count, changes=12), "tab count")
+            case = browser["scenarios"][str(count)]
+            validate_pairs(case, ("batch_ms", "bytes"))
+            for row in case["warmup"] + case["samples"]:
+                require(row["initial_bytes"] == initial and
+                        row["bytes"] == (before if row["variant"] == "baseline" else after),
+                        "address message sizes")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_address_claims(message, scenarios):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("Chromium", "5,000 simulated tabs", "12 address changes",
+                                            "8 tabs", "interface")), "address update scope")
+    for size in ("8", "5000"):
+        stats = scenarios[size]["summary"]
+        before, after = (stats[key]["batch_ms"] for key in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "address timing")
+        if size == "5000" and "× faster" in intro:
+            require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                    "address update speedup")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1109,7 +1171,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -1165,7 +1227,7 @@ def main():
         check_launch_pair(report, populated=True)
         check_startup_launch(report)
         tab_scope = check_tab_scope(report)
-    if version in ("0.31.0", "0.32.0"):
+    if version in ("0.31.0", "0.32.0", "0.33.0"):
         check_launch_pair(report)
         check_navigation_pair(report)
         check_launch_pair(report, populated=True)
@@ -1174,10 +1236,13 @@ def main():
         check_cache_trial(report)
         check_group_switch(report)
         check_omnibox_current(report)
-    if version == "0.32.0":
+    if version in ("0.32.0", "0.33.0"):
         check_backup_buffer(report)
         typing = check_typed_tabs(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0"):
+    if version == "0.33.0":
+        check_recovery_plan(report)
+        addresses = check_address_updates(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -1284,6 +1349,8 @@ def main():
             check_group_claims(message, report)
         if version == "0.32.0":
             check_typing_claims(message, typing)
+        if version == "0.33.0":
+            check_address_claims(message, addresses)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

@@ -49,7 +49,7 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 
 Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
 
-In **Settings → Site search**, add a keyword such as `gh` with `https://github.com/search?q=%s`. Type `@gh rust` in either search box. Check the host and press Enter to send the query. The four built-in shortcuts stay local.
+In **Settings → Site search**, add a keyword such as `gh` with `https://github.com/search?q=%s`. Type `@gh rust` in either search box. Check the host and press Enter to send the query. The four built-in shortcuts stay local. Pick a shortcut in **Settings → Search engine** to make it the default. Check the host first. Switch defaults before editing it.
 
 Right-click **Back** or **Forward** to jump to a page in this tab. With the button focused, press **Alt+Down** to open the same list.
 

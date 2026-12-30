@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Selected rows include later changes through 0.32.0. See also [features outside this header](feature-coverage.md).
+Selected rows include later changes through 0.33.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -280,7 +280,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [221](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L221 "IDC_CLEAR_BROWSING_DATA") | Clear browsing data | Partial | Partial | Partial | [History][clear] · [Windows][w-hist] · [WebKit][k-hist] Clears local history and recovery data. |
 | [222](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L222 "IDC_IMPORT_SETTINGS") | Import settings and data | Partial | Gap | Gap | [Import][import] · [Windows][w-vault] Windows imports password CSV files. |
 | [223](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L223 "IDC_OPTIONS") | Open settings | Mapped | Mapped | Mapped | [Settings][settings] · [Menu][menu] |
-| [224](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L224 "IDC_EDIT_SEARCH_ENGINES") | Edit search engine definitions | Partial | Partial | Partial | [Settings][toggles] Choose among three preset providers. |
+| [224](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L224 "IDC_EDIT_SEARCH_ENGINES") | Edit search engine definitions | Partial | Partial | Partial | [Pick a default or manage shortcuts][custom33]. Custom engines require a single HTTPS query placeholder. Presets are fixed.
 | [225](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L225 "IDC_VIEW_PASSWORDS") | View saved passwords | Partial | Gap | Gap | [Passwords][passwords] · [Windows][w-vault] Windows lists imported accounts for copying. |
 | [226](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L226 "IDC_ABOUT") | Show browser information | Mapped | Mapped | Mapped | [About][faq] · [Menu][menu] |
 | [227](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L227 "IDC_HELP_PAGE_VIA_KEYBOARD") | Open help with a shortcut | Gap | Gap | Gap | — |
@@ -741,3 +741,4 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [groups29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/tab_groups.py
 [reading29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/reading_list.py
 [home32]: https://github.com/DontCallMeShurley/luma-browser/blob/efcbafb060a2fc2c8a487ee0d8a55dc42f246fce/bench/home_control.py
+[custom33]: https://github.com/DontCallMeShurley/luma-browser/blob/6cd0fdaf200e712814ccf2c17ff3d5769af9c327/bench/default_search.py
