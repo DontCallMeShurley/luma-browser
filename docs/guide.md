@@ -42,6 +42,10 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 
 Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
 
+In **Settings → Site search**, add a keyword such as `gh` with `https://github.com/search?q=%s`. Type `@gh rust` in either search box. Check the host and press Enter to send the query. The four built-in shortcuts stay local.
+
+Right-click **Back** or **Forward** to jump to a page in this tab. With the button focused, press **Alt+Down** to open the same list.
+
 Search tabs from the left arrow on the tab strip. Filter by **Duplicates**, **Pinned** or **Sleeping**. Duplicates must share the entire web address, including the query and fragment. Use the mouse wheel to scroll the strip.
 
 Right-click a tab and choose **New tab to the right** to open a blank tab beside it. From a pinned tab the new tab opens after the last pin. **Move tab left** and **Move tab right** move the clicked tab one position within its group without selecting a background page.
@@ -50,7 +54,7 @@ Right-click any tab and choose **Pin tab** to keep it at the front. Drag within 
 
 Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Drag marked tabs together within the pinned or regular group. Right-click to move, pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
 
-Right-click an unpinned tab and choose **Tab group** to name and color it. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
+Right-click an unpinned tab and choose **Tab group** to name and color it. Click the count to collapse or expand a group. Choosing a hidden tab reveals the group. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
 
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 
@@ -76,7 +80,7 @@ Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested
 
 ## History
 
-Open **Recently closed tabs** from the main menu to search up to 30 addresses from this session. Select a result to reopen its URL. Form contents and page history are lost when a tab closes.
+Search up to 30 addresses in **Recently closed tabs**. Page Up and Page Down move through results. Reopened tabs keep their pins and return beside surviving neighbors. Form contents and page history are lost when a tab closes.
 
 Choose **Group by site** to expand visits under each hostname. The first 32 visits or sites appear immediately. **Show all** reveals the rest. Search and **Delete matches** include results outside the first page and in collapsed groups.
 

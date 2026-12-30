@@ -13,10 +13,10 @@ Google account integration has separate [access requirements](https://www.chromi
 | Workflow | Windows | macOS | Linux | Check or missing behavior |
 | --- | --- | --- | --- | --- |
 | Open a URL or search from the address bar | Route | Route | Route | Check domains, ports and encoded queries in [address handling](../src/library.rs). |
-| Search engine choice | Partial | Partial | Partial | Three providers. Custom search templates and site shortcuts remain open. |
+| Search engine choice | Partial | Partial | Partial | Three defaults and [custom site search](../bench/site_search.py) with HTTPS query templates. No custom default engine. |
 | Local address suggestions | Partial | Partial | Partial | [Six distinct matches](../bench/omnibox.py). No synced suggestions. |
-| Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks and history](../bench/scoped_search.py) with `@`. No settings shortcuts. |
-| Back, forward, reload and stop | Route | Route | Route | Follow two local links in both directions. [Verify an updated script](../src/smoke.rs) after a forced reload. |
+| Address-bar actions | Partial | Partial | Partial | [Search tabs, bookmarks, history and reading list](../bench/scoped_search.py) with `@`. No settings shortcuts. |
+| Back, forward, reload and stop | Route | Route | Route | [Jump through tab history](../bench/page_history.py) or [verify an updated script](../src/smoke.rs) after a forced reload. |
 | Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
 | Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |
 | Print and save to PDF | Partial | Partial | Partial | Dialog entry points exist. Check cancellation, page ranges, printers and PDF output manually. |
@@ -35,11 +35,11 @@ Google account integration has separate [access requirements](https://www.chromi
 | Workflow | Windows | macOS | Linux | Check or missing behavior |
 | --- | --- | --- | --- | --- |
 | Create, select, duplicate and close a tab | Route | Route | Route | [Windows](../src/browser.rs) and [WebKit](../src/desktop.rs) have independent tab models. |
-| Reopen closed tabs | Partial | Partial | Partial | [Search recent tabs](../bench/recent_tabs.py) or reopen the last URL. Session history and form state are separate work. |
+| Reopen closed tabs | Partial | Partial | Partial | [Search recent tabs](../bench/recent_tabs.py) or reopen the last address with its pin and position. Session history and form state are separate work. |
 | Reorder and search tabs | Route | Route | Route | [Move tabs](../bench/tabs.py), [scroll](../bench/tab_scrolling.py) and [search 5,000 tabs by keyboard](../bench/tab_search.py). |
 | Pin tabs in the strip | Route | Route | Route | [Tab order](../src/tab_order.rs) preserves the pinned prefix. Recovery applies the same URL filters to both groups. |
 | Multi-select tabs | Route | Route | Route | [Mark a range or individual tabs](../bench/marked_tabs.py) to move, pin, unpin, bookmark, close or unload. |
-| Tab groups | Partial | Partial | Partial | [Name, color and filter groups](../bench/tab_groups.py) in the current window. Mark a group to move or close its tabs. No collapse or saved groups. |
+| Tab groups | Partial | Partial | Partial | [Name, color and filter groups](../bench/tab_groups.py) or [collapse them](../bench/group_collapse.py). Groups last for this window. |
 | Close other tabs and tabs to the right | Route | Route | Route | [Group close](../src/tab_order.rs) checks the confirmed targets and skips pins. Reopen eligible URLs one at a time. |
 | Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
