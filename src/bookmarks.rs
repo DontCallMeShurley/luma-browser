@@ -121,11 +121,56 @@ struct Folder {
     folders: Vec<String>,
 }
 
+impl Folder {
+    fn contains(&self, link: &Link) -> bool {
+        root(&link.group) == root(&self.group) && link.folders.starts_with(&self.folders)
+    }
+}
+
 fn root(group: &str) -> &str {
     match group {
         "bookmark_bar" => "",
         name => name,
     }
+}
+
+#[derive(Debug, PartialEq)]
+pub struct FolderPage {
+    pub title: String,
+    pub url: String,
+}
+
+/// Resolve the confirmed library snapshot locally. A large folder can exceed
+/// the shell message limit if the confirmation repeats every URL. Validate the
+/// entire batch before either host creates a tab or starts any navigation.
+pub fn open_folder(
+    stars: &[Link],
+    revision: u64,
+    message: &Value,
+) -> Result<Vec<FolderPage>, &'static str> {
+    let target = &message["folder"];
+    if revision == 0
+        || message["revision"].as_u64() != Some(revision)
+        || !target["group"].is_string()
+    {
+        return Err(STALE_FOLDER);
+    }
+    let folder = Folder::deserialize(target).map_err(|_| STALE_FOLDER)?;
+    if folder.folders.is_empty() || folder.folders.iter().any(|part| part.trim().is_empty()) {
+        return Err(STALE_FOLDER);
+    }
+    let members: Vec<_> = stars.iter().filter(|link| folder.contains(link)).collect();
+    if members.is_empty() || message["count"].as_u64() != Some(members.len() as u64) {
+        return Err(STALE_FOLDER);
+    }
+    members
+        .into_iter()
+        .map(|link| {
+            let url = address(&link.url).ok_or(BAD_URL)?;
+            let title = link.title.trim().chars().take(200).collect();
+            Ok(FolderPage { title, url })
+        })
+        .collect()
 }
 
 fn destination(stars: &[Link], target: &Value) -> Result<Folder, &'static str> {
@@ -145,9 +190,7 @@ fn destination(stars: &[Link], target: &Value) -> Result<Folder, &'static str> {
     // Validate the actual path components, including any slash in an imported
     // folder name. A parent with links only in subfolders still exists.
     let folder = Folder::deserialize(target).map_err(|_| STALE_FOLDER)?;
-    if !stars.iter().any(|link| {
-        root(&link.group) == root(&folder.group) && link.folders.starts_with(&folder.folders)
-    }) {
+    if !stars.iter().any(|link| folder.contains(link)) {
         return Err(STALE_FOLDER);
     }
     Ok(folder)
@@ -207,6 +250,87 @@ mod tests {
             folders: vec!["Reading".into(), "Travel / Maps".into()],
             time: 123,
         }
+    }
+
+    #[test]
+    fn opening_a_folder_preserves_order_duplicates_and_exact_paths() {
+        let mut other = nested();
+        other.group = "other".into();
+        other.title = "Other group".into();
+        let direct = Link {
+            folders: vec!["Reading".into()],
+            ..Link::new("Direct", B)
+        };
+        let mut copy = nested();
+        copy.title = "Copy".into();
+        copy.folders.push("Nested".into());
+        let stars = [nested(), other, direct, copy, Link::new("Root", B)];
+        let mut m = json!({"revision":7, "folder":{"group":"","folders":["Reading"]}, "count":3});
+        let pages = open_folder(&stars, 7, &m).unwrap();
+        let pairs: Vec<_> = pages
+            .iter()
+            .map(|p| (p.title.as_str(), p.url.as_str()))
+            .collect();
+        assert_eq!(pairs, [("Imported", A), ("Direct", B), ("Copy", A)]);
+        m["folder"] = json!({"group":"bookmark_bar","folders":["Reading","Travel / Maps"]});
+        m["count"] = json!(2);
+        let subfolder = open_folder(&stars, 7, &m).unwrap();
+        assert_eq!(subfolder[0], pages[0]);
+        assert_eq!(subfolder[1], pages[2]);
+        m["folder"]["folders"] = json!(["Reading", "Travel", "Maps"]);
+        assert_eq!(open_folder(&stars, 7, &m), Err(STALE_FOLDER));
+        m["folder"] = json!({"group":"other","folders":["Reading"]});
+        m["count"] = json!(1);
+        assert_eq!(open_folder(&stars, 7, &m).unwrap()[0].title, "Other group");
+    }
+
+    #[test]
+    fn opening_requires_a_current_nonempty_folder_and_exact_count() {
+        let stars = [nested()];
+        let mut m = json!({"revision":7, "folder":{"group":"","folders":["Reading"]}, "count":1});
+        assert_eq!(open_folder(&stars, 8, &m), Err(STALE_FOLDER));
+        m["revision"] = json!(0);
+        assert_eq!(open_folder(&stars, 0, &m), Err(STALE_FOLDER));
+        m["revision"] = json!(7);
+        for count in [json!(0), json!(2), json!("1"), Value::Null] {
+            m["count"] = count;
+            assert_eq!(open_folder(&stars, 7, &m), Err(STALE_FOLDER));
+        }
+        m["count"] = json!(1);
+        for folder in [
+            json!({"group":"","folders":[]}),
+            json!({"group":"","folders":[""]}),
+            json!({"folders":["Reading"]}),
+            json!({"group":"synced","folders":["Reading"]}),
+            json!({"group":"other","folders":["Reading"]}),
+            json!({"group":"","folders":["Read"]}),
+            json!("Reading"),
+        ] {
+            m["folder"] = folder;
+            assert_eq!(open_folder(&stars, 7, &m), Err(STALE_FOLDER));
+        }
+    }
+
+    #[test]
+    fn one_bad_folder_url_rejects_the_whole_batch() {
+        let mut stars = [nested(), nested(), nested()];
+        let m = json!({"revision":7, "folder":{"group":"bookmark_bar","folders":["Reading"]}, "count":3});
+        for url in [
+            "javascript:alert(1)",
+            "file:///local",
+            "https://u:p@example.org/",
+            "search terms",
+            "https://example.org/a\nb",
+        ] {
+            stars[1].url = url.into();
+            assert_eq!(open_folder(&stars, 7, &m), Err(BAD_URL));
+        }
+        stars[1].url = "HTTP://EXAMPLE.ORG".into();
+        assert_eq!(
+            open_folder(&stars, 7, &m).unwrap()[1].url,
+            "http://example.org/"
+        );
+        assert_eq!(stars[1].url, "HTTP://EXAMPLE.ORG");
     }
 
     #[test]

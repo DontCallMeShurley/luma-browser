@@ -32,3 +32,47 @@ pub fn interface_html() -> String {
         .replace("LUMA_TARGET_OS", std::env::consts::OS)
         .replace("LUMA_BUILTIN_MARKS", &images.to_string())
 }
+
+/// Borrow large collections for both native hosts. The revision identifies
+/// the exact bookmark snapshot used to build a folder confirmation.
+#[derive(serde::Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum LibraryUpdate<'a> {
+    Library {
+        revision: u64,
+        data: &'a crate::library::Library,
+    },
+    HistoryUpdated {
+        history: &'a [crate::library::Link],
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::{Library, Link};
+
+    #[test]
+    fn library_revision_is_separate_from_history_only_updates() {
+        let db = Library {
+            history: vec![Link::new("History", "https://example.org/")],
+            stars: vec![Link::new("Star", "https://example.com/")],
+            ..Default::default()
+        };
+        let snapshot = LibraryUpdate::Library {
+            revision: 42,
+            data: &db,
+        };
+        let visit = LibraryUpdate::HistoryUpdated {
+            history: &db.history,
+        };
+        assert_eq!(
+            serde_json::to_value(snapshot).unwrap(),
+            json!({"kind":"library","revision":42,"data":db})
+        );
+        assert_eq!(
+            serde_json::to_value(visit).unwrap(),
+            json!({"kind":"historyUpdated","history":db.history})
+        );
+    }
+}

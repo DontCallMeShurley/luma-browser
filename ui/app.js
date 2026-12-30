@@ -206,7 +206,9 @@ function prettyIcon(l) {
 }
 const folderMark =
   '<svg class="folderIcon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M2.5 6Q2.5 4 4.5 4H10L13 7H20Q22 7 22 9V18Q22 20 20 20H4Q2.5 20 2.5 18Z"/></svg>';
-let barItems = [],
+const bookmarkBatch = 80;
+let libraryRevision = 0,
+  barItems = [],
   barLimit = 0,
   barToken = "";
 function renderBar() {
@@ -229,7 +231,7 @@ function renderBar() {
   barItems = [];
   const folders = new Map();
   for (const l of db.stars) {
-    if (l.group === "other" || l.group === "synced") continue;
+    if (l.group && l.group !== "bookmark_bar") continue;
     if (l.folders?.length) {
       const title = l.folders[0];
       let item = folders.get(title);
@@ -275,24 +277,44 @@ function fitBar() {
   all.slice(barLimit).forEach((b) => (b.hidden = true));
 }
 window.addEventListener("resize", fitBar);
-function barPopup(items, at) {
-  show(
-    "folder",
-    items
-      .map((l) => {
-        const label = l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
-        return `<button class="row" title="${esc(l.title)}" ${l.children ? `data-folder="${l.index}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`;
-      })
-      .join(""),
-    { left: at, top: 119, width: 328 },
-  );
+function barPopup(at, folder, revision = libraryRevision) {
+  // Keep the entries and revision that were visible when the popup opened.
+  const items = folder ? folder.children : barItems;
+  let cursor = folder ? 0 : barLimit;
+  function batch() {
+    const html = [], end = Math.min(cursor + bookmarkBatch, items.length);
+    for (; cursor < end; cursor++) {
+      const l = items[cursor];
+      const label = l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
+      const target = l.children ? `data-folder="${cursor}"` : `data-go="${esc(l.url)}"`;
+      html.push(`<button class="row" title="${esc(label)}" ${target}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`);
+    }
+    return html.join("");
+  }
+  const open = folder?.title.trim() ? `<button class="row" id="openFolder" aria-haspopup="dialog">${icon("tabs")}<span>${esc(tr("Open all"))}</span>${items.length}</button><hr>` : "";
+  show("folder", open + `<div id="folderRows">${batch()}</div>` +
+    `<button class="moreBookmarks" id="moreFolder" ${cursor === items.length ? "hidden" : ""}>${esc(tr("Show more bookmarks"))}</button>`,
+    { left: at, top: 119, width: 328 });
+  const rows = $("#folderRows"), more = $("#moreFolder");
+  if (open) $("#openFolder").onclick = () => confirmFolder(
+    { group: "bookmark_bar", folders: [folder.title] }, items.length, revision);
+  rows.onclick = (e) => {
+    const child = e.target.closest("[data-folder]");
+    if (child) barPopup(child.getBoundingClientRect().left, items[+child.dataset.folder], revision);
+  };
+  more.onclick = () => {
+    const previous = rows.lastElementChild;
+    rows.insertAdjacentHTML("beforeend", batch());
+    more.hidden = cursor === items.length;
+    previous?.nextElementSibling?.focus();
+    bounds();
+  };
+  ($("#openFolder") || rows.firstElementChild)?.focus({ preventScroll: true });
 }
 document.addEventListener("click", (e) => {
-  const el = e.target.closest("[data-folder],#overflow");
+  const el = e.target.closest("#barlinks [data-folder],#overflow");
   if (!el) return;
-  const x = el.getBoundingClientRect().left;
-  const group = el.id === "overflow" ? barItems.slice(barLimit) : barItems[+el.dataset.folder]?.children;
-  if (group) barPopup(group, x);
+  barPopup(el.getBoundingClientRect().left, el.id === "overflow" ? null : barItems[+el.dataset.folder]);
 });
 function optionSwitch(command, label, on) {
   return `<label class="switch">${label}<input type="checkbox" data-switch="${command}" ${on ? "checked" : ""}></label>`;
@@ -584,7 +606,9 @@ function list(which, reuse = false) {
   const old = panel === which ? $("#filter")?.value || "" : "";
   const tools = stars ? '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
-    '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button></div>' : "";
+    '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button>' +
+    (a.some(l => l.folders?.[0]?.trim()) ? '<button id="chooseFolder" data-action="chooseFolder" aria-haspopup="dialog">' +
+      folderMark + esc(tr("Open folder")) + '</button>' : "") + '</div>' : "";
   if (!reuse) show(
     which,
     heading(title) + tools +
@@ -629,7 +653,7 @@ function list(which, reuse = false) {
       if (host && hosts[cursor] !== host) continue;
       if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
       if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
-      if (stars && html.length === 80) break;
+      if (stars && html.length === bookmarkBatch) break;
       const id = tabs ? `data-select="${l.id}"` : `data-go="${esc(l.url)}"`;
       const remove = tabs
         ? `data-close="${l.id}"`
@@ -665,6 +689,51 @@ function bookmarkFolders() {
     }
   }
   return [...found.values()];
+}
+function chooseFolder() {
+  const revision = libraryRevision, stars = db.stars;
+  const folders = bookmarkFolders().filter(folder => folder.folders.length && folder.folders.every(part => part.trim()));
+  if (!folders.length) return;
+  const title = tr("Open folder");
+  show("folderChoice", `<div role="dialog" aria-label="${esc(title)}">` + heading(title) +
+    `<label for="folderChoice">${esc(tr("Folder"))}</label><select id="folderChoice">` +
+    folders.map((folder, i) => `<option value="${i}">${esc(pathOf(folder))}</option>`).join("") +
+    `</select><div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button class="primary" id="openFolder" aria-haspopup="dialog">${esc(tr("Open all"))}</button></div></div>`,
+    { width: 420 });
+  const picker = $("#folderChoice");
+  picker.focus();
+  $("#openFolder").onclick = () => {
+    const folder = folders[picker.selectedIndex];
+    if (!folder) return;
+    let count = 0;
+    for (const link of stars) {
+      if ((link.group || "bookmark_bar") === folder.group &&
+          folder.folders.every((part, i) => link.folders?.[i] === part)) count++;
+    }
+    confirmFolder(folder, count, revision);
+  };
+}
+function confirmFolder(folder, count, revision) {
+  if (!count) return;
+  const title = tr("Open folder?");
+  const loading = count === 1 ? tr("The page loads in a new tab.") :
+    tr("The first tab loads now. Other tabs load when selected.");
+  show("confirmFolder", `<div role="dialog" aria-label="${esc(title)}" aria-describedby="folderPath folderSummary">` +
+    heading(title) + `<p id="folderPath" dir="auto">${esc(pathOf(folder))}</p>` +
+    `<p id="folderSummary">${esc(tr("Tabs to open"))} <strong id="folderCount">${count}</strong><br>${esc(loading)}</p>` +
+    `<div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button class="primary" id="confirmFolder">${esc(tr("Open all"))}</button></div></div>`,
+    { width: 402 });
+  $("#panel .actions [data-action=hide]").focus();
+  $("#confirmFolder").onclick = () => {
+    hide();
+    if (!Number.isSafeInteger(revision) || revision <= 0) return notify(tr("This folder no longer exists"));
+    const payload = {revision, folder, count};
+    if (new TextEncoder().encode(JSON.stringify({cmd: "openFolder", ...payload})).length >= 32768)
+      return notify(tr("This folder path is too long to open"));
+    send("openFolder", payload);
+  };
 }
 function bookmarkForm(all, index) {
   const original = index == null ? null : db.stars[index];
@@ -1149,6 +1218,9 @@ function action(cmd, id) {
     case "editBookmark":
       bookmarkForm(cmd === "bookmarkAll", id);
       break;
+    case "chooseFolder":
+      chooseFolder();
+      break;
     case "pin":
       pinEditor(-1);
       break;
@@ -1544,6 +1616,7 @@ function receive(m) {
     if (panel === "profile") $("#panel [data-action=history] kbd").textContent = String(db.history.length);
   }
   if (m.kind === "library") {
+    libraryRevision = m.revision;
     db = m.data;
     if ($("#startup")) $("#startup").value = db.startup || "new";
     library();
@@ -1603,7 +1676,10 @@ function checkLargeLibrary() {
     if (rendered > Math.ceil(innerWidth / 34) + 1 || !barLimit || $("#overflow").hidden)
       throw Error("Bookmark bar layout");
     $("#overflow").click();
-    const rows = $$("#panel .row");
+    if ($("#folderRows").childElementCount !== bookmarkBatch || $("#moreFolder").hidden)
+      throw Error("Initial overflow batch");
+    for (let i = 0; !$("#moreFolder").hidden && i < stars.length; i += bookmarkBatch) $("#moreFolder").click();
+    const rows = $$("#folderRows .row");
     if (rows.length + barLimit !== 257 || rows[0].dataset.go !== stars[barLimit].url)
       throw Error("Bookmark overflow order");
     rows.at(-1).click();
@@ -1675,6 +1751,35 @@ async function checkBookmarkEdits(wait, url) {
   await wait("add a direct bookmark alongside folders", () => !panel && db.stars.length === 3 &&
     db.stars[0].url === url && !db.stars[0].folders?.length &&
     db.stars[1].folders?.[0] === "Open pages" && db.stars[2].folders?.[0] === "Saved & edited");
+
+  const original = state.active, before = state.tabs.length, path = pathOf(db.stars[1]);
+  function choose(picker) {
+    const option = [...picker.options].find(o => o.textContent === path);
+    if (!option) throw Error("Missing saved folder");
+    picker.value = option.value;
+  }
+  action("addBookmark");
+  $("#bookmarkTitle").value = "Folder test";
+  $("#bookmarkUrl").value = url + "second";
+  choose($("#bookmarkFolder"));
+  $("#saveBookmark").click();
+  await wait("add another page to saved folder", () => !panel && db.stars[0]?.url === url + "second" &&
+    pathOf(db.stars[0]) === path);
+  action("stars");
+  $("#chooseFolder").click();
+  choose($("#folderChoice"));
+  $("#openFolder").click();
+  if ($("#folderCount").textContent !== "2" || document.activeElement !== $("#panel .actions [data-action=hide]"))
+    throw Error("Confirm opening the saved folder");
+  $("#confirmFolder").click();
+  await wait("open folder in order with the second page asleep", () => state.tabs.length === before + 2 &&
+    state.tabs[before].id === state.active && current().url === url + "second" &&
+    current().title === "Luma Second" && !current().busy &&
+    state.tabs[before + 1].url === url && state.tabs[before + 1].sleeping);
+  action("closeRight", original);
+  $("#confirmTabs").click();
+  await wait("return from folder to original tab", () => state.tabs.length === before &&
+    state.active === original && current().url === url);
 }
 async function checkTabGroups(wait) {
   function choose(id, cmd, unavailable) {

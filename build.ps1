@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test,[switch]$Online,[switch]$Package,[switch]$MeasureBackups)
+param([switch]$Test,[switch]$Online,[switch]$Package,[switch]$MeasureBackups,[switch]$MeasureTabState)
 $ErrorActionPreference = 'Stop'
 $toolsDir = Join-Path $env:LOCALAPPDATA 'LumaBuild'
 $names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS','LUMA_NOTICES_FILE')
@@ -36,16 +36,22 @@ try {
         ) -join [char]31
     }
     $env:LUMA_NOTICES_FILE = $null
-    if($Test -or $Online -or $MeasureBackups){
+    if($Test -or $Online -or $MeasureBackups -or $MeasureTabState){
         cargo.exe test --release --locked
         if($LASTEXITCODE){throw 'Unit tests failed'}
     }
+    function Write-LumaMeasurement([string]$TestName, [string]$Marker, [string]$Destination){
+        $lines = cargo.exe test --locked --release $TestName -- --exact --ignored --nocapture --test-threads=1
+        if($LASTEXITCODE){throw "Measurement failed for $TestName"}
+        $sample = @($lines | Where-Object { $_.StartsWith($Marker) })
+        if($sample.Count -ne 1){throw "Missing measurement for $TestName"}
+        $sample[0].Substring($Marker.Length) | Set-Content -LiteralPath $Destination -Encoding utf8
+    }
     if($MeasureBackups){
-        $lines = cargo.exe test --locked --release profile::tests::measure_backup_preparation -- --exact --ignored --nocapture --test-threads=1
-        if($LASTEXITCODE){throw 'Backup measurement failed'}
-        $sample = @($lines | Where-Object { $_.StartsWith('BACKUP_MEASUREMENT ') })
-        if($sample.Count -ne 1){throw 'Missing backup measurement'}
-        $sample[0].Substring('BACKUP_MEASUREMENT '.Length) | Set-Content backup.json -Encoding utf8
+        Write-LumaMeasurement 'profile::tests::measure_backup_preparation' 'BACKUP_MEASUREMENT ' 'backup.json'
+    }
+    if($MeasureTabState){
+        Write-LumaMeasurement 'tab_state::tests::measure_tab_state' 'TAB_STATE_MEASUREMENT ' 'tab-state.json'
     }
     if($Package){
         $env:LUMA_NOTICES_FILE = Join-Path $env:CARGO_TARGET_DIR 'LumaNotices.txt'

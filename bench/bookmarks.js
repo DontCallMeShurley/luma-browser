@@ -74,6 +74,8 @@ async () => {
       type("");
       assert(panel.hidden, "suggestions remained open");
       get("overflow").click();
+      const more = get("moreFolder");
+      for (let i = 0; more && !more.hidden && i < bookmarks.length; i += 80) more.click();
       equal(targets(panel), bookmarks.slice(visible[4]).map(b => b.url), "overflow is incomplete or reordered");
       hide();
       const mixed = [

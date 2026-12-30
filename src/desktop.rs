@@ -33,8 +33,14 @@ fn native(action: &str, id: u64, value: &str) {
 #[cfg(test)]
 fn native(_: &str, _: u64, _: &str) {}
 
-fn tell(msg: Value) {
-    native("eval", 0, &format!("receive({msg})"));
+fn tell(msg: impl serde::Serialize) {
+    let mut script = b"receive(".to_vec();
+    if serde_json::to_writer(&mut script, &msg).is_ok() {
+        script.push(b')');
+        if let Ok(js) = std::str::from_utf8(&script) {
+            native("eval", 0, js);
+        }
+    }
 }
 fn notice(msg: &str) {
     tell(json!({"kind":"notice","text":tr(msg)}));
@@ -81,6 +87,20 @@ struct Tab {
     home: bool,
     resumable: bool,
 }
+impl crate::tab_state::Describe for Tab {
+    fn describe(&self) -> crate::tab_state::Summary<'_> {
+        crate::tab_state::Summary {
+            id: self.id,
+            title: self.label(),
+            url: if self.home { "" } else { &self.url },
+            busy: self.busy && !self.home,
+            sleeping: !self.home && !self.loaded,
+            pinned: self.pinned,
+            mute: self.muted,
+            icon: "",
+        }
+    }
+}
 impl Tab {
     fn new(id: u64) -> Self {
         Self {
@@ -106,6 +126,7 @@ impl Tab {
 struct App {
     dir: PathBuf,
     db: Library,
+    revision: Cell<u64>,
     tabs: Vec<Tab>,
     active: u64,
     seq: u64,
@@ -121,6 +142,7 @@ impl App {
         Self {
             dir,
             db,
+            revision: Cell::new(0),
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
@@ -153,7 +175,12 @@ impl App {
         native("panel", 0, &r);
     }
     fn library(&self) {
-        tell(json!({"kind":"library","data":self.db}));
+        let revision = self.revision.get() + 1;
+        self.revision.set(revision);
+        tell(crate::shell::LibraryUpdate::Library {
+            revision,
+            data: &self.db,
+        });
     }
     fn language(&self) {
         i18n::select(self.db.locale);
@@ -169,28 +196,26 @@ impl App {
         self.library();
     }
     fn save_visit(&self) {
-        // The next state message already carries the active tab's zoom.
         self.persist();
-        tell(json!({"kind":"historyUpdated","history":self.db.history}));
+        tell(crate::shell::LibraryUpdate::HistoryUpdated {
+            history: &self.db.history,
+        });
     }
     fn sync(&self) {
         let t = self.current();
-        let tabs = self
-            .tabs
-            .iter()
-            .map(|v| {
-                json!({"id":v.id,"title":v.label(),"url":if v.home{""}else{&v.url},
-            "busy":v.busy && !v.home,"sleeping":!v.home&&!v.loaded,
-            "pinned":v.pinned,"mute":v.muted,"icon":""})
-            })
-            .collect::<Vec<_>>();
         native("title", 0, &format!("{} — Luma", t.label()));
-        tell(
-            json!({"kind":"state","tabs":tabs,"active":self.active,"home":t.home,
-            "back":!t.home,"forward":if t.home{!t.url.is_empty()}else{t.forward},
-            "max":false,"full":false,"zoom":(100.0*t.zoom).round() as i32,
-            "reopen":!self.closed.is_empty(),"recovery":self.previous.as_ref().map_or(0,|s|s.urls.len())}),
-        );
+        tell(crate::tab_state::State {
+            tabs: &self.tabs,
+            active: self.active,
+            home: t.home,
+            back: !t.home,
+            forward: if t.home { !t.url.is_empty() } else { t.forward },
+            max: false,
+            full: false,
+            recovery: self.previous.as_ref().map_or(0, |s| s.urls.len()),
+            zoom: (100.0 * t.zoom).round() as i32,
+            reopen: !self.closed.is_empty(),
+        });
     }
     fn checkpoint(&mut self, clean: bool) {
         if !self.ready {
@@ -572,6 +597,26 @@ impl App {
             }
             "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu"
             | "downloads" | "bookmarkAll" => self.action(cmd),
+            "openFolder" => {
+                let pages =
+                    match crate::bookmarks::open_folder(&self.db.stars, self.revision.get(), &m) {
+                        Ok(pages) => pages,
+                        Err(error) => return notice(error),
+                    };
+                let first = self.seq + 1;
+                self.tabs.reserve(pages.len());
+                for page in pages {
+                    self.seq += 1;
+                    let mut tab = Tab::new(self.seq);
+                    tab.home = false;
+                    tab.title = page.title;
+                    tab.url = page.url;
+                    // The first page follows the ordinary successful-visit path.
+                    tab.resumable = tab.id != first && session::eligible(&tab.url, None);
+                    self.tabs.push(tab);
+                }
+                return self.select(first);
+            }
             "saveBookmark" | "saveAllBookmarks" => {
                 let tabs = self
                     .tabs
@@ -974,6 +1019,83 @@ mod tests {
         assert_eq!(restored.current().url, urls[1]);
         assert!(!restored.tabs[0].loaded);
         assert!(restored.current().loaded);
+    }
+
+    #[test]
+    fn open_folder_rejects_bad_urls_and_stale_same_size_edits_before_creating_tabs() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        for url in ["https://example.org/a", "file:///local"] {
+            let mut link = Link::new("Original", url);
+            link.folders.push("Work".into());
+            app.db.stars.push(link);
+        }
+        app.start();
+        let m = json!({"cmd":"openFolder","revision":app.revision.get(),"count":2,
+            "folder":{"group":"bookmark_bar","folders":["Work"]}});
+        app.command(m.clone());
+        assert_eq!(order(&app), [(1, false)]);
+        assert_eq!(app.seq, 1);
+
+        app.command(
+            json!({"cmd":"saveBookmark","index":1,"original":app.db.stars[1],
+            "title":"Edited","url":"https://example.org/b"}),
+        );
+        assert_eq!(app.revision.get(), 2);
+        assert_eq!(app.db.stars.len(), 2);
+        app.command(m);
+        assert_eq!(app.active, 1);
+        assert_eq!(order(&app), [(1, false)]);
+        assert_eq!(app.seq, 1);
+    }
+
+    #[test]
+    fn opening_a_large_folder_keeps_originals_and_wakes_only_the_first_page() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.db.startup = Startup::Continue;
+        app.db.stars = (0..1500)
+            .map(|i| {
+                let mut link = Link::new(&format!("Page {i}"), &format!("https://example.org/{i}"));
+                link.folders = vec!["Work".into(), "Nested".into()];
+                link
+            })
+            .collect();
+        app.db.stars[1].url = "https://example.org/0".into();
+        app.db.stars[2].url = "https://example.org/private?query".into();
+        app.start();
+        app.command(json!({"cmd":"togglePinned","id":1}));
+        app.command(json!({"cmd":"new"}));
+        let m = json!({"cmd":"openFolder","revision":app.revision.get(),"count":1500,
+            "folder":{"group":"","folders":["Work"]}});
+        assert!(m.to_string().len() < 32768);
+        app.command(m);
+
+        assert_eq!(app.tabs.len(), 1502);
+        assert_eq!(order(&app)[..2], [(1, true), (2, false)]);
+        assert_eq!(app.active, 3);
+        assert!(app.current().loaded && app.current().busy);
+        for (tab, link) in app.tabs[2..].iter().zip(&app.db.stars) {
+            assert!(!tab.pinned && !tab.home);
+            assert_eq!(tab.title, link.title);
+            assert_eq!(tab.url, link.url);
+            assert_eq!(tab.loaded, tab.id == 3);
+            assert_eq!(tab.busy, tab.id == 3);
+        }
+        assert_eq!(app.revision.get(), 1);
+        assert!(app.db.history.is_empty());
+        assert!(!d.0.join("library.json").exists());
+
+        app.checkpoint(false);
+        let saved = app.cached.as_ref().unwrap();
+        assert_eq!(saved.urls.len(), 64);
+        assert_eq!(saved.urls[0], "https://example.org/0");
+        assert_eq!(saved.urls[1], "https://example.org/3");
+        assert!(saved.active.is_none());
+        assert!(saved.urls.iter().all(|u| session::eligible(u, None)));
+        app.command(json!({"cmd":"select","id":5}));
+        assert!(app.current().loaded);
+        assert_eq!(app.tabs.iter().filter(|t| t.loaded).count(), 2);
     }
 
     #[test]

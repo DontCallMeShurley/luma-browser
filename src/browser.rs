@@ -61,6 +61,20 @@ struct Tab {
     resumable: bool,
     zoom: f64,
 }
+impl crate::tab_state::Describe for Tab {
+    fn describe(&self) -> crate::tab_state::Summary<'_> {
+        crate::tab_state::Summary {
+            id: self.id,
+            title: self.name(),
+            url: if self.home { "" } else { &self.url },
+            busy: self.busy && !self.home,
+            sleeping: self.suspended(),
+            pinned: self.pinned,
+            mute: self.muted,
+            icon: if self.home { "" } else { &self.icon },
+        }
+    }
+}
 impl Tab {
     fn new(id: u64) -> Self {
         Self {
@@ -124,6 +138,7 @@ pub struct Browser {
     seq: u64,
     closed: Vec<String>,
     db: Library,
+    revision: Cell<u64>,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
     ready: bool,
@@ -186,6 +201,7 @@ impl Browser {
                 None
             },
             db: loaded.library,
+            revision: Cell::new(0),
             dir: dir.to_path_buf(),
             rect: None,
             ready: false,
@@ -325,16 +341,12 @@ impl Browser {
         self.tell(json!({"kind":"locale","locale":locale,"labels":locale.labels()}));
     }
     fn library(&self) {
-        // Serialize a full snapshot for startup and explicit library changes.
-        #[derive(serde::Serialize)]
-        struct LibraryMessage<'a> {
-            kind: &'static str,
-            data: &'a Library,
-        }
-        self.tell(LibraryMessage {
-            kind: "library",
+        let revision = self.revision.get() + 1;
+        self.revision.set(revision);
+        self.tell(crate::shell::LibraryUpdate::Library {
+            revision,
             data: &self.db,
-        })
+        });
     }
     fn persist(&self) -> bool {
         let saved = self.db.save(&self.dir).is_ok();
@@ -348,15 +360,8 @@ impl Browser {
         self.library();
     }
     fn save_visit(&self) -> bool {
-        // The next state message already carries the active tab's zoom.
-        #[derive(serde::Serialize)]
-        struct HistoryMessage<'a> {
-            kind: &'static str,
-            history: &'a [Link],
-        }
         let saved = self.persist();
-        self.tell(HistoryMessage {
-            kind: "historyUpdated",
+        self.tell(crate::shell::LibraryUpdate::HistoryUpdated {
             history: &self.db.history,
         });
         saved
@@ -366,25 +371,22 @@ impl Browser {
             return;
         }
         let t = self.active();
-        let tabs = self
-            .tabs
-            .iter()
-            .map(|v| {
-                json!({"id":v.id,"title":v.name(),"url":if v.home{""}else{&v.url},
-            "busy":v.busy&&!v.home,"sleeping":v.suspended(),"pinned":v.pinned,"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
-            })
-            .collect::<Vec<_>>();
         let _ = SetWindowTextW(
             self.frame.hwnd,
             &HSTRING::from(format!("{} — Luma", t.name())),
         );
-        self.tell(
-            json!({"kind":"state","tabs":tabs,"active":self.active,"home":t.home,
-            "back":!t.home,"forward":if t.home{!t.url.is_empty()}else{t.forward},
-            "max":IsZoomed(self.frame.hwnd).as_bool(),"full":self.frame.full(),
-            "recovery":self.pending.as_ref().map_or(0, |s| s.urls.len()),
-            "zoom":(100.*t.zoom).round() as i32,"reopen":!self.closed.is_empty()}),
-        )
+        self.tell(crate::tab_state::State {
+            tabs: &self.tabs,
+            active: self.active,
+            home: t.home,
+            back: !t.home,
+            forward: if t.home { !t.url.is_empty() } else { t.forward },
+            max: IsZoomed(self.frame.hwnd).as_bool(),
+            full: self.frame.full(),
+            recovery: self.pending.as_ref().map_or(0, |s| s.urls.len()),
+            zoom: (100.0 * t.zoom).round() as i32,
+            reopen: !self.closed.is_empty(),
+        });
     }
     unsafe fn resize(&self) {
         let (bar, web) = self.frame.layout(
@@ -966,6 +968,30 @@ impl Browser {
                         self.notify("Downloads are unavailable right now")
                     }
                 }
+            }
+            "openFolder" => {
+                let pages =
+                    match crate::bookmarks::open_folder(&self.db.stars, self.revision.get(), &m) {
+                        Ok(pages) => pages,
+                        Err(error) => {
+                            self.notify(error);
+                            return Ok(true);
+                        }
+                    };
+                let first = self.seq + 1;
+                self.tabs.reserve(pages.len());
+                for page in pages {
+                    self.seq += 1;
+                    let mut tab = Tab::new(self.seq);
+                    tab.home = false;
+                    tab.title = page.title;
+                    tab.url = page.url;
+                    // The first page follows the ordinary successful-visit path.
+                    tab.resumable =
+                        tab.id != first && session::eligible(&tab.url, self.test_origin.as_deref());
+                    self.tabs.push(tab);
+                }
+                self.choose(first, true);
             }
             "saveBookmark" | "saveAllBookmarks" => {
                 let tabs = self

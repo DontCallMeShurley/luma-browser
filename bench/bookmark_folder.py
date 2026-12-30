@@ -1,0 +1,302 @@
+"""Offline bookmark folder checks and a paired comparison of opening a 5,000-link popup."""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import importlib.metadata
+import json
+import math
+import os
+from pathlib import Path
+from statistics import median
+
+import psutil
+from playwright.sync_api import expect, sync_playwright
+
+from bookmarks import shell
+from downloads import commands, deliver
+from tabs import BRIDGE
+
+
+BASELINE = "801552ddf40a9ec105960728b4124047c9d0c086"
+VIEWPORT = {"width": 1280, "height": 900}
+SIZE = 5000
+BATCH = 80
+METHOD = (
+    "One programmatic bar folder click through synchronous popup layout per fresh offline context. "
+    "The baseline constructs all rows. The candidate initially constructs 80. Library setup, paint, "
+    "native processing, expanding subsequent batches and checking every row are outside the timer. "
+    "Both variants use the same generated links, viewport and mocked bridge within each engine."
+)
+
+
+def document(source, host):
+    html = source.replace('const platform = "windows";', f'const platform = "{host}";')
+    return html.replace("<script>", "<script>" + BRIDGE, 1)
+
+
+@contextmanager
+def offline(browser, html, host):
+    errors = []
+    context = browser.new_context(viewport=VIEWPORT, device_scale_factor=1, locale="en-US",
+                                  offline=True, accept_downloads=False, service_workers="block")
+    try:
+        context.route("**/*", lambda route: route.abort())
+        context.on("request", lambda _: errors.append("Unexpected network request"))
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.on("pageerror", lambda exc: errors.append(str(exc)))
+        page.on("popup", lambda _: errors.append("Unexpected popup window"))
+        page.on("download", lambda _: errors.append("Unexpected download"))
+        page.evaluate("h => window.engine = h", host)
+        page.set_content(html, wait_until="load")
+        assert page.evaluate("document.documentElement.dataset.platform") == host
+        yield page
+        assert not errors, errors
+        assert page.url == "about:blank" and len(context.pages) == 1, "Unexpected navigation"
+        assert commands(page) == [], "Unexpected host command"
+    finally:
+        context.close()
+
+
+def confirm(page, revision, group, folders, count, cancel=None):
+    panel = page.locator("#panel")
+    root = {"bookmark_bar": "Bookmarks bar", "other": "Other bookmarks", "synced": "Mobile bookmarks"}
+    expect(panel.locator("#folderPath")).to_have_text(" / ".join([root[group], *folders]))
+    expect(panel.locator("#folderCount")).to_have_text(str(count))
+    hint = "Other tabs load when selected." if count > 1 else "The page loads in a new tab."
+    expect(panel.locator("#folderSummary")).to_contain_text(hint)
+    expect(panel.locator('.actions [data-action="hide"]')).to_be_focused()
+    assert commands(page) == [], "Folder opened before confirmation"
+    assert panel.evaluate("""el => {
+        const r = el.getBoundingClientRect();
+        const button = el.querySelector('#confirmFolder'), b = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+        return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+            el.scrollWidth <= el.clientWidth + 1 && button.contains(hit);
+    }"""), "Clipped confirmation"
+    if cancel == "escape":
+        page.keyboard.press("Escape")
+    elif cancel == "button":
+        panel.locator('.actions [data-action="hide"]').click()
+    else:
+        panel.locator("#confirmFolder").click()
+    expect(panel).to_be_hidden()
+    actual = commands(page)
+    expected = dict(cmd="openFolder", revision=revision, folder=dict(group=group, folders=folders), count=count)
+    assert actual == ([] if cancel else [expected]), f"Wrong folder snapshot for revision {revision}"
+    if actual:
+        assert len(json.dumps(actual[0], ensure_ascii=False).encode()) < 32768
+
+
+def exercise(page):
+    page.set_viewport_size({"width": 560, "height": 520})
+    panel = page.locator("#panel")
+    rows = panel.locator("#folderRows [data-go]")
+    name = 'Travel & "maps"'
+    nested = "France / Italy"
+    same = "https://repeat.invalid/path?a=1&b=2"
+    second = "https://next.invalid/"
+    stars = [
+        dict(title='<i data-fake="1">Résumé</i>', url=same, folders=[name]),
+        dict(title="Other group", url=same, folders=[name, nested], group="other"),
+        dict(title="Second", url=second, folders=[name, nested], group="bookmark_bar"),
+        dict(title="Deeper copy", url=same, folders=[name, nested, "Notes"]),
+        dict(title="Similar name", url=second, folders=[name + " archive"]),
+        dict(title="Mobile group", url=second, folders=[name, nested], group="synced"),
+    ]
+
+    def library(revision, links):
+        data = dict(stars=links, pins=[], history=[], show_bar=True, theme="system", engine="Google")
+        deliver(page, dict(kind="library", data=data, revision=revision))
+
+    def manager(label):
+        page.locator("#allstars").click()
+        panel.locator("#chooseFolder").click()
+        panel.locator("#folderChoice").select_option(label=label)
+        assert commands(page) == []
+
+    library(11, stars)
+    for cancel in ("button", "escape", None):
+        page.locator("#barlinks [data-folder]").first.click()
+        assert rows.evaluate_all("els => els.map(el => el.dataset.go)") == [same, second, same]
+        expect(rows.first).to_contain_text(stars[0]["title"])
+        expect(rows.last).to_contain_text(nested + " / Notes / Deeper copy")
+        expect(page.locator("[data-fake]")).to_have_count(0)
+        panel.locator("#openFolder").click()
+        if not cancel:
+            # A host update must never silently change what the user confirmed.
+            library(12, stars + [dict(title="Added", url=second, folders=[name])])
+        confirm(page, 11, "bookmark_bar", [name], 3, cancel)
+
+    manager(f"Bookmarks bar / {name} / {nested}")
+    library(13, stars[:3] + stars[4:])
+    panel.locator("#openFolder").click()
+    confirm(page, 12, "bookmark_bar", [name, nested], 2)
+    for label, group in (("Other bookmarks", "other"), ("Mobile bookmarks", "synced")):
+        manager(f"{label} / {name} / {nested}")
+        panel.locator("#openFolder").click()
+        confirm(page, 13, group, [name, nested], 1)
+
+    # The final folder falls beyond two batches of ordinary overflow links.
+    links = [dict(title=f"Item {i}", url=f"https://item-{i}.invalid/") for i in range(185)]
+    library(14, links + stars[:4])
+    page.locator("#overflow").click()
+    expect(rows).to_have_count(BATCH)
+    expect(panel.locator("#openFolder")).not_to_be_visible()
+    for _ in range(2):
+        panel.locator("#moreFolder").click()
+    expect(panel.locator("#moreFolder")).not_to_be_visible()
+    library(15, links + stars[:1])
+    panel.locator("#folderRows [data-folder]").click()
+    assert rows.evaluate_all("els => els.map(el => el.dataset.go)") == [same, second, same]
+    panel.locator("#openFolder").click()
+    confirm(page, 14, "bookmark_bar", [name], 3)
+
+    # The UTF-8 message exceeds the native limit although its JS length is smaller.
+    library(16, [dict(title="Long path", url=same, folders=["\u65c5" * 11000])])
+    page.locator("#barlinks [data-folder]").click()
+    panel.locator("#openFolder").click()
+    panel.locator("#confirmFolder").click()
+    expect(page.locator("#toast")).to_have_text("This folder path is too long to open")
+    assert commands(page) == []
+
+    # Only the native host loads pages. Check the shell for a returned lazy tab.
+    tabs = [dict(id=5, title="Ready", url=same), dict(id=7, title="Deferred", url=second, sleeping=True)]
+    deliver(page, dict(kind="state", tabs=tabs, active=5, home=False, zoom=100))
+    expect(page.locator('#tabs [data-tab="5"]')).to_have_attribute("aria-selected", "true")
+    sleeping = page.locator('#tabs .sleeping[data-tab="7"]')
+    expect(sleeping).to_have_attribute("title", "Deferred · Loads when selected")
+    assert commands(page) == []
+    sleeping.click()
+    assert commands(page) == [dict(cmd="select", id=7)]
+
+
+FIXTURE = """async ({size, batch, paged}) => {
+  const check = (ok, reason) => { if (!ok) throw Error(reason); };
+  const idle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  const reach = el => {
+    check(el && el.offsetHeight && !el.disabled, "Missing folder control");
+    el.scrollIntoView({block: "center"});
+    el.focus();
+    const box = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    check(el === document.activeElement && hit && el.contains(hit), "Unreachable folder item");
+  };
+  const stars = Array.from({length: size}, (_, i) => ({
+    title: "Page " + i, url: "https://folder.invalid/page/" + i, time: 1000 + i, folders: ["Reading"]
+  }));
+  deliver({kind: "library", revision: 21, data: {stars, history: [], pins: [], theme: "system",
+    engine: "Google", show_bar: true, show_pins: false, locale: "en", site_zoom: {}}});
+  await document.fonts.ready;
+  await idle();
+  const panel = document.querySelector("#panel");
+  const button = document.querySelector("#barlinks [data-folder]");
+  const rows = () => panel.querySelectorAll("[data-go]");
+  const more = () => panel.querySelector("#moreFolder");
+  check(!document.hidden && panel.hidden && button?.offsetWidth, "Folder unavailable");
+  const start = performance.now();
+  button.click();
+  const height = panel.offsetHeight;
+  const open_ms = performance.now() - start;
+
+  const initial_rows = rows().length;
+  check(height > 0 && !panel.hidden && initial_rows === (paged ? batch : size), "Wrong initial batch");
+  await idle();
+  check(rows().length === initial_rows, "Unexpected deferred rows");
+  reach(rows()[0]);
+  let expansions = 0;
+  for (let n = initial_rows; n < size; n += batch) {
+    reach(more());
+    more().click();
+    expansions++;
+    check(rows().length === Math.min(n + batch, size), "Incomplete page of results");
+  }
+  await idle();
+  const all = [...rows()];
+  check(!more()?.offsetHeight && all.length === size &&
+        all.every((el, i) => el.dataset.go === stars[i].url), "Missing or reordered links");
+  reach(all[0]);
+  reach(all[size - 1]);
+  return {open_ms, initial_rows, total_rows: all.length, expansions};
+}"""
+
+
+def measure(page, paged):
+    values = page.evaluate(FIXTURE, dict(size=SIZE, batch=BATCH, paged=paged))
+    if not math.isfinite(values["open_ms"]) or values["open_ms"] <= 0:
+        raise RuntimeError("Invalid folder timing")
+    return values
+
+
+def check_large(page):
+    measure(page, True)
+    page.keyboard.press("Escape")
+    page.locator("#barlinks [data-folder]").click()
+    expect(page.locator("#folderRows [data-go]")).to_have_count(BATCH)
+    page.locator("#openFolder").click()
+    confirm(page, 21, "bookmark_bar", ["Reading"], SIZE)
+
+
+def compare(browser, pages, host, pairs):
+    warmup, samples = [], []
+    for pair in range(pairs + 1):
+        for variant in (pages if pair % 2 else reversed(pages)):
+            with offline(browser, pages[variant], host) as page:
+                values = measure(page, variant == "candidate")
+            print(pair or "warm-up", variant, values, flush=True)
+            (samples if pair else warmup).append(dict(pair=pair, variant=variant, **values))
+    summary = {}
+    for variant in pages:
+        values = [s["open_ms"] for s in samples if s["variant"] == variant]
+        summary[variant] = dict(open_ms=dict(median=median(values), min=min(values), max=max(values)))
+    print(browser.browser_type.name, summary, flush=True)
+    return dict(warmup=warmup, samples=samples, summary=summary)
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__, epilog=METHOD)
+    mode = cli.add_mutually_exclusive_group()
+    mode.add_argument("--pairs", type=int, default=6, help="Even number of measured pairs per engine")
+    mode.add_argument("--check", action="store_true", help="Run only the workspace regression checks")
+    cli.add_argument("--output", type=Path, help="Save metadata, warm-ups, raw samples and summaries")
+    args = cli.parse_args()
+    if args.check and args.output:
+        cli.error("--check does not write benchmark files")
+    if args.pairs < 2 or args.pairs % 2:
+        cli.error("Use an even number of pairs of at least 2")
+    if os.name == "nt":
+        psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
+    candidate = shell(None)
+    source = {} if args.check else {"baseline": shell(BASELINE), "candidate": candidate}
+    report = dict(baseline=BASELINE, candidate="workspace", method=METHOD, viewport=VIEWPORT,
+                  size=SIZE, batch=BATCH, pairs=args.pairs, warmup_pairs=1, engines={},
+                  playwright=importlib.metadata.version("playwright"),
+                  fixture_sha256=hashlib.sha256(FIXTURE.encode()).hexdigest())
+    flags = ["--disable-background-networking", "--disable-component-update", "--disable-sync",
+             "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND"]
+    with sync_playwright() as p:
+        for engine, hosts in ((p.chromium, ("windows",)), (p.webkit, ("linux", "macos"))):
+            browser = engine.launch(headless=True, args=flags if engine == p.chromium else [])
+            try:
+                for host in hosts:
+                    html = document(candidate, host)
+                    with offline(browser, html, host) as page:
+                        exercise(page)
+                    with offline(browser, html, host) as page:
+                        check_large(page)
+                    print(engine.name, browser.version, host, "checks passed", flush=True)
+                if not args.check:
+                    host = hosts[0]
+                    pages = {k: document(v, host) for k, v in source.items()}
+                    hashes = {k: hashlib.sha256(v.encode()).hexdigest() for k, v in pages.items()}
+                    report["engines"][engine.name] = dict(
+                        version=browser.version, host=host, checked_hosts=hosts, html_sha256=hashes,
+                        **compare(browser, pages, host, args.pairs))
+            finally:
+                browser.close()
+    if args.output:
+        args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

@@ -805,7 +805,9 @@ nav .icon svg {
 .moreBookmarks { margin: 4px 14px; }
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
-#bookmarkForm select { text-overflow: ellipsis; }
+#bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
+#panel .row#openFolder, #folderCount { color: var(--accent); font-weight: 600; }
+#folderPath { max-height: 6em; overflow: auto; }
 #bookmarkForm button:disabled { opacity: 0.6; }
 #panel .zoom {
   display: flex;
