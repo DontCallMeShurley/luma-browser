@@ -1,7 +1,46 @@
 //! The native hosts expose the same small set of fields to the local shell.
 //! Borrow titles, addresses and icons until the JSON message has been written.
 use serde::{Serialize, Serializer};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+
+/// IDs are unique in a window. Only store positions, never tab data. A
+/// reorder, restore or close can invalidate any position, so check the
+/// actual ID before using either shortcut and retain a full scan on misses.
+#[derive(Default)]
+pub struct TabLookup(RefCell<Vec<usize>>);
+
+impl TabLookup {
+    #[inline]
+    pub fn index<T>(&self, tabs: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
+        // Most newly opened tabs are still in allocation order.
+        let initial = id.wrapping_sub(1) as usize;
+        if tabs.get(initial).is_some_and(|t| key(t) == id) {
+            return Some(initial);
+        }
+        if tabs.is_empty() {
+            return None;
+        }
+        // Build the hints only when the allocation order stops working.
+        // Bound space by the live tab count, never by a supplied ID. At
+        // most 128 KiB per window on 64-bit, even after years of closes.
+        let mut hints = self.0.borrow_mut();
+        if tabs.len() > hints.len() && hints.len() < 16384 {
+            let size = tabs.len().min(16384).next_power_of_two();
+            hints.resize(size, usize::MAX);
+            for (i, tab) in tabs.iter().enumerate() {
+                hints[key(tab) as usize & (size - 1)] = i;
+            }
+        }
+        let slot = id as usize & (hints.len() - 1);
+        let position = hints[slot];
+        if tabs.get(position).is_some_and(|t| key(t) == id) {
+            return Some(position);
+        }
+        let found = tabs.iter().position(|t| key(t) == id)?;
+        hints[slot] = found;
+        Some(found)
+    }
+}
 
 #[derive(Serialize)]
 pub struct Summary<'a> {
@@ -335,6 +374,72 @@ mod tests {
                 url: format!("https://example.test/chapter/{n}?format=html&mode=read"),
             })
             .collect()
+    }
+
+    #[test]
+    fn lookup_revalidates_positions_after_every_change() {
+        let lookup = TabLookup::default();
+        let mut ids = (1..=129u64).collect::<Vec<_>>();
+        let verify = |ids: &[u64]| {
+            for id in (0..=131).chain([u64::MAX, 18, 2, 66, 18]) {
+                assert_eq!(
+                    lookup.index(ids, id, |n| *n),
+                    ids.iter().position(|&n| n == id),
+                    "id {id}, length {}",
+                    ids.len()
+                );
+            }
+        };
+        verify(&ids);
+        ids.rotate_right(7);
+        verify(&ids);
+        ids.reverse();
+        verify(&ids);
+        ids.insert(0, u64::MAX);
+        ids.insert(2, 130);
+        verify(&ids);
+        while !ids.is_empty() {
+            ids.remove(ids.len() / 2);
+            verify(&ids);
+        }
+        verify(&[88, 129, 4, 5, 1]);
+    }
+
+    #[test]
+    fn repeated_lookups_of_a_moved_tab_read_at_most_two_ids() {
+        let lookup = TabLookup::default();
+        let mut tabs = fixture(5000);
+        let seen = Cell::new(0);
+        let read = |t: &Example| {
+            seen.set(seen.get() + 1);
+            t.id
+        };
+        assert_eq!(lookup.index(&tabs, 5000, read), Some(4999));
+        assert_eq!(seen.get(), 1);
+        tabs.swap(4999, 4000);
+        assert_eq!(lookup.index(&tabs, 5000, read), Some(4000));
+        seen.set(0);
+        assert_eq!(lookup.index(&tabs, 5000, read), Some(4000));
+        assert_eq!(seen.get(), 2);
+        tabs.remove(4000);
+        assert_eq!(lookup.index(&tabs, 5000, read), None);
+    }
+
+    #[test]
+    fn hints_are_bounded_and_collisions_never_return_a_different_tab() {
+        let lookup = TabLookup::default();
+        let mut ids = (1..=32768u64).collect::<Vec<_>>();
+        assert_eq!(lookup.index(&ids, 32768, |n| *n), Some(32767));
+        assert!(lookup.0.borrow().is_empty());
+        ids.reverse();
+        for id in [3, 16387, 3, 16387, 32771, u64::MAX] {
+            assert_eq!(
+                lookup.index(&ids, id, |n| *n),
+                ids.iter().position(|&n| n == id)
+            );
+        }
+        assert_eq!(lookup.0.borrow().len(), 16384);
+        assert_eq!(lookup.index(&[] as &[u64], 1, |n| *n), None);
     }
 
     // Match the previous hosts' per-tab json! values, nested array and final
@@ -806,6 +911,61 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&selection).unwrap()["revision"],
             1
+        );
+    }
+
+    #[test]
+    #[ignore = "manual release-mode tab lookup measurement"]
+    fn measure_tab_lookup() {
+        use std::{hint::black_box, time::Instant};
+        fn batch(tabs: &[Example], ids: &[u64], indexed: bool) -> usize {
+            let hints = TabLookup::default();
+            let mut sum = 0;
+            for &id in ids {
+                let found = if indexed {
+                    hints.index(black_box(tabs), black_box(id), |row| row.id)
+                } else {
+                    let id = black_box(id);
+                    black_box(tabs).iter().position(|row| row.id == id)
+                };
+                sum += black_box(found).expect("Live tab");
+            }
+            sum
+        }
+        let mut results = Vec::new();
+        for count in [8, 64, 5000] {
+            let mut tabs = fixture(count);
+            for order in ["original", "moved", "changing"] {
+                if order == "moved" {
+                    tabs.rotate_right(count / 3);
+                }
+                // Traverse a range of positions. In the last case every
+                // lookup changes ID to exercise misses after reordering.
+                let repeat = if order == "changing" { 1 } else { 4 };
+                let steps = 4096;
+                let positions = (0..steps).map(|step| (step / repeat * 137 + 5) % count);
+                let expected: usize = positions.clone().sum();
+                let ids = positions.map(|pos| tabs[pos].id).collect::<Vec<_>>();
+                let mut samples = [Vec::new(), Vec::new()];
+                for pair in 0..22 {
+                    for mode in [pair % 2, 1 - pair % 2] {
+                        let start = Instant::now();
+                        let sum = batch(&tabs, &ids, mode == 1);
+                        let elapsed = start.elapsed().as_nanos();
+                        assert_eq!(sum, expected);
+                        if pair >= 2 {
+                            samples[mode].push(elapsed);
+                        }
+                    }
+                }
+                results.push(json!({"tabs": count, "order": order, "repeat":repeat, "lookups":steps,
+                                    "position_sum":expected, "linear_ns":samples[0], "indexed_ns":samples[1]}));
+            }
+        }
+        println!(
+            "\nTAB_LOOKUP_MEASUREMENT {}",
+            json!({"pairs":20,"warmup_pairs":2,
+                  "unit":"ns per batch", "cases":results})
         );
     }
 

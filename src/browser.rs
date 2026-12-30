@@ -1,7 +1,7 @@
 use super::*;
 
 use crate::shell::interface_html;
-use crate::tab_state::{SyncMode, TabRevision};
+use crate::tab_state::{SyncMode, TabLookup, TabRevision};
 
 fn public_page(input: &str) -> Option<String> {
     let mut u = url::Url::parse(&safe_url(input)?).ok()?;
@@ -768,6 +768,7 @@ pub struct Browser {
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
+    tab_lookup: TabLookup,
     sent_mode: SentMode,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
@@ -855,6 +856,7 @@ impl Browser {
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
             tab_revision: TabRevision::default(),
+            tab_lookup: TabLookup::default(),
             sent_mode: SentMode::default(),
             dir: dir.to_path_buf(),
             rect: None,
@@ -1018,7 +1020,7 @@ impl Browser {
         }
     }
     fn index(&self, id: u64) -> Option<usize> {
-        self.tabs.iter().position(|t| t.id == id)
+        self.tab_lookup.index(&self.tabs, id, |t| t.id)
     }
     fn active(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]

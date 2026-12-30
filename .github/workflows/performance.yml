@@ -146,6 +146,7 @@ jobs:
             navigation-pair.json
             backup.json
             tab-state.json
+            tab-lookup.json
 
   bookmarks:
     name: Check desktop controls and measure history and bookmark updates
@@ -172,6 +173,7 @@ jobs:
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
+          python -B bench/switch_result.py
           python -B bench/scope_refresh.py
           python -B bench/local_addresses.py
           python -B bench/window_controls.py

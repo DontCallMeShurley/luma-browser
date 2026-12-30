@@ -6,7 +6,7 @@ use crate::{
     page_history::{Entry, Query, Response},
     session::{self, Snapshot, Startup},
     smoke,
-    tab_state::{SyncMode, TabRevision},
+    tab_state::{SyncMode, TabLookup, TabRevision},
 };
 #[cfg(not(test))]
 use crate::{profile, shell};
@@ -260,6 +260,7 @@ struct App {
     history_revision: crate::shell::HistoryRevision,
     page_history: crate::page_history::Menu,
     tab_revision: TabRevision,
+    tab_lookup: TabLookup,
     tabs: Vec<Tab>,
     active: u64,
     seq: u64,
@@ -283,6 +284,7 @@ impl App {
             history_revision: Default::default(),
             page_history: Default::default(),
             tab_revision: TabRevision::default(),
+            tab_lookup: TabLookup::default(),
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
@@ -298,7 +300,7 @@ impl App {
         }
     }
     fn index(&self, id: u64) -> Option<usize> {
-        self.tabs.iter().position(|t| t.id == id)
+        self.tab_lookup.index(&self.tabs, id, |t| t.id)
     }
     fn current(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]
