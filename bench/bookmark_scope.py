@@ -17,7 +17,7 @@ from bookmarks import ROOT, shell
 from downloads import commands
 
 
-BASELINE = "50588477341ad660883f5490f54761a859b3c417"
+BASELINE = "e8f63bbcc8582ada3aafe048c088586bbb5ed7e9"
 PREFIX, QUERY = "@bookmarks ", "finances"
 METHOD = (
     "Fresh offline context per sample. Type the prefix first, then sum eight page-clock intervals "
