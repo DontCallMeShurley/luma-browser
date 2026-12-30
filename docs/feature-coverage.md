@@ -65,7 +65,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Filter history by date, site or visit group | Gap | Gap | Gap | Check time zones and duplicate visits. |
 | Clear history and recovery | Route | Route | Route | [Guide](guide.md) describes what clearing history removes. |
 | Clear cookies, site storage and cached files | Gap | Gap | Gap | Require clear scope, time range and confirmation. |
-| Save and manage downloads | Partial | Gap | Gap | Windows exposes the engine dialog. Check cancel, retry, destination and reveal. |
+| Save and manage downloads | Partial | Partial | Partial | Windows opens WebView2. Mac and Linux support save, progress, cancel and reveal. [Tests](../bench/downloads.py) cover the panel. Check dialogs and file managers manually. Resume and retry are missing on WebKit. |
 | Password prompts and local import | Partial | Gap | Gap | [Windows vault](../src/vault.rs) supports explicit CSV import. Imported records are separate from engine autofill. |
 | Passkeys and password health | Review | Review | Review | Platform support needs verification. No Luma health dashboard. |
 | Address autofill | Gap | Gap | Gap | Require consent and per-profile management. |

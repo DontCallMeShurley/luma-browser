@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. See also [features outside this header](feature-coverage.md).
+Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,7 +29,7 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 Run the [offline checker](../scripts/check-commands.py) from the repository root.
 The optional second command checks a local copy of the exact upstream header.
-Neither command launches a browser. The checker validates row identities, status names and evidence references.
+Neither command launches a browser. The checker validates row identities, status names and evidence references. It also checks the workflow baseline and prints counts for each platform.
 It cannot decide whether an implementation behaves like Chrome.
 
 ```sh
@@ -266,7 +266,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [217](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L217 "IDC_SHOW_BOOKMARK_BAR") | Toggle the bookmarks bar | Mapped | Mapped | Mapped | [Windows][w-bar] · [WebKit][k-bar] · [Tests][bar-test] |
 | [218](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L218 "IDC_SHOW_HISTORY") | Open browsing history | Mapped | Mapped | Mapped | [List][list] · [Tests][history-test] |
 | [219](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L219 "IDC_SHOW_BOOKMARK_MANAGER") | Manage bookmarks | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Search, open and remove bookmarks. |
-| [220](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L220 "IDC_SHOW_DOWNLOADS") | Show downloads | Partial | Gap | Gap | [Windows][w-download] · [WebKit][disabled] Windows opens the WebView2 dialog. |
+| [220](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L220 "IDC_SHOW_DOWNLOADS") | Show downloads | Partial | Partial | Partial | [Windows][w-download] opens WebView2. [Mac][m-download] and [Linux][l-download] share a [session list][download-panel] with [tests][download-tests]. No WebKit resume or retry. |
 | [221](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L221 "IDC_CLEAR_BROWSING_DATA") | Clear browsing data | Partial | Partial | Partial | [History][clear] · [Windows][w-hist] · [WebKit][k-hist] Clears local history and recovery data. |
 | [222](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L222 "IDC_IMPORT_SETTINGS") | Import settings and data | Partial | Gap | Gap | [Import][import] · [Windows][w-vault] Windows imports password CSV files. |
 | [223](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L223 "IDC_OPTIONS") | Open settings | Mapped | Mapped | Mapped | [Settings][settings] · [Menu][menu] |
@@ -701,3 +701,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 [group-close]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/ui/app.js#L805-L822
 [w-close-many]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/browser.rs#L745-L776
 [k-close-many]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/desktop.rs#L407-L437
+[m-download]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/native/macos.m#L315-L388
+[l-download]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/native/linux.c#L341-L408
+[download-panel]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/ui/app.js#L820-L919
+[download-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/bench/downloads.py

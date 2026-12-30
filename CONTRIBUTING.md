@@ -49,12 +49,13 @@ bash scripts/package-linux.sh
 
 Check the [workflow checklist](docs/feature-coverage.md) and [command index](docs/chromium-commands.md) when adding features. Update platform cells and link relevant code or tests. Run `python scripts/check-commands.py` from the repository root to verify the baseline offline.
 
-The optional offline tab-strip test uses Python 3.11 or newer. It checks pinned tabs and keyboard hints, then measures whether the first and last tabs remain clickable at narrow window sizes in Chromium and WebKit.
+The optional offline tests use Python 3.11 or newer. The tab test checks pinned tabs, keyboard hints and whether the first and last tabs remain clickable in narrow windows. The downloads test checks progress, cancellation, reveal, localization and the list limit using synthetic events. The WebKit app self-test downloads a real loopback attachment to a temporary directory and verifies its contents without showing a dialog.
 
 ~~~sh
 python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
+python bench/downloads.py
 ~~~
 
 ## Releases

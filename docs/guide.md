@@ -29,6 +29,7 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Toggle bookmark | Ctrl+D | ⌘D |
 | Open bookmarks | Ctrl+Shift+O | ⇧⌘O |
 | History | Ctrl+H | ⌘Y |
+| Downloads | Ctrl+J | ⇧⌘J |
 | Find in page | Ctrl+F | ⌘F |
 | Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
 | Print | Ctrl+P | ⌘P |
@@ -42,6 +43,14 @@ Right-click any tab and choose **Pin tab** to keep it at the front. Drag within 
 **Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.
 
 **Print** opens the browser preview on Windows or a system dialog on macOS and Linux. Review the destination before confirming. Available PDF options depend on the platform.
+
+## Downloads
+
+On Windows, use the download arrow or **Ctrl+J** to open the WebView2 download dialog.
+
+On Mac and Linux, start a download from an active HTTP or HTTPS page and choose an unused file name in the save dialog. Luma declines to replace an existing file. Open **Downloads** to check progress, cancel a transfer or show a completed file in its folder.
+
+**Clear list** removes finished entries and leaves files and active transfers alone. The list holds the last 100 outcomes for the current session. Quitting cancels unfinished downloads. A crash can leave a temporary file. Resume, retry and blob downloads are unavailable on the WebKit ports.
 
 ## Restore tabs
 
@@ -65,7 +74,7 @@ Clearing Luma history does not remove cookies, site storage or passwords held by
 
 ## Windows features
 
-The WebView2 download dialog, password prompts, local CSV import and **Open in Chrome** are specific to Windows. The WebKit ports support core browsing, bookmarks, history, settings and tab recovery. Download management, password import and some media controls are still limited on these ports.
+WebView2 password prompts, local CSV import and **Open in Chrome** are specific to Windows. Some media controls are also limited on the WebKit ports.
 
 You can select a Google Password Manager CSV under **Passwords and import → Import from Chrome**. Luma asks before adding records to its local Windows-protected vault. Files must be local, up to 16 MB and 10,000 rows, with `url`, `username` and `password` columns. Existing logins for the same site are preserved. Delete the plain-text CSV after checking the result and keep it out of synced folders.
 
