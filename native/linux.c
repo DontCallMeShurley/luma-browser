@@ -799,6 +799,7 @@ static gboolean retryable_failure(const Page *page, WebKitLoadEvent event, const
            g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) ||
            g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_NOT_FOUND) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_CLOSED) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE) ||
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NETWORK_UNREACHABLE) ||
@@ -836,6 +837,11 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
         }
         return TRUE;
     }
+    if (app.testing && view)
+        g_printerr("Test load failed (%s, %d), stage %d, sent %d, matching request %d, matching view %d, retryable %d\n",
+                   g_quark_to_string(error->domain), error->code, event, page->sent,
+                   !g_strcmp0(page->direct, uri), !g_strcmp0(webkit_web_view_get_uri(view), uri),
+                   retryable_failure(page, event, uri, error));
     if (superseded(page, uri, error)) {
         page->skip_finish = TRUE;
         return TRUE;
@@ -854,6 +860,7 @@ static gboolean check_retry(void)
     const char *old = "https://example.invalid/old", *url = "https://example.invalid/new";
     Page page = { .direct = g_strdup(url) };
     GError refused = { G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED, NULL };
+    GError reset = { G_IO_ERROR, G_IO_ERROR_CONNECTION_CLOSED, NULL };
     GError tls = { G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, NULL };
     GError cancelled = { WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED, NULL };
     GError stopped = { G_IO_ERROR, G_IO_ERROR_CANCELLED, NULL };
@@ -879,6 +886,8 @@ static gboolean check_retry(void)
         goto done;
     page_load(NULL, WEBKIT_LOAD_FINISHED, &page);
     if (!page.sent || page.retry || page.failed || g_strcmp0(page.direct, url) ||
+        !retryable_failure(&page, WEBKIT_LOAD_STARTED, url, &reset) ||
+        retryable_failure(&page, WEBKIT_LOAD_COMMITTED, url, &reset) ||
         retryable_failure(&page, WEBKIT_LOAD_COMMITTED, url, &refused) ||
         load_failed(NULL, WEBKIT_LOAD_STARTED, url, &refused, &page) || !page.retry)
         goto done;
