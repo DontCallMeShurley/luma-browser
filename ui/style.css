@@ -1410,6 +1410,14 @@ nav .icon svg {
   font-size: 13px;
 }
 #groupHistory svg { width: 15px; height: 15px; }
+#panel #historyOrder {
+  width: auto;
+  max-width: 100%;
+  min-height: 29px;
+  margin: 0;
+  padding: 4px 6px;
+  font-size: 13px;
+}
 #groupHistory[aria-pressed="true"] {
   background: var(--hover2);
   color: var(--accent);

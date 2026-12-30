@@ -32,6 +32,8 @@ def exercise(page):
     for i in range(400):
         host = [apex, www, f"host-{i}.invalid"][i % 3]
         host = {0: "ALPHA.invalid:8443", 2: child, 5: "x" * 52 + ".invalid"}.get(i, host)
+        if i % 3 == 2 and 250 <= i < 300:
+            host = "late.invalid"
         title = hostile if i == 1 else ("Other" if i % 11 == 0 else "Needle") + f" {i}"
         visits.append(dict(title=title, url=f"https://{host}/{i}?a=1&b=2", time=today + 255 - i))
 
@@ -47,6 +49,7 @@ def exercise(page):
     panel = page.locator("#panel")
     search, site, dates = (panel.locator("#" + key) for key in ("filter", "historyHost", "historyRange"))
     toggle, more = panel.locator("#groupHistory"), panel.locator("#moreHistory")
+    order = panel.locator("#historyOrder")
     summaries = panel.locator("#rows details > summary[data-history-host]")
     rows = panel.locator("#rows [data-go]")
     remove, confirm = panel.locator("#deleteMatches"), panel.locator("#confirmMatches")
@@ -60,11 +63,12 @@ def exercise(page):
         assert actual == [v["url"] for v in expected], actual
         expect(page.locator("[data-injected]")).to_have_count(0)
 
-    def check_groups(matches, limit=32):
+    def check_groups(matches, limit=32, by_pages=False):
         expected = groups(matches)
+        ranked = sorted(expected, key=lambda name: -len(expected[name])) if by_pages else list(expected)
         expect(summaries).to_have_count(min(len(expected), limit))
         actual = summaries.evaluate_all("rs => rs.map(r => [r.dataset.historyHost, r.textContent])")
-        assert [host for host, _ in actual] == list(expected)[:limit], actual
+        assert [host for host, _ in actual] == ranked[:limit], actual
         for host, text in actual:
             assert host in text and re.findall(r"\d+", text.replace(host, "")) == [str(len(expected[host]))], text
         assert panel.evaluate("""el => {
@@ -79,9 +83,14 @@ def exercise(page):
     expect(search).to_be_focused()
     expect(toggle).to_have_attribute("aria-pressed", "false")
     expect(toggle).to_have_text("Group by site")
+    expect(order).to_be_hidden()
     expect(more).to_have_text("Show more visits")
     links(rows, visits[:32])
     expect(rows.nth(1)).to_contain_text(hostile)
+    search.press("ArrowDown")
+    expect(rows.first).to_be_focused()
+    rows.first.press("ArrowUp")
+    expect(search).to_be_focused()
     more.press("Enter")
     links(rows, visits[:64])
     expect(rows.nth(32)).to_be_focused()
@@ -95,6 +104,8 @@ def exercise(page):
 
     toggle.press("Space")
     expect(toggle).to_have_attribute("aria-pressed", "true")
+    expect(order).to_have_accessible_name("Sort sites")
+    expect(order).to_have_value("recent")
     expect(more).to_have_text("Show more sites")
     check_groups(visits)
     expect(panel.locator("#rows details[open]")).to_have_count(0)
@@ -109,8 +120,32 @@ def exercise(page):
     expect(detail(last_site)).to_have_js_property("open", True)
     expect(search).to_be_focused()
     deliver(page, dict(kind="historyUpdated", history=visits, historyRevision=22))
+    # Counts cover the whole list. A site first seen near the end can rank third.
+    order.select_option(label="Most pages")
+    check_groups(visits, by_pages=True)
+    expect(summaries.nth(2)).to_have_attribute("data-history-host", "late.invalid")
+    search.press("ArrowDown")
+    expect(summaries.first).to_be_focused()
+    summaries.first.press("ArrowRight")
+    first = detail(apex).locator("[data-go]")
+    links(first, groups(visits)[apex][:32])
+    summaries.first.press("ArrowDown")
+    expect(first.first).to_be_focused()
+    first.first.press("ArrowLeft")
+    expect(summaries.first).to_be_focused()
+    summaries.first.press("ArrowLeft")
+    summaries.first.press("ArrowDown")
+    expect(summaries.nth(1)).to_be_focused()
+    summaries.nth(31).press("ArrowDown")
+    check_groups(visits, 64, by_pages=True)
+    expect(summaries.nth(32)).to_be_focused()
+    assert not commands(page)
     toggle.click()
+    expect(order).to_be_hidden()
+    links(rows, visits[:32])
     toggle.click()
+    expect(order).to_have_value("pages")
+    order.select_option("recent")
     more.press("Enter")
     check_groups(visits, 64)
     expect(summaries.nth(32)).to_be_focused()
@@ -186,6 +221,12 @@ def exercise(page):
     matched = [visits[i] for i in indices]
     assert len(groups(matched)) > 64 and len(groups(matched)[apex]) > 64
     check_groups(matched)
+    order.select_option("pages")
+    check_groups(matched, by_pages=True)
+    search.fill("needle 15")
+    check_groups([v for v in matched if "needle 15" in v["title"].lower()], by_pages=True)
+    search.fill("needle")
+    check_groups(matched, by_pages=True)
     expect(remove).to_have_text(f"Delete matches ({len(indices)})")
     remove.click()
     confirm.press("Enter")
@@ -199,9 +240,32 @@ def exercise(page):
     expect(panel).to_be_hidden()
     assert not commands(page)
 
+    # The most recent visit breaks a tie while history is at the 400-entry cap.
+    # The expanded site's focused visit must follow it to the second position.
+    library(visits, 28)
+    deliver(page, dict(kind="action", cmd="history"))
+    toggle.click()
+    order.select_option("pages")
+    search.fill("invalid")
+    expect(summaries.first).to_have_attribute("data-history-host", apex)
+    summaries.first.press("Enter")
+    focused = detail(apex).locator("[data-go]").first
+    focused.focus()
+    url = focused.get_attribute("data-go")
+    new = dict(title="Latest", url=f"https://{www}/new", time=today + 500)
+    deliver(page, dict(kind="historyPush", visit=new, historyRevision=29))
+    check_groups([new, *visits[:-1]], by_pages=True)
+    expect(summaries.first).to_have_attribute("data-history-host", www)
+    expect(focused).to_be_focused()
+    expect(focused).to_have_attribute("data-go", url)
+    search.fill("latest")
+    check_groups([new], by_pages=True)
+    page.keyboard.press("Escape")
+    assert not commands(page)
+
     # One item past a full page exercises both terminal buttons and translated labels.
     tail = groups(visits)[www][:33]
-    library(tail, 28)
+    library(tail, 30)
     for code in ("es", "ru"):
         labels = json.loads((ROOT / f"locales/{code}.json").read_text(encoding="utf-8"))
         deliver(page, dict(kind="locale", locale=code, labels=labels), dict(kind="action", cmd="history"))
@@ -213,6 +277,9 @@ def exercise(page):
         links(rows, tail)
         expect(more).to_be_hidden()
         toggle.click()
+        expect(order).to_have_value("recent")
+        expect(order).to_have_accessible_name(labels["Sort sites"])
+        expect(order.locator("option")).to_have_text([labels["Newest first"], labels["Most pages"]])
         check_groups(tail)
         summaries.first.press("Enter")
         button = detail(www).locator(".moreHistorySite")

@@ -1819,16 +1819,20 @@ function showHistory(old) {
     `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}" aria-controls="rows">` +
     historyFilters() +
     `<div class="historyView"><button id="groupHistory" aria-pressed="false" aria-controls="rows">${icon("globe")}${esc(tr("Group by site"))}</button>` +
+    `<select id="historyOrder" aria-label="${esc(tr("Sort sites"))}" aria-controls="rows" hidden>
+      <option value="recent">${esc(tr("Newest first"))}</option>
+      <option value="pages">${esc(tr("Most pages"))}</option>
+    </select>` +
     '<span id="historyCount" role="status"></span></div><div id="matchingHistory"></div><div id="rows"></div>' +
     '<div class="historyPages"><button class="moreBookmarks" id="moreHistory" aria-controls="rows" hidden></button>' +
     '<button class="moreBookmarks" id="allHistory" aria-controls="rows" hidden></button></div>' +
     '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>", {width:416});
   const field = $("#filter"), rows = $("#rows"), more = $("#moreHistory");
   const site = $("#historyHost"), range = $("#historyRange"), toggle = $("#groupHistory");
-  const all = $("#allHistory");
+  const all = $("#allHistory"), order = $("#historyOrder");
   const date = new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
   const clock = icon("history"), cross = icon("cross"), remove = esc(tr("Remove"));
-  let entries, hosts, items, grouped = false;
+  let entries, hosts, words, items, grouped = false;
   function row(i) {
     const link = entries[i], url = esc(link.url);
     const time = Number.isFinite(link.time) && Math.abs(link.time) < 8.64e12 ? date.format(link.time * 1000) + " · " : "";
@@ -1853,8 +1857,11 @@ function showHistory(old) {
         body.insertAdjacentHTML("beforeend", batch.map(row).join(""));
         visible += batch.length;
         next.hidden = visible === indices.length;
-        previous?.nextElementSibling?.focus();
-        bounds();
+        // Restoring several expanded sites only needs one layout in append().
+        if (previous || !limit) {
+          previous?.nextElementSibling?.focus();
+          bounds();
+        }
       }
       next.onclick = () => add(historyBatch);
       add(limit || historyBatch);
@@ -1895,7 +1902,10 @@ function showHistory(old) {
       const l = entries[i];
       if (host && hosts[i] !== host) continue;
       if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
-      if (q && ![l.title, l.url].join(" ").toLowerCase().includes(q)) continue;
+      if (q) {
+        words[i] ??= [l.title, l.url].join(" ").toLowerCase();
+        if (!words[i].includes(q)) continue;
+      }
       matches.push(i);
       if (grouped) {
         if (!groups.has(hosts[i])) groups.set(hosts[i], {host:hosts[i], indices:[]});
@@ -1903,6 +1913,9 @@ function showHistory(old) {
       }
     }
     items = grouped ? [...groups.values()] : matches;
+    // Rank the full set of matching sites. Stable ties and each site's links
+    // follow the original visit order. Deletion still uses unsorted indices.
+    if (grouped && order.value === "pages") items.sort((a, b) => b.indices.length - a.indices.length);
     historyMatches(filtered ? matches : []);
     const focus = document.activeElement, active = focus?.closest("#rows [data-go]");
     const focusedSite = focus?.closest("#rows details")?.firstElementChild.dataset.historyHost;
@@ -1948,19 +1961,41 @@ function showHistory(old) {
       (target || field).focus({preventScroll:true});
     }
   }
-  field.oninput = range.onchange = () => fill();
+  field.oninput = range.onchange = order.onchange = () => fill();
   site.onchange = () => { historySites(site, hosts); fill(); };
   toggle.onclick = () => {
     grouped = !grouped;
+    order.hidden = !grouped;
     toggle.setAttribute("aria-pressed", String(grouped));
     fill();
   };
   more.onclick = () => append(historyBatch);
   all.onclick = () => append(items.length);
+  field.onkeydown = rows.onkeydown = e => {
+    if (e.isComposing || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey || e.target.matches("[data-remove]")) return;
+    const group = e.target.closest("details");
+    if (group && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      if (e.target === group.firstElementChild) group.open = e.key === "ArrowRight";
+      else if (e.key === "ArrowLeft") group.firstElementChild.focus();
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const down = e.key === "ArrowDown";
+    // Collapsed sites can retain their previously loaded rows.
+    const visible = [...rows.querySelectorAll(grouped ?
+      "summary, details[open] [data-go], details[open] .moreHistorySite:not([hidden])" : "[data-go]")];
+    const i = e.target === field ? (down ? 0 : visible.length - 1) :
+      visible.indexOf(e.target) + (down ? 1 : -1);
+    if (down && i === visible.length && !more.hidden) return more.click();
+    (visible[i] || field).focus();
+  };
   rows.reload = () => {
     const scroll = pop.scrollTop;
     entries = db.history;
     hosts = entries.map(l => exactHost(l.url));
+    words = [];
     historySites(site, hosts);
     $("#historyTools").hidden = !entries.length;
     fill(true);
