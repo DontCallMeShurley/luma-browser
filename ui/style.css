@@ -1225,6 +1225,29 @@ nav .icon svg {
   #panel #shareAddress { height: 50px; padding-block: 5px; }
   #panel #shareDetails p { font-size: 12px; line-height: 1.3; }
 }
+#panel:has(> #performancePanel) { max-height: calc(100vh - 16px); }
+#performancePanel dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0 16px 6px;
+  padding-block: 10px;
+  border-radius: 10px;
+  background: var(--field);
+  text-align: center;
+}
+#performancePanel dl div + div { border-inline-start: 1px solid var(--line); }
+#performancePanel dt { color: var(--dim); font-size: 13px; overflow-wrap: anywhere; }
+#performancePanel dd {
+  margin: 2px 0 0;
+  color: var(--accent);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.2;
+  min-height: 1.2em;
+  font-variant-numeric: tabular-nums;
+}
+#panel #performancePanel .switch { margin-block: 6px 2px; }
+#panel #performancePanel .note { line-height: 1.35; }
 /* Scroll the results inside a stable native overlay while typing. */
 #panel:has(> #settingsSearch) {
   display: flex;

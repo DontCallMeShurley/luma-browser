@@ -199,6 +199,7 @@ jobs:
           python -B bench/tab_groups.py
           python -B bench/group_collapse.py
           python -B bench/memory_settings.py
+          python -B bench/performance_panel.py
           python -B bench/idle_settings.py
           python -B bench/startup_pages.py
           python -B bench/home_control.py

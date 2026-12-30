@@ -12,7 +12,7 @@ from downloads import commands, deliver
 
 CAPABILITY = dict(kind="memoryControl", available=True)
 TITLE = "Reduce background memory"
-NOTE = "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower."
+NOTE = "Inactive tabs stay open but may take longer to show."
 
 
 def library(revision, **settings):
