@@ -1053,6 +1053,7 @@ function hide() {
     findTab = 0;
   }
   pop.hidden = true;
+  if (panel === "suggest") trimSuggestions();
   panel = "";
   pop.replaceChildren();
   marked = -1;
@@ -1072,13 +1073,15 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   clearScope();
   if (bookmarkFile) bookmarkFile.superseded = true;
   if ((panel === "find" && type !== "find") || panel === "recentTabs" || panel === "pageHistory" || bookmarkReview) hide();
+  if (panel === "suggest" && type !== "suggest") trimSuggestions();
   panel = type;
   pop.hidden = false;
   pop.style.width = width + "px";
   pop.style.left = left == null ? "auto" : Math.max(6, Math.min(innerWidth - width - 6, left)) + "px";
   pop.style.right = left == null ? right + "px" : "auto";
   pop.style.top = top + "px";
-  pop.innerHTML = html;
+  if (typeof html === "function") html();
+  else pop.innerHTML = html;
   if (isMac) for (const hint of pop.querySelectorAll("kbd")) {
     const macKeys = { "Ctrl+H": "⌘Y", "Ctrl+J": "⇧⌘J", "Alt+F4": "⌘Q" };
     hint.textContent = macKeys[hint.textContent] ??
@@ -3973,6 +3976,63 @@ function refreshSuggestions(change) {
     rows[marked]?.classList.add("chosen");
   }
 }
+// Allocate only the rows actually shown, up to one query and six matches.
+// Detached buttons keep the static icons but no query, URL, title or search index.
+let suggestionPool;
+function trimSuggestions(keep = 0) {
+  while (pop.childElementCount > keep) {
+    const row = pop.lastElementChild;
+    row.remove();
+    row.removeAttribute("data-go");
+    row.className = "row";
+    const label = row.lastElementChild;
+    label.firstChild.textContent = "";
+    label.lastChild.textContent = "";
+  }
+  if (!keep) suggestionPool[0].suggestionState = null;
+}
+function drawSuggestions(input, rows, prior) {
+  const pool = suggestionPool ??= [];
+  const count = rows.length + 1;
+  if (prior) {
+    pop.querySelector(".chosen")?.classList.remove("chosen");
+    trimSuggestions(count);
+  } else pop.replaceChildren();
+  if (pool.length < count) {
+    const query = pool.length ? "" :
+      '<button class="row" data-query>' + icon("search") + '<span class="ellipsis"><bdi></bdi></span></button>';
+    const link = '<button class="row">' + icon("history") + '<span class="ellipsis"> <small></small></span></button>';
+    const missing = query + link.repeat(count - Math.max(1, pool.length));
+    if (!pool.length) {
+      pop.innerHTML = missing;
+      pool.push(...pop.children);
+    } else {
+      const template = document.createElement("template");
+      template.innerHTML = missing;
+      pool.push(...template.content.children);
+    }
+  }
+  const first = pool[0], label = first.lastElementChild;
+  first.dataset.go = input.value;
+  label.firstChild.textContent = input.value;
+  if (prior?.engine !== searchEngine) {
+    let suffix = " — " + searchEngine.label;
+    if (searchEngine.host || !searchEngine.value) {
+      suffix = document.createElement("small");
+      suffix.dir = "ltr";
+      suffix.textContent = searchEngine.label;
+    }
+    label.replaceChildren(label.firstChild, suffix);
+  }
+  for (let i = 0; i < rows.length; ++i) {
+    const link = rows[i], row = pool[i + 1];
+    if (link === prior?.rows[i]) continue;
+    row.dataset.go = link.url;
+    row.lastElementChild.firstChild.data = link.title ?? "";
+    row.lastElementChild.lastChild.textContent = link.url;
+  }
+  for (let i = pop.childElementCount; i < count; ++i) pop.append(pool[i]);
+}
 function suggestions(input) {
   const scope = localScope(input.value);
   const site = siteIntent(input);
@@ -4032,25 +4092,13 @@ function suggestions(input) {
       prior.bottom === r.bottom && prior.height === innerHeight && prior.rows.length === rows.length &&
       rows.every((link, i) => link === prior.rows[i])) {
     first.dataset.go = input.value;
-    first.querySelector("bdi").textContent = input.value;
+    first.lastElementChild.firstChild.textContent = input.value;
     pop.querySelector(".chosen")?.classList.remove("chosen");
     pop.scrollTop = 0;
     return;
   }
-  const destination = searchEngine.host || !searchEngine.value
-    ? '<small dir="ltr">' + esc(searchEngine.label) + '</small>'
-    : " — " + esc(searchEngine.label);
-  show(
-    "suggest",
-    `<button class="row" data-query data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis"><bdi>${esc(input.value)}</bdi>${destination}</span></button>` +
-      rows
-        .map(
-          (l) =>
-            `<button class="row" data-go="${esc(l.url)}">${icon("history")}<span class="ellipsis">${esc(l.title)}<small>${esc(l.url)}</small></span></button>`,
-        )
-        .join(""),
-    { left: r.left, width: r.width, top: r.bottom + 3 },
-  );
+  show("suggest", () => drawSuggestions(input, rows, prior),
+    { left: r.left, width: r.width, top: r.bottom + 3 });
   pop.firstElementChild.suggestionState = {
     input, rows, index, engine:searchEngine, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
   };
