@@ -4,14 +4,14 @@ use std::sync::mpsc;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 pub type Outcome<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-// Visibility is only changed by the host. Avoid one cross-process setter per
-// sleeping or background view on every layout. Retry after a failed setter.
+// Only the host writes these properties. Do not call into WebView2 on an
+// unchanged layout. Forget the previous value after any failed setter.
 #[derive(Default)]
-struct Visibility(Cell<Option<bool>>);
-impl Visibility {
-    fn update(&self, visible: bool, apply: impl FnOnce() -> bool) {
-        if self.0.get() != Some(visible) {
-            self.0.set(apply().then_some(visible));
+struct Applied<T: Copy>(Cell<Option<T>>);
+impl<T: Copy + PartialEq> Applied<T> {
+    fn update(&self, value: T, apply: impl FnOnce() -> bool) {
+        if self.0.get() != Some(value) {
+            self.0.set(apply().then_some(value));
         }
     }
 }
@@ -91,7 +91,8 @@ fn sender(navigation: &Rc<Cell<Navigation>>) -> impl Fn(Event) + 'static {
 }
 
 pub struct View {
-    visibility: Visibility,
+    visibility: Applied<bool>,
+    bounds: Applied<RECT>,
     navigation: Rc<Cell<Navigation>>,
     pub ctl: ICoreWebView2Controller,
     pub web: ICoreWebView2,
@@ -436,7 +437,8 @@ impl View {
             web,
             ctl,
             navigation,
-            visibility: Visibility::default(),
+            visibility: Applied::default(),
+            bounds: Applied::default(),
         })
     }
     pub unsafe fn can_unload(&self, url: &str) -> bool {
@@ -485,6 +487,10 @@ impl View {
     }
     pub fn navigation_error(&self, id: u64) {
         sender(&self.navigation)(Event::Error(id, "Address unavailable".into()));
+    }
+    pub unsafe fn set_bounds(&self, rect: RECT) {
+        self.bounds
+            .update(rect, || self.ctl.SetBounds(rect).is_ok());
     }
     pub unsafe fn set_visible(&self, visible: bool) {
         self.visibility
@@ -677,7 +683,7 @@ mod test {
 
     #[test]
     fn visibility_skips_unchanged_views_but_retries_errors() {
-        let state = super::Visibility::default();
+        let state = super::Applied::default();
         let mut requests = Vec::new();
         for (visible, success) in [
             (false, true),
@@ -694,6 +700,27 @@ mod test {
             });
         }
         assert_eq!(requests, [false, true, true, false]);
+    }
+
+    #[test]
+    fn bounds_are_per_controller_and_retried_after_failed_resizes() {
+        let first = super::Applied::default();
+        let second = super::Applied::default();
+        let old = super::RECT {
+            right: 1280,
+            bottom: 720,
+            ..Default::default()
+        };
+        let new = super::RECT { right: 960, ..old };
+        first.update(old, || true);
+        first.update(old, || panic!("Repeated bounds"));
+        assert!(second.0.get().is_none());
+        second.update(old, || true);
+        first.update(new, || false);
+        assert!(first.0.get().is_none());
+        first.update(new, || true);
+        assert_eq!(first.0.get(), Some(new));
+        assert_eq!(second.0.get(), Some(old));
     }
 
     #[test]

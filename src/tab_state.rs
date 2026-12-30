@@ -27,13 +27,15 @@ fn rows<S: Serializer, T: Describe>(tabs: &[T], out: S) -> Result<S::Ok, S::Erro
 pub enum SyncMode {
     Full,
     Selection,
+    /// One existing row changed. The active ID and tab order must be unchanged.
+    Update(usize),
 }
 
 impl SyncMode {
     /// Decide before a cold selection creates a view or changes the busy flag.
     pub fn for_target(self, home: bool, loaded: bool, busy: bool) -> Self {
-        if home || (loaded && !busy) {
-            self
+        if matches!(self, Self::Selection) && (home || (loaded && !busy)) {
+            Self::Selection
         } else {
             Self::Full
         }
@@ -55,6 +57,11 @@ pub enum Payload<'a, T> {
     Selection {
         revision: u64,
     },
+    TabUpdated {
+        revision: u64,
+        index: usize,
+        tab: Summary<'a>,
+    },
 }
 
 /// Independent of the bookmark revision. Only a full snapshot establishes a
@@ -63,7 +70,7 @@ pub enum Payload<'a, T> {
 pub struct TabRevision(Cell<u64>);
 
 impl TabRevision {
-    pub fn payload<'a, T>(&self, mode: SyncMode, tabs: &'a [T]) -> Payload<'a, T> {
+    pub fn payload<'a, T: Describe>(&self, mode: SyncMode, tabs: &'a [T]) -> Payload<'a, T> {
         let revision = self.0.get();
         if matches!(mode, SyncMode::Selection) && revision != 0 {
             return Payload::Selection { revision };
@@ -75,9 +82,17 @@ impl TabRevision {
             revision + 1
         };
         self.0.set(next);
-        Payload::State {
-            revision: next,
-            tabs,
+        // The initial state and rollover must always establish a full base.
+        match mode {
+            SyncMode::Update(index) if next != 1 && index < tabs.len() => Payload::TabUpdated {
+                revision: next,
+                index,
+                tab: tabs[index].describe(),
+            },
+            _ => Payload::State {
+                revision: next,
+                tabs,
+            },
         }
     }
 }
@@ -250,7 +265,74 @@ mod tests {
     }
 
     #[test]
-    fn compact_messages_never_read_tab_rows_and_revisions_stay_js_safe() {
+    fn one_update_reads_one_row_and_preserves_the_full_state_header() {
+        struct Counted(Example, Cell<usize>);
+        impl Describe for Counted {
+            fn describe(&self) -> Summary<'_> {
+                self.1.set(self.1.get() + 1);
+                self.0.describe()
+            }
+        }
+        let mut tabs: Vec<_> = fixture(5000)
+            .into_iter()
+            .map(|t| Counted(t, Cell::new(0)))
+            .collect();
+        let revision = TabRevision::default();
+        let full = encode(revision.payload(SyncMode::Full, &tabs));
+        let mut expected: Value = serde_json::from_str(&full).unwrap();
+        let mut rows = expected.as_object_mut().unwrap().remove("tabs").unwrap();
+        let index = 1;
+        let title = "Page \"two\" — updated";
+        tabs[index].0.title = title.into();
+        for t in &tabs {
+            t.1.set(0);
+        }
+        expected["kind"] = json!("tabUpdated");
+        expected["revision"] = json!(2);
+        expected["index"] = json!(index);
+        expected["tab"] = rows[index].take();
+        expected["tab"]["title"] = json!(title);
+        let update = encode(revision.payload(SyncMode::Update(index), &tabs));
+        assert_eq!(serde_json::from_str::<Value>(&update).unwrap(), expected);
+        assert!(update.len() < 1024 && update.len() * 100 < full.len());
+        assert_eq!(tabs.iter().map(|t| t.1.get()).sum::<usize>(), 1);
+        assert_eq!(tabs[index].1.get(), 1);
+    }
+
+    #[test]
+    fn updates_need_a_valid_base_and_index_and_never_wrap_incrementally() {
+        let tabs = fixture(2);
+        let revision = TabRevision::default();
+        let send = |mode| {
+            let message = encode(revision.payload(mode, &tabs));
+            serde_json::from_str::<Value>(&message).unwrap()
+        };
+        for (mode, kind, number) in [
+            (SyncMode::Update(0), "state", 1),
+            (SyncMode::Update(1), "tabUpdated", 2),
+            (SyncMode::Selection, "selection", 2),
+            (SyncMode::Update(0), "tabUpdated", 3),
+            (SyncMode::Update(tabs.len()), "state", 4),
+            (SyncMode::Update(usize::MAX), "state", 5),
+        ] {
+            let message = send(mode);
+            assert_eq!(message["kind"], kind);
+            assert_eq!(message["revision"], number);
+            assert_eq!(message.get("tabs").is_some(), kind == "state");
+            assert_eq!(message.get("tab").is_some(), kind == "tabUpdated");
+        }
+        let max = (1u64 << 53) - 1;
+        revision.0.set(max - 1);
+        assert_eq!(send(SyncMode::Update(1))["revision"], max);
+        assert_eq!(send(SyncMode::Selection)["revision"], max);
+        let reset = send(SyncMode::Update(0));
+        assert_eq!(reset["kind"], "state");
+        assert_eq!(reset["revision"], 1);
+        assert_eq!(reset["tabs"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn selections_never_read_tab_rows_and_revisions_stay_js_safe() {
         struct Unreadable;
         impl Describe for Unreadable {
             fn describe(&self) -> Summary<'_> {

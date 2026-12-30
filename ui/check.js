@@ -4,9 +4,15 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
-let warmSelection = 0;
+let warmSelection = 0, completedRow = 0, opening = null;
 
 function receiveCheck(m) {
+  if (m.kind === "state" && opening && m.tabs.length === opening.size && !opening.first)
+    opening.first = {id:m.active, home:m.home, url:current().url};
+  if (m.kind === "tabUpdated" && m.tab.id === m.active && !m.tab.busy &&
+      state.revision === m.revision && current().id === m.tab.id && current().title === m.tab.title &&
+      tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === m.tab.url)
+    completedRow = m.tab.id;
   if (m.kind === "selection" && state.active === m.active && state.revision === m.revision &&
       tabNodes.get(m.active)?.getAttribute("aria-selected") === "true" && addr.value === current().url)
     warmSelection = m.active;
@@ -353,10 +359,16 @@ async function checkUnloadBackground(wait, url) {
 }
 async function checkUnloadTab(wait, url) {
   const original = state.active, count = state.tabs.length;
+  opening = {size:count + 1};
+  completedRow = 0;
   send("open", { url });
   await wait("open page to unload", () => state.tabs.length === count + 1 &&
     current().url === url && !current().busy && current().title === "Luma First");
   const id = state.active;
+  await wait("new tab publishes the destination without a blank Home", () =>
+    opening.first?.id === id && !opening.first.home && opening.first.url === url);
+  opening = null;
+  await wait("single-row update completes the visible tab", () => completedRow === id);
   const target = () => state.tabs.find(t => t.id === id);
   send("select", { id: original });
   await wait("background tab can unload", () => state.active === original && canUnload(target()));
@@ -554,9 +566,9 @@ async function check(url, online) {
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
-      await checkUnloadBackground(wait, url);
-      await checkLiveDraft(wait, url);
-      $("#back").click();
+    await checkUnloadBackground(wait, url);
+    await checkLiveDraft(wait, url);
+    $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();
     await wait("forward", () => current().title === "Luma Second" && !current().busy);
@@ -564,7 +576,15 @@ async function check(url, online) {
     await wait("menu", () => !!$("#panel [data-action=history]"));
     $("#panel [data-action=history]").click();
     await wait("history", () => $$("#rows .row").length >= 2);
+    const rect = pop.getBoundingClientRect();
+    const point = [rect.left + rect.width / 2, rect.bottom - 18].map(n => Math.round(n * devicePixelRatio));
+    regionOK = false;
+    send("testRegion", {point, covered:true});
+    await wait("history panel covers the page", () => regionOK);
     hide();
+    regionOK = false;
+    send("testRegion", {point, covered:false});
+    await wait("history dismissal returns input to the page", () => regionOK);
     send("select", { id: 1 });
     await wait("switch", () => state.home && state.active === 1);
     send("close", { id: last });

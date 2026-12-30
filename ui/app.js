@@ -693,9 +693,15 @@ function toolbarIcon(button, name) {
   button.currentIcon = name;
   button.innerHTML = name === "google" ? img("g") : icon(name);
 }
-function refresh(selection = false) {
+function refresh(selection = false, update = null, toolbar = true) {
+  if (!update) refreshTabs(selection);
+  else if (!dragging && tabNodes.has(update.tab.id)) updateTab(update.tab, update.index);
+  if (toolbar) refreshToolbar();
+  if (panel === "tabs" && !selection) refreshTabSearch();
+  if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
+}
+function refreshToolbar() {
   const t = current();
-  refreshTabs(selection);
   toolbarIcon($("#max"), state.max ? "restore" : "max");
   $("#max").title = state.max ? tr("Restore") : tr("Maximize");
   if (state.home && hasState && hasLibrary && homeDirty) renderHome();
@@ -719,8 +725,6 @@ function refresh(selection = false) {
     $("#qclear").hidden = true;
   }
   updateStar();
-  if (panel === "tabs" && !selection) refreshTabSearch();
-  if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function tabSize() {
   if (!strip) return;
@@ -2685,21 +2689,33 @@ tablist.onkeydown = (e) => {
     }
   }
 };
-function validSelection(m) {
+function validCompactState(m) {
   if (!hasState || !Number.isSafeInteger(m.revision) || m.revision <= 0 ||
-      m.revision !== state.revision || "tabs" in m ||
+      "tabs" in m || !Number.isSafeInteger(state.revision) || state.revision <= 0 ||
       !Number.isSafeInteger(m.active) || m.active <= 0 ||
       !Number.isSafeInteger(m.recovery) || m.recovery < 0 ||
       !Number.isSafeInteger(m.zoom) || m.zoom <= 0) return false;
   for (const key of ["home", "back", "forward", "max", "full", "reopen"]) {
     if (typeof m[key] !== "boolean") return false;
   }
-  const tab = state.tabs[tabIndex(m.active)];
-  return tab?.id === m.active && !tab.sleeping && m.home === (tab.url === "");
+  let active = state.tabs[tabIndex(m.active)];
+  if (m.kind === "tabUpdated") {
+    const {index, tab} = m;
+    if (m.revision !== state.revision + 1 || m.active !== state.active ||
+        !Number.isSafeInteger(index) || index < 0 || index >= state.tabs.length ||
+        !Number.isSafeInteger(tab?.id) || tab.id <= 0 || tab.id !== state.tabs[index].id ||
+        typeof tab.pinned !== "boolean" || tab.pinned !== state.tabs[index].pinned ||
+        typeof tab.url !== "string" || typeof tab.title !== "string" || typeof tab.icon !== "string" ||
+        typeof tab.busy !== "boolean" || typeof tab.sleeping !== "boolean" || typeof tab.mute !== "boolean") return false;
+    if (tab.id === m.active) active = tab;
+  } else if (m.revision !== state.revision || "tab" in m || "index" in m) return false;
+  return active?.id === m.active && !active.sleeping && m.home === (active.url === "");
 }
 function receive(m) {
+  const selection = m.kind === "selection", update = m.kind === "tabUpdated";
+  if ((selection || update) && !validCompactState(m)) return send("syncTabs");
   if (m.kind === "recentTabs") return receiveRecentTabs(m);
-  if (panel === "recentTabs" && ["state", "selection", "library", "historyUpdated", "historyPush"].includes(m.kind))
+  if (panel === "recentTabs" && (selection || update || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
@@ -2722,14 +2738,28 @@ function receive(m) {
     el.textContent = tr("Added {added}, skipped {skipped}, already saved {duplicate}. Check your entries and delete the CSV.", r);
     bounds();
   }
-  if (m.kind === "state" || m.kind === "selection") {
-    const selection = m.kind === "selection";
-    if (selection && !validSelection(m)) return send("syncTabs");
-    if (panel === "find" && (m.active !== findTab || m.home ||
-        (!selection && m.tabs.some(t => t.id === findTab && t.busy && !current().busy)))) hide();
+  if (m.kind === "state" || selection || update) {
+    const old = update && state.tabs[m.index];
+    const urlChanged = update && old.url !== m.tab.url;
+    // A title or icon change alone needs neither an address rewrite nor a bookmark lookup.
+    const toolbar = !update || m.max !== state.max || m.back !== state.back || m.forward !== state.forward ||
+      (m.tab.id === m.active && (urlChanged || m.tab.busy !== old.busy));
+    if (panel === "find") {
+      const loading = update ? m.tab.id === findTab && m.tab.busy :
+        !selection && m.tabs.some(t => t.id === findTab && t.busy);
+      if (m.active !== findTab || m.home || (loading && !current().busy)) hide();
+    }
     if (panel === "suggest" && m.active !== state.active) hide();
-    if (selection) {
-      state = { ...m, kind: "state", tabs: state.tabs };
+    if (selection || update) {
+      const {index, tab, ...next} = m;
+      next.kind = "state";
+      next.tabs = state.tabs;
+      if (update) {
+        // Keep a dragged strip frozen even if scrolling renders more rows.
+        if (dragging && strip?.tabs === next.tabs) strip.tabs = next.tabs.slice();
+        next.tabs[index] = tab;
+      }
+      state = next;
     } else {
       state = m;
       hasState = true;
@@ -2739,13 +2769,14 @@ function receive(m) {
         for (let i = 0; i < m.tabs.length; i++) tabPositions.set(m.tabs[i].id, i);
       }
     }
-    if (!selection && (markedTabs.size || markAnchor != null)) reconcileMarks();
-    if (panel === "confirmMarked" && !$("#confirmMarked").isCurrent()) {
+    if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
+    if (panel === "confirmMarked" && (!update || (urlChanged && markedTabs.has(m.tab.id))) &&
+        !$("#confirmMarked").isCurrent()) {
       hide();
       notify(tr("Open tabs changed. Try again."));
     }
     if (panel === "recovery" && !state.recovery) hide();
-    refresh(selection);
+    refresh(selection, update ? m : null, toolbar);
     if (scopeView) refreshSuggestions("state");
   }
   if (m.kind === "historyPush" || m.kind === "historyUpdated") {

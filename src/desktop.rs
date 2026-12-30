@@ -511,7 +511,9 @@ impl App {
                 }
             }
         }
-        self.sync();
+        // The queue resolves the ID at dispatch time. This callback updates
+        // only that existing slot and cannot select, add or reorder a tab.
+        self.sync_with(SyncMode::Update(i));
     }
     fn command(&mut self, m: Value) {
         let cmd = m["cmd"].as_str().unwrap_or("");
@@ -1329,7 +1331,9 @@ mod tests {
         ] {
             let sent = messages(|| app.command(cmd));
             assert!(sent.iter().any(|m| m["kind"] == "state"));
-            assert!(!sent.iter().any(|m| m["kind"] == "selection"));
+            assert!(!sent
+                .iter()
+                .any(|m| m["kind"] == "selection" || m["kind"] == "tabUpdated"));
         }
     }
 
@@ -1408,6 +1412,50 @@ mod tests {
     }
 
     #[test]
+    fn background_page_updates_use_the_current_slot_only_after_startup() {
+        let mut app = background_tabs();
+        let update = |app: &mut App, id| {
+            messages(|| {
+                app.page(
+                    id,
+                    "https://example.org/new".into(),
+                    "Loading".into(),
+                    true,
+                    false,
+                    false,
+                    false,
+                )
+            })
+        };
+        app.sync();
+        let early = update(&mut app, 5);
+        assert_eq!(early[0]["kind"], "state");
+        assert_eq!(early[0]["revision"], 2);
+        app.ready = true;
+        let moved = messages(|| app.command(json!({"cmd":"moveRight","id":2})));
+        assert_eq!(moved[0]["kind"], "state");
+        assert_eq!(moved[0]["tabs"][2]["id"], 2);
+        let change = update(&mut app, 2);
+        assert_eq!(change.len(), 1);
+        assert_eq!(change[0]["kind"], "tabUpdated");
+        assert_eq!(change[0]["revision"], 4);
+        assert_eq!(change[0]["index"], 2);
+        assert_eq!(change[0]["active"], 3);
+        assert_eq!(change[0]["forward"], true);
+        assert_eq!(change[0]["tab"]["id"], 2);
+        assert_eq!(change[0]["tab"]["busy"], true);
+        let snapshot = messages(|| app.command(json!({"cmd":"syncTabs"})));
+        assert_eq!(snapshot[0]["revision"], 5);
+        assert_eq!(snapshot[0]["tabs"][2], change[0]["tab"]);
+
+        app.command(json!({"cmd":"close","id":2}));
+        app.command(json!({"cmd":"unloadTab","id":4,"url":"https://example.org/0"}));
+        assert!(!app.tabs[app.index(4).unwrap()].loaded);
+        assert!(update(&mut app, 2).is_empty());
+        assert!(update(&mut app, 4).is_empty());
+    }
+
+    #[test]
     fn queued_page_updates_and_mutations_replace_the_selection_base() {
         let dir = crate::profile::tests::Temp::new();
         let mut app = background_tabs();
@@ -1439,7 +1487,7 @@ mod tests {
         assert_eq!(updates.len(), 5);
         for (message, (kind, revision)) in updates.iter().zip([
             ("selection", 1),
-            ("state", 2),
+            ("tabUpdated", 2),
             ("selection", 2),
             ("state", 3),
             ("selection", 3),
@@ -1447,7 +1495,11 @@ mod tests {
             assert_eq!(message["kind"], kind);
             assert_eq!(message["revision"], revision);
         }
-        assert_eq!(updates[1]["tabs"][1]["title"], "Updated");
+        assert_eq!(updates[1]["index"], 1);
+        assert_eq!(updates[1]["tab"]["id"], 2);
+        assert_eq!(updates[1]["tab"]["title"], "Updated");
+        assert_eq!(updates[1]["forward"], false);
+        assert!(updates[1].get("tabs").is_none());
         assert_eq!(updates[3]["tabs"][1]["mute"], false);
         assert_eq!(updates[4]["forward"], false);
         let saved = Snapshot::load(&dir.0, Startup::Continue, None)

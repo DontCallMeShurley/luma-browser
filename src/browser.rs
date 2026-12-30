@@ -138,6 +138,26 @@ mod tab_tests {
     }
 
     #[test]
+    fn opening_an_address_uses_the_cold_selection_path_without_an_intermediate_home() {
+        use crate::tab_state::Describe;
+        let home = Tab::opening(3, None).unwrap();
+        assert!(home.home && !home.suspended());
+        let mut page = Tab::opening(4, Some("https://EXAMPLE.org".into())).unwrap();
+        assert!(page.suspended());
+        assert_eq!(page.describe().url, "https://example.org/");
+        assert_eq!(page.describe().title, "https://example.org/");
+        page.busy = true;
+        assert!(!page.suspended() && page.describe().busy);
+        for url in [
+            "file:///local",
+            "about:blank",
+            "https://name:pw@example.org/",
+        ] {
+            assert!(Tab::opening(5, Some(url.into())).is_none());
+        }
+    }
+
+    #[test]
     fn only_a_failed_mute_restore_changes_the_row() {
         let mut tab = super::Tab::new(1);
         assert!(!tab.restore_mute(|| panic!("Unexpected native mute request")));
@@ -180,6 +200,14 @@ impl Tab {
             zoom: 1.,
             resume_zoom: None,
         }
+    }
+    fn opening(id: u64, address: Option<String>) -> Option<Self> {
+        let mut tab = Self::new(id);
+        if let Some(url) = address {
+            tab.url = safe_url(&url)?;
+            tab.home = false;
+        }
+        Some(tab)
     }
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
@@ -523,10 +551,13 @@ impl Browser {
             return;
         }
         let t = self.active();
-        let _ = SetWindowTextW(
-            self.frame.hwnd,
-            &HSTRING::from(format!("{} — Luma", t.name())),
-        );
+        if !matches!(mode, SyncMode::Update(i) if self.tabs.get(i).is_some_and(|tab| tab.id != self.active))
+        {
+            let _ = SetWindowTextW(
+                self.frame.hwnd,
+                &HSTRING::from(format!("{} — Luma", t.name())),
+            );
+        }
         self.tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
             active: self.active,
@@ -547,14 +578,14 @@ impl Browser {
             if self.db.show_bar { 120 } else { 88 },
         );
         if let Some(v) = &self.ui {
-            let _ = v.ctl.SetBounds(bar);
+            v.set_bounds(bar);
             v.set_visible(!self.frame.full());
         }
         for tab in &self.tabs {
             if let Some(v) = &tab.view {
                 let visible = tab.id == self.active && !tab.home;
                 if visible {
-                    let _ = v.ctl.SetBounds(web);
+                    v.set_bounds(web);
                 }
                 v.set_visible(visible);
             }
@@ -610,13 +641,15 @@ impl Browser {
         self.open_at(self.tabs.len(), url)
     }
     unsafe fn open_at(&mut self, index: usize, url: Option<String>) -> Outcome<()> {
-        self.seq += 1;
-        let id = self.seq;
-        self.tabs.insert(index, Tab::new(id));
-        self.choose(id, url.is_none());
-        if let Some(s) = url {
-            self.navigate(s)?
-        }
+        let id = self.seq + 1;
+        let Some(tab) = Tab::opening(id, url) else {
+            return Ok(());
+        };
+        self.seq = id;
+        self.tabs.insert(index, tab);
+        // choose starts a controller for the new address. Publish the tab
+        // once with its real URL so the shell never renders a temporary Home.
+        self.choose(id, true);
         Ok(())
     }
     unsafe fn navigate(&mut self, url: String) -> Outcome<()> {
@@ -876,8 +909,11 @@ impl Browser {
                 use windows::Win32::Graphics::Gdi::*;
                 let region = CreateRectRgn(0, 0, 0, 0);
                 GetWindowRgn(self.frame.bar, region);
-                let ok =
-                    PtInRegion(region, 40, 24).as_bool() && !PtInRegion(region, 40, 250).as_bool();
+                let [x, y] =
+                    serde_json::from_value::<[i32; 2]>(m["point"].clone()).unwrap_or([40, 250]);
+                let covered = m["covered"] == true;
+                let ok = PtInRegion(region, 40, 24).as_bool()
+                    && PtInRegion(region, x, y).as_bool() == covered;
                 let _ = DeleteObject(region.into());
                 self.tell(json!({"kind":"region","ok":ok}));
             }
@@ -1472,7 +1508,7 @@ impl Browser {
                 });
                 self.tabs[i].view = Some(v);
                 if mute_changed {
-                    self.sync();
+                    self.sync_with(SyncMode::Update(i));
                 }
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
@@ -1519,7 +1555,7 @@ impl Browser {
                                 }
                                 match visits.begin(origin, &t.url)? {
                                     None => {
-                                        self.sync();
+                                        self.sync_with(SyncMode::Update(i));
                                         return Ok(false);
                                     }
                                     Some(step) => {
@@ -1531,7 +1567,7 @@ impl Browser {
                                 None
                             } else {
                                 let running = t.url != format!("{origin}finish");
-                                self.sync();
+                                self.sync_with(SyncMode::Update(i));
                                 return Ok(running);
                             }
                         } else {
@@ -1549,7 +1585,7 @@ impl Browser {
                         let recorded = self.db.visit(t.link());
                         // Publish the completed row and restored zoom together,
                         // before synchronous profile I/O can delay the toolbar.
-                        self.sync();
+                        self.sync_with(SyncMode::Update(i));
                         let saved = recorded && self.save_visit();
                         if let Some((step, url, history_urls)) = visit {
                             if !saved {
@@ -1566,7 +1602,7 @@ impl Browser {
                         }
                         return Ok(true);
                     }
-                    self.sync()
+                    self.sync_with(SyncMode::Update(i))
                 }
             }
             Event::FocusPage(id) if id == self.active && !self.find.on_tab(id) => {
@@ -1593,8 +1629,10 @@ impl Browser {
             }
             Event::IconData(id, data) => {
                 if let Some(i) = self.index(id) {
-                    self.tabs[i].icon = data;
-                    self.sync()
+                    if self.tabs[i].icon != data {
+                        self.tabs[i].icon = data;
+                        self.sync_with(SyncMode::Update(i))
+                    }
                 }
             }
             _ => (),

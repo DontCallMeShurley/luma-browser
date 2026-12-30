@@ -151,6 +151,8 @@ jobs:
         run: python -B bench/tab_switch.py --pairs 6 --output tab-switch.json
       - name: Compare 24 warm switches with 64 and 5,000 tabs
         run: python -B bench/selection.py --pairs 6 --output selection.json
+      - name: Compare active and background tab updates with 0.24.0
+        run: python -B bench/tab_updates.py --pairs 6 --output tab-updates.json
       - name: Compare history updates with 0.9.0
         run: python -B bench/history_delta.py --pairs 6 --output history-updates.json
       - name: Compare incremental history with 0.22.0
@@ -166,6 +168,7 @@ jobs:
             history-updates.json
             history-push.json
             tab-switch.json
+            tab-updates.json
             selection.json
             large-tabs.json
             first-layout.json

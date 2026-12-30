@@ -7,11 +7,24 @@ use windows::Win32::UI::{HiDpi::*, Input::KeyboardAndMouse::ReleaseCapture};
 fn normal_style() -> WINDOW_STYLE {
     WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_CLIPCHILDREN
 }
+/// The bar and content windows belong to the frame, not an individual tab.
+/// Keep region and geometry inputs together so a page switch can reuse both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Layout {
+    width: i32,
+    height: i32,
+    dpi: i64,
+    page_top: i32,
+    home: bool,
+    overlay: Option<[i32; 4]>,
+}
+
 pub struct Frame {
     pub hwnd: HWND,
     pub bar: HWND,
     pub content: HWND,
     restore: Option<WINDOWPLACEMENT>,
+    applied: Cell<Option<Layout>>,
 }
 unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
@@ -159,6 +172,7 @@ impl Frame {
             content,
             bar,
             restore: None,
+            applied: Cell::new(None),
         })
     }
     pub unsafe fn single_titlebar(&self) -> bool {
@@ -252,10 +266,32 @@ impl Frame {
         let dpi = GetDpiForWindow(self.hwnd).max(96) as i64;
         let px = |n: i32| ((n as i64 * dpi + 48) / 96) as i32;
         let mut r = RECT::default();
-        let _ = GetClientRect(self.hwnd, &mut r);
+        let measured = GetClientRect(self.hwnd, &mut r).is_ok();
         let (w, h) = (r.right.max(1), r.bottom.max(1));
         let y = if self.full() { 0 } else { px(top) };
-        let _ = SetWindowPos(
+        let key = Layout {
+            width: w,
+            height: h,
+            dpi,
+            page_top: y,
+            home: home && !self.full(),
+            overlay: if home || self.full() { None } else { overlay },
+        };
+        let bar = RECT {
+            left: 0,
+            top: 0,
+            right: w,
+            bottom: h,
+        };
+        let web = RECT {
+            bottom: (h - y).max(1),
+            ..bar
+        };
+        if measured && self.applied.get() == Some(key) {
+            return (bar, web);
+        }
+        self.applied.set(None);
+        let content_ok = SetWindowPos(
             self.content,
             None,
             0,
@@ -263,34 +299,27 @@ impl Frame {
             w,
             (h - y).max(1),
             SWP_NOZORDER | SWP_NOACTIVATE,
-        );
-        let _ = SetWindowPos(self.bar, Some(HWND_TOP), 0, 0, w, h, SWP_NOACTIVATE);
-        let full = home && !self.full();
-        let region = CreateRectRgn(0, 0, w, if full { h } else { y });
-        if !full && !self.full() {
-            if let Some([x1, y1, x2, y2]) = overlay {
-                let halo =
-                    CreateRoundRectRgn(px(x1), px(y1), px(x2) + 1, px(y2) + 1, px(22), px(22));
-                CombineRgn(Some(region), Some(region), Some(halo), RGN_OR);
+        )
+        .is_ok();
+        let bar_ok = SetWindowPos(self.bar, Some(HWND_TOP), 0, 0, w, h, SWP_NOACTIVATE).is_ok();
+        let region = CreateRectRgn(0, 0, w, if key.home { h } else { y });
+        if region.0.is_null() {
+            return (bar, web);
+        }
+        let mut overlay_ok = true;
+        if let Some([x1, y1, x2, y2]) = key.overlay {
+            let halo = CreateRoundRectRgn(px(x1), px(y1), px(x2) + 1, px(y2) + 1, px(22), px(22));
+            overlay_ok = !halo.0.is_null();
+            if overlay_ok {
+                overlay_ok = CombineRgn(Some(region), Some(region), Some(halo), RGN_OR).0 != 0;
                 let _ = DeleteObject(halo.into());
             }
         }
         if SetWindowRgn(self.bar, Some(region), true) == 0 {
             let _ = DeleteObject(region.into());
+        } else if measured && content_ok && bar_ok && overlay_ok {
+            self.applied.set(Some(key));
         }
-        (
-            RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: h,
-            },
-            RECT {
-                left: 0,
-                top: 0,
-                right: w,
-                bottom: (h - y).max(1),
-            },
-        )
+        (bar, web)
     }
 }

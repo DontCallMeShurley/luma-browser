@@ -5,7 +5,7 @@
   const report = stage => send("benchmarkMemory", { stage });
   bridge.addEventListener("message", ({data}) => {
     if (data.kind === "benchmarkShell") origin = data.url;
-    else if (data.kind !== "state") return;
+    else if (data.kind !== "state" && data.kind !== "tabUpdated") return;
     if (!origin || current().busy || state.home) return;
     const tabs = state.tabs, title = current().title;
     try {
