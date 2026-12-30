@@ -1,15 +1,11 @@
 # Luma roadmap
 
-## Available in 0.3.1
+## Available in 0.4.0
 
 - Tabs, bookmark folders, history, site zoom, themes and new tab shortcuts.
 - A separate local profile with an optional password import from a user-selected CSV.
 - Atomic library updates and a single writer per profile. Recovery restores bookmarks and preferences without copying the browsing history.
-
-## In development · 0.4.0
-
-- [x] Add opt-in tab recovery. After a crash, ask before loading pages. On a normal restart, optionally reopen the active page and defer background tabs until selected.
-- [x] Limit the snapshot to 64 eligible addresses. Skip queries, fragments and common sign-in paths. Verify clean exits, interrupted sessions and history deletion with an isolated test profile.
+- Optional recovery for up to 64 eligible HTTPS tabs. After an interruption, Luma asks before opening pages. On a normal restart, it can open the active page and load other tabs on demand.
 
 ## Next
 
