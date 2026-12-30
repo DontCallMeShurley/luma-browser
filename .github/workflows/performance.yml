@@ -27,6 +27,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Benchmark tests failed" }
           python -B bench/test_launch_pair.py
           if ($LASTEXITCODE) { throw "Paired launch tests failed" }
+          python -B bench/test_navigation_pair.py
+          if ($LASTEXITCODE) { throw "Paired navigation tests failed" }
           python -B bench/test_traversal.py
           if ($LASTEXITCODE) { throw "History traversal harness tests failed" }
           python -B bench/test_memory.py
@@ -68,16 +70,18 @@ jobs:
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
-      - name: Compare relaunch with the published 0.19.0 executable
+      - name: Compare relaunch and navigation with the published 0.21.0 executable
         shell: pwsh
         run: |
-          $baseline = Join-Path $env:RUNNER_TEMP 'Luma-0.19.0.exe'
-          Invoke-WebRequest -Uri 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.19.0/Luma.exe' -OutFile $baseline
-          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne '3AE00249117E9D9421280903C91F28994CBFDAF6E1FC754C491EDCFB88D5D6E3') {
-            throw 'Unexpected 0.19.0 executable'
+          $baseline = Join-Path $env:RUNNER_TEMP 'Luma-0.21.0.exe'
+          Invoke-WebRequest -Uri 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.21.0/Luma.exe' -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne 'DF8619F0568E39FAFE3BDB9C0C5F55A0A5A5BDB71C65094135D19F85E3495BA3') {
+            throw 'Unexpected 0.21.0 executable'
           }
           python -B bench/launch_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 12 --output launch-pair.json
           if ($LASTEXITCODE) { throw 'Paired launch failed' }
+          python -B bench/navigation_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 6 --output navigation-pair.json
+          if ($LASTEXITCODE) { throw 'Paired navigation failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -93,6 +97,7 @@ jobs:
             memory.json
             traversal.json
             launch-pair.json
+            navigation-pair.json
             backup.json
             tab-state.json
 
@@ -116,6 +121,7 @@ jobs:
       - name: Check tab controls, bookmark editing, downloads and history filters
         run: |
           python -B bench/tabs.py
+          python -B bench/marked_tabs.py
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
@@ -134,6 +140,8 @@ jobs:
         run: python -B bench/omnibox.py --pairs 6 --output omnibox.json
       - name: Check folder actions and compare the popup with 0.11.0
         run: python -B bench/bookmark_folder.py --pairs 6 --output folder-list.json
+      - name: Compare reaching the last of 5,000 bookmarks with 0.21.0
+        run: python -B bench/folder_jump.py --pairs 6 --output folder-jump.json
       - name: Compare a 1,000-tab strip with 0.12.0
         run: python -B bench/large_tabs.py --pairs 6 --output large-tabs.json
       - name: Compare tab switching with 0.10.0
@@ -159,3 +167,4 @@ jobs:
             history-list.json
             omnibox.json
             folder-list.json
+            folder-jump.json

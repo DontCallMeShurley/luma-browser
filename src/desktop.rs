@@ -766,12 +766,8 @@ impl App {
                 }
                 return self.select(first);
             }
-            "saveBookmark" | "saveAllBookmarks" | "renameFolder" => {
-                let tabs = self
-                    .tabs
-                    .iter()
-                    .filter(|t| !t.home && !t.url.is_empty())
-                    .map(Tab::link);
+            "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
+                let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);
                 match crate::profile::change_bookmarks(
                     &self.dir,
                     &mut self.db,
@@ -1837,6 +1833,56 @@ mod tests {
         app.command(json!({"cmd":"select","id":5}));
         assert!(app.current().loaded);
         assert_eq!(app.tabs.iter().filter(|t| t.loaded).count(), 2);
+    }
+
+    #[test]
+    fn bookmark_marked_keeps_pins_and_sleepers_and_rejects_stale_or_hidden_pages() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = background_tabs();
+        app.dir = d.0.clone();
+        app.tabs[3].home = true; // The previous URL is still stored behind Home.
+        app.tabs[4].loaded = false;
+        let before = order(&app);
+        let m = json!({"cmd":"saveMarkedBookmarks","folder":"Reading","targets":[
+            {"id":1,"url":app.tabs[0].url}, {"id":5,"url":app.tabs[4].url}
+        ]});
+        let mut stale = m.clone();
+        stale["targets"][1] = json!({"id":4,"url":app.tabs[3].url});
+        let rejected = messages(|| app.command(stale));
+        assert_eq!(
+            rejected[0],
+            json!({"kind":"bookmarkResult","ok":false,
+            "error":tr("Open tabs changed. Try again.")})
+        );
+        assert!(!d.0.join("library.json").exists());
+
+        app.dir = d.0.join("missing");
+        let failed = messages(|| app.command(m.clone()));
+        assert_eq!(
+            failed[0],
+            json!({"kind":"bookmarkResult","ok":false,
+            "error":tr("Could not save bookmarks. Check the profile folder.")})
+        );
+        assert!(app.db.stars.is_empty());
+        assert_eq!(app.revision.get(), 0);
+
+        app.dir = d.0.clone();
+        let saved = messages(|| app.command(m));
+        assert_eq!(saved[0]["kind"], "library");
+        assert_eq!(
+            saved[1],
+            json!({"kind":"bookmarkResult","ok":true,"count":2,"backup":true})
+        );
+        let db = crate::profile::open(&d.0).unwrap().library;
+        assert_eq!(db.stars.len(), 2);
+        assert_eq!(db.stars[0].title, "Page 1");
+        assert_eq!(db.stars[1].title, "Page 5");
+        assert_eq!(db.stars[0].url, db.stars[1].url);
+        assert!(db.stars.iter().all(|link| link.folders == ["Reading"]));
+        assert!(db.history.is_empty());
+        assert_eq!(order(&app), before);
+        assert_eq!(app.active, 3);
+        assert!(!app.tabs[4].loaded);
     }
 
     #[test]

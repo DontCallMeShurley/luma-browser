@@ -84,6 +84,10 @@ const ico = {
   print: "M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1",
   back: "M20 12H4m7-7-7 7 7 7",
   forward: "M4 12h16m-7-7 7 7-7 7",
+  firstPage: "M5 5v14m13-14-7 7 7 7",
+  prevPage: "M15 5l-7 7 7 7",
+  nextPage: "M9 5l7 7-7 7",
+  lastPage: "M19 5v14M6 5l7 7-7 7",
   plus: "M12 4v16M4 12h16",
   min: "M5 12h14",
   max: "M5 5h14v14H5z",
@@ -315,12 +319,13 @@ window.addEventListener("resize", fitBar);
 function barPopup(at, folder, revision = libraryRevision) {
   // Keep the entries and revision that were visible when the popup opened.
   const items = folder ? folder.children : barItems;
-  let cursor = folder ? 0 : barLimit;
+  const paged = folder && items.length > bookmarkBatch;
+  let visible = items, start = folder ? 0 : barLimit, cursor = start;
+  const labelOf = l => l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
   function batch() {
-    const html = [], end = Math.min(cursor + bookmarkBatch, items.length);
+    const html = [], end = Math.min(cursor + bookmarkBatch, visible.length);
     for (; cursor < end; cursor++) {
-      const l = items[cursor];
-      const label = l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
+      const l = visible[cursor], label = labelOf(l);
       const target = l.children ? `data-folder="${cursor}"` : `data-go="${esc(l.url)}"`;
       html.push(`<button class="row" title="${esc(label)}" ${target}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`);
     }
@@ -329,7 +334,15 @@ function barPopup(at, folder, revision = libraryRevision) {
   const open = folder?.title.trim() ?
     `<button class="row" id="openFolder" aria-haspopup="dialog">${icon("tabs")}<span>${esc(tr("Open all"))}</span>${items.length}</button>` +
     `<button class="row" id="renameFolder" aria-haspopup="dialog">${icon("edit")}<span>${esc(tr("Rename folder"))}</span></button><hr>` : "";
-  show("folder", open + `<div id="folderRows">${batch()}</div>` +
+  const control = (id, pic, label) =>
+    `<button class="icon" id="${id}Folder" title="${esc(tr(label))}" aria-label="${esc(tr(label))}" aria-controls="folderRows">${icon(pic)}</button>`;
+  const search = esc(tr("Search this folder"));
+  const tools = paged ? `<div id="folderActions">${open}</div>` +
+    `<input class="input" id="filterFolder" placeholder="${search}" aria-label="${search}" aria-controls="folderRows">` +
+    '<div id="folderPages">' + control("first", "firstPage", "First page") +
+    control("prev", "prevPage", "Previous page") + '<span id="folderRange" role="status"></span>' +
+    control("next", "nextPage", "Next page") + control("last", "lastPage", "Last page") + '</div>' : open;
+  show("folder", tools + `<div id="folderRows">${batch()}</div>` +
     `<button class="moreBookmarks" id="moreFolder" ${cursor === items.length ? "hidden" : ""}>${esc(tr("Show more bookmarks"))}</button>`,
     { left: at, top: 119, width: 328 });
   const rows = $("#folderRows"), more = $("#moreFolder");
@@ -342,14 +355,80 @@ function barPopup(at, folder, revision = libraryRevision) {
     const child = e.target.closest("[data-folder]");
     if (child) barPopup(child.getBoundingClientRect().left, items[+child.dataset.folder], revision);
   };
+  function updatePage() {
+    more.hidden = cursor === visible.length;
+    if (!paged) return;
+    $("#firstFolder").disabled = $("#prevFolder").disabled = start === 0;
+    $("#lastFolder").disabled = $("#nextFolder").disabled = more.hidden;
+    $("#folderRange").textContent = visible.length
+      ? tr("{first}–{last} of {total}", {first:start + 1, last:cursor, total:visible.length})
+      : tr("No matches");
+  }
   more.onclick = () => {
     const previous = rows.lastElementChild;
     rows.insertAdjacentHTML("beforeend", batch());
-    more.hidden = cursor === items.length;
+    updatePage();
     previous?.nextElementSibling?.focus();
     bounds();
   };
-  ($("#openFolder") || rows.firstElementChild)?.focus({ preventScroll: true });
+  if (paged) {
+    const field = $("#filterFolder");
+    const lastPage = () => Math.max(0, Math.floor((visible.length - 1) / bookmarkBatch) * bookmarkBatch);
+    function page(at, focus = true) {
+      start = cursor = at;
+      rows.innerHTML = batch();
+      updatePage();
+      pop.scrollTop = 0;
+      if (focus) rows.firstElementChild?.focus({preventScroll:true});
+      bounds();
+    }
+    $("#firstFolder").onclick = () => page(0);
+    $("#prevFolder").onclick = () => page(Math.max(0, start - bookmarkBatch));
+    $("#nextFolder").onclick = () => page(cursor);
+    $("#lastFolder").onclick = () => page(lastPage());
+    let keys;
+    field.oninput = () => {
+      const q = field.value.trim().toLowerCase();
+      // Build the folder index on first search. Never broaden a filtered Open all.
+      if (q && !keys) keys = items.map(l => (labelOf(l) + " " + l.url).toLowerCase());
+      visible = q ? items.filter((_, i) => keys[i].includes(q)) : items;
+      $("#folderActions").hidden = !!q;
+      page(0, false);
+    };
+    rows.onkeydown = e => {
+      if (e.isComposing || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey) return;
+      const row = e.target.closest("[data-go]");
+      if (!row) return;
+      const backwards = e.key === "ArrowUp";
+      if (e.key === "Home" || e.key === "End") {
+        e.preventDefault();
+        const end = e.key === "End";
+        page(end ? lastPage() : 0, false);
+        (end ? rows.lastElementChild : rows.firstElementChild)?.focus();
+      } else if (backwards || e.key === "ArrowDown") {
+        e.preventDefault();
+        const next = backwards ? row.previousElementSibling : row.nextElementSibling;
+        if (next) next.focus();
+        else if (backwards && !start) field.focus();
+        else if (backwards) {
+          page(Math.max(0, start - bookmarkBatch), false);
+          rows.lastElementChild?.focus();
+        } else if (cursor < visible.length) page(cursor);
+      }
+    };
+    field.onkeydown = e => {
+      if (e.isComposing) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        rows.firstElementChild?.click();
+      } else if (e.key === "ArrowDown") {
+        e.preventDefault();
+        rows.firstElementChild?.focus();
+      }
+    };
+    updatePage();
+  }
+  ($("#filterFolder") || $("#openFolder") || rows.firstElementChild)?.focus({ preventScroll: true });
 }
 document.addEventListener("click", (e) => {
   const el = e.target.closest("#barlinks [data-folder],#overflow");
@@ -1196,13 +1275,24 @@ function confirmFolder(folder, count, revision) {
     send("openFolder", payload);
   };
 }
-function bookmarkForm(all, index) {
-  const original = index == null ? null : db.stars[index];
-  if (index != null && !original) return;
-  const urls = all ? state.tabs.map(tab => tab.url).filter(Boolean) : [];
-  if (all && !urls.length) return notify(tr("No open pages to bookmark"));
-  const folders = all ? [] : bookmarkFolders();
-  const title = tr(all ? "Bookmark all tabs" : original ? "Edit bookmark" : "Add bookmark");
+function markedPage(tab) {
+  return markedTabs.has(tab.id) && /^https?:\/\//i.test(tab.url);
+}
+function markedPages() {
+  return state.tabs.filter(markedPage).map(({id, url}) => ({id, url}));
+}
+function bookmarkForm(cmd, index) {
+  const marked = cmd === "bookmarkMarked";
+  const batch = marked || cmd === "bookmarkAll";
+  const original = cmd === "editBookmark" ? db.stars[index] : null;
+  if (cmd === "editBookmark" && !original) return;
+  const targets = marked ? markedPages() : null;
+  const urls = cmd === "bookmarkAll" ? state.tabs.map(tab => tab.url).filter(Boolean) : [];
+  const count = marked ? targets.length : urls.length;
+  if (batch && !count) return notify(tr("No open pages to bookmark"));
+  const folders = batch ? [] : bookmarkFolders();
+  const title = tr(marked ? "Bookmark marked tabs" : batch ? "Bookmark all tabs" :
+    original ? "Edit bookmark" : "Add bookmark");
   const option = (value, text) => `<option value="${value}">${esc(text)}</option>`;
   const options = [
     original ? option("keep", pathOf(original)) : "",
@@ -1212,12 +1302,12 @@ function bookmarkForm(all, index) {
   ].join("");
   const input = (id, label, value = "") =>
     `<label for="${id}">${esc(tr(label))}</label><input id="${id}" class="input" value="${esc(value)}" autocomplete="off">`;
-  const fields = all ? `<p>${esc(tr("Open pages to save: {count}", {count: urls.length}))}</p>` :
+  const fields = batch ? `<p>${esc(tr("Open pages to save: {count}", {count}))}</p>` :
     input("bookmarkTitle", "Name", original?.title || "") +
     input("bookmarkUrl", "URL", original?.url || "") +
     `<label for="bookmarkFolder">${esc(tr("Folder"))}</label><select id="bookmarkFolder">${options}</select>`;
   show("bookmarkEditor", heading(title) +
-    `<form id="bookmarkForm">${fields}<div id="folderFields" ${all ? "" : "hidden"}>` +
+    `<form id="bookmarkForm">${fields}<div id="folderFields" ${batch ? "" : "hidden"}>` +
     input("newFolder", "Folder name") +
     `</div><p role="alert" id="bookmarkError" hidden></p><div class="actions">` +
     `<button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
@@ -1231,7 +1321,14 @@ function bookmarkForm(all, index) {
   $("#bookmarkForm").onsubmit = event => {
     event.preventDefault();
     if (!save.isConnected || save.disabled) return;
-    if (all) return submitBookmarks("saveAllBookmarks", {folder: $("#newFolder").value, urls});
+    if (marked) {
+      const live = markedPages();
+      if (live.length !== targets.length ||
+          live.some((tab, i) => tab.id !== targets[i].id || tab.url !== targets[i].url))
+        return bookmarkError(tr("Open tabs changed. Try again."));
+      return submitBookmarks("saveMarkedBookmarks", {folder: $("#newFolder").value, targets});
+    }
+    if (batch) return submitBookmarks("saveAllBookmarks", {folder: $("#newFolder").value, urls});
     const fields = {title: $("#bookmarkTitle").value, url: $("#bookmarkUrl").value};
     if (original) Object.assign(fields, {index, original});
     const dest = picker.value;
@@ -1242,7 +1339,7 @@ function bookmarkForm(all, index) {
     } else if (dest !== "keep") fields.folder = folders[Number(dest)];
     submitBookmarks("saveBookmark", fields);
   };
-  const first = $(all ? "#newFolder" : "#bookmarkTitle");
+  const first = $(batch ? "#newFolder" : "#bookmarkTitle");
   first.focus();
   first.select();
 }
@@ -1253,7 +1350,7 @@ function bookmarkError(message) {
   if (panel === "renameFolder") $("#newFolder").focus();
   bounds();
 }
-// All three edits receive the same untagged reply. Keep one in flight and
+// Bookmark edits receive the same untagged reply. Keep one in flight and
 // associate it with the actual form, even if a new editor replaces that form.
 let pendingBookmark = null;
 function submitBookmarks(cmd, fields) {
@@ -1263,7 +1360,7 @@ function submitBookmarks(cmd, fields) {
     return bookmarkError(rename ? tr("This folder path is too long to rename") :
       tr("This bookmark request is too large"));
   const form = $("#bookmarkForm");
-  pendingBookmark = {form, rename};
+  pendingBookmark = {form, rename, marked:cmd === "saveMarkedBookmarks"};
   $("#bookmarkError").hidden = true;
   form.setAttribute("aria-busy", "true");
   for (const field of form.elements) field.disabled = true;
@@ -1271,7 +1368,7 @@ function submitBookmarks(cmd, fields) {
 }
 function bookmarkResult(m) {
   if (!pendingBookmark) return;
-  const {form, rename} = pendingBookmark;
+  const {form, rename, marked} = pendingBookmark;
   pendingBookmark = null;
   if (!form.isConnected) {
     if (!m.ok && !panel) notify(m.error);
@@ -1283,6 +1380,7 @@ function bookmarkResult(m) {
     for (const field of form.elements) field.disabled = false;
     return bookmarkError(m.error);
   }
+  if (marked) clearMarks();
   hide();
   notify(m.backup === false ? tr("Bookmarks saved. Could not update the backup.") :
     rename ? tr("Folder renamed") : tr("Bookmarks saved: {count}", { count: m.count || 1 }));
@@ -1773,10 +1871,11 @@ function action(cmd, id) {
       addr.focus();
       addr.select();
       break;
+    case "bookmarkMarked":
     case "bookmarkAll":
     case "addBookmark":
     case "editBookmark":
-      bookmarkForm(cmd === "bookmarkAll", id);
+      bookmarkForm(cmd, id);
       break;
     case "chooseFolder":
       chooseFolder();
@@ -2311,6 +2410,7 @@ function tabContext(el, left, top) {
   const marked = markedTabs.has(t.id);
   const items = marked
     ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
+      (state.tabs.some(markedPage) ? entry("star", tr("Bookmark marked tabs"), "bookmarkMarked") : "") +
       (state.tabs.some(tab => markedTabs.has(tab.id) && canUnload(tab))
         ? entry("sleep", tr("Unload marked tabs"), "unloadMarked") : "") +
       entry("cross", tr("Clear marks"), "clearMarks")
@@ -2365,7 +2465,8 @@ tablist.onkeydown = (e) => {
     e.preventDefault();
     e.stopPropagation();
     clearMarks();
-  } else if (el === e.target && (isMac ? e.metaKey : e.ctrlKey) && e.key === " " && !e.altKey) {
+  } else if (el === e.target && e.key === " " && !e.altKey && !e.metaKey &&
+             (e.shiftKey || (!isMac && e.ctrlKey))) {
     e.preventDefault();
     if (!e.repeat) markTab(+el.dataset.tab, false);
   } else if (el === e.target && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&

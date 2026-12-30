@@ -1,8 +1,10 @@
 //! Bookmark folders are paths on links. The bar also includes imports whose
 //! group is explicitly named "bookmark_bar".
 use crate::library::{safe_url, Link};
+use crate::tab_state::Summary;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::HashMap;
 
 const BAD_FOLDER: &str = "Enter a folder name of up to 80 characters";
 const DUPLICATE_FOLDER: &str = "That folder already exists";
@@ -14,19 +16,23 @@ const STALE_FOLDER: &str = "This folder no longer exists";
 const STALE_TABS: &str = "Open tabs changed. Try again.";
 
 /// Check exactly what was shown in the confirmation before filtering addresses
-/// or changing any bookmarks. Only "saveAllBookmarks" enumerates the tabs.
-pub fn apply(
+/// or changing any bookmarks. Only batch commands enumerate the tabs.
+pub fn apply<'a>(
     stars: &mut Vec<Link>,
     revision: u64,
     m: &Value,
-    tabs: impl IntoIterator<Item = Link>,
+    tabs: impl IntoIterator<Item = Summary<'a>>,
 ) -> Result<usize, &'static str> {
     match m["cmd"].as_str() {
         Some("saveBookmark") => save(stars, m).map(|()| 1),
         Some("renameFolder") => rename_folder(stars, revision, m),
         Some("saveAllBookmarks") => {
             let urls = m["urls"].as_array().ok_or(STALE_TABS)?;
-            let tabs: Vec<_> = tabs.into_iter().collect();
+            let tabs: Vec<_> = tabs
+                .into_iter()
+                .filter(|t| !t.url.is_empty())
+                .map(|t| Link::new(t.title, t.url))
+                .collect();
             if !urls
                 .iter()
                 .map(Value::as_str)
@@ -36,8 +42,56 @@ pub fn apply(
             }
             bookmark_all(stars, m["folder"].as_str().ok_or(BAD_FOLDER)?, tabs)
         }
+        Some("saveMarkedBookmarks") => {
+            let links = marked_tabs(&m["targets"], tabs)?;
+            bookmark_all(stars, m["folder"].as_str().ok_or(BAD_FOLDER)?, links)
+        }
         _ => Err(STALE_LINK),
     }
+}
+
+/// The shell owns the marks. Validate their relative order against the live
+/// tab strip, allowing unrelated tabs to move or navigate in the meantime.
+fn marked_tabs<'a>(
+    targets: &Value,
+    tabs: impl IntoIterator<Item = Summary<'a>>,
+) -> Result<Vec<Link>, &'static str> {
+    let targets = targets.as_array().ok_or(STALE_TABS)?;
+    if targets.is_empty() {
+        return Err(NO_PAGES);
+    }
+    let mut wanted = HashMap::with_capacity(targets.len());
+    for (position, target) in targets.iter().enumerate() {
+        let id = target["id"]
+            .as_u64()
+            .filter(|id| (1..=9_007_199_254_740_991).contains(id))
+            .ok_or(STALE_TABS)?;
+        let url = target["url"].as_str().ok_or(STALE_TABS)?;
+        if target.as_object().map(|t| t.len()) != Some(2)
+            || url.is_empty()
+            || wanted.insert(id, (position, url)).is_some()
+        {
+            return Err(STALE_TABS);
+        }
+    }
+    let mut links = Vec::with_capacity(targets.len());
+    for tab in tabs {
+        let Some(&(position, url)) = wanted.get(&tab.id) else {
+            continue;
+        };
+        if position != links.len() || tab.url != url {
+            return Err(STALE_TABS);
+        }
+        // Bookmark all skips unsupported URLs. A marked selection is exact.
+        if address(url).is_none() {
+            return Err(BAD_URL);
+        }
+        links.push(Link::new(tab.title, tab.url));
+    }
+    if links.len() != targets.len() {
+        return Err(STALE_TABS);
+    }
+    Ok(links)
 }
 
 fn folder_name(raw: &str) -> Result<&str, &'static str> {
@@ -286,6 +340,19 @@ mod tests {
     const A: &str = "https://example.org/a";
     const B: &str = "https://example.org/b";
 
+    fn tab<'a>(id: u64, title: &'a str, url: &'a str) -> Summary<'a> {
+        Summary {
+            id,
+            title,
+            url,
+            busy: false,
+            sleeping: false,
+            pinned: false,
+            mute: false,
+            icon: "",
+        }
+    }
+
     fn nested() -> Link {
         Link {
             url: A.into(),
@@ -461,10 +528,11 @@ mod tests {
             "urls":[A,"file:///local",B,A]
         });
         let tabs = [
-            Link::new("First", A),
-            Link::new("Invalid", "file:///local"),
-            Link::new("Second", B),
-            Link::new("Third", A),
+            tab(1, "First", A),
+            tab(2, "Home", ""),
+            tab(3, "Invalid", "file:///local"),
+            tab(4, "Second", B),
+            tab(5, "Third", A),
         ];
         assert_eq!(apply(&mut stars, 0, &m, tabs), Ok(3));
         assert_eq!(stars.len(), 4);
@@ -484,7 +552,7 @@ mod tests {
     fn changed_confirmation_never_saves_a_partial_list() {
         let mut stars = vec![nested()];
         let before = json!(stars);
-        let tabs = [Link::new("A", A), Link::new("B", B), Link::new("A2", A)];
+        let tabs = || [tab(1, "A", A), tab(2, "B", B), tab(3, "A2", A)];
         for urls in [
             json!([A, B]),
             json!([A, A, B]),
@@ -494,9 +562,78 @@ mod tests {
             Value::Null,
         ] {
             let m = json!({"cmd":"saveAllBookmarks","folder":"New","urls":urls});
-            assert_eq!(apply(&mut stars, 0, &m, tabs.clone()), Err(STALE_TABS));
+            assert_eq!(apply(&mut stars, 0, &m, tabs()), Err(STALE_TABS));
             assert_eq!(json!(stars), before);
         }
+    }
+
+    #[test]
+    fn marked_tabs_use_display_order_and_native_titles_without_url_deduplication() {
+        let mut stars = vec![nested()];
+        let tabs = [
+            tab(9, "First", A),
+            tab(4, "Skipped", B),
+            tab(1, "Home", ""),
+            tab(2, "Copy", A),
+        ];
+        let m = json!({"cmd":"saveMarkedBookmarks","folder":" Work ",
+            "targets":[{"id":9,"url":A},{"id":2,"url":A}]});
+        assert_eq!(apply(&mut stars, 0, &m, tabs), Ok(2));
+        assert_eq!(stars.len(), 3);
+        for (link, title) in stars.iter().zip(["First", "Copy"]) {
+            assert_eq!(link.title, title);
+            assert_eq!(link.url, A);
+            assert_eq!(link.folders, ["Work"]);
+        }
+        assert_eq!(json!(stars[2]), json!(nested()));
+    }
+
+    #[test]
+    fn stale_or_malformed_marked_tabs_never_save_a_subset() {
+        let tabs = || [tab(9, "First", A), tab(4, "Home", ""), tab(2, "Copy", A)];
+        let mut stars = vec![nested()];
+        let before = json!(stars);
+        let first = json!({"id":9,"url":A});
+        let last = json!({"id":2,"url":A});
+        let mut m = json!({"cmd":"saveMarkedBookmarks","folder":"Work","targets":[]});
+        assert_eq!(apply(&mut stars, 0, &m, tabs()), Err(NO_PAGES));
+        for targets in [
+            Value::Null,
+            json!([first, first]),
+            json!([last, first]),
+            json!([first, {"id":2,"url":B}]),
+            json!([first, {"id":3,"url":A}]),
+            json!([first, {"id":4,"url":""}]),
+            json!([first, {"id":4,"url":A}]),
+            json!([first, {"id":"2","url":A}]),
+            json!([first, {"id":2,"url":null}]),
+            json!([first, {"id":2,"url":A,"title":"Injected"}]),
+            json!([first, [2, A]]),
+        ] {
+            m["targets"] = targets;
+            assert_eq!(apply(&mut stars, 0, &m, tabs()), Err(STALE_TABS));
+            assert_eq!(json!(stars), before);
+        }
+        for id in [0, 1u64 << 53] {
+            m["targets"] = json!([{"id":id,"url":A}]);
+            assert_eq!(
+                apply(&mut stars, 0, &m, [tab(id, "Invalid", A)]),
+                Err(STALE_TABS)
+            );
+        }
+        for url in [
+            "file:///local",
+            "https://user:pass@example.org/",
+            "https://example.org/a\nb",
+        ] {
+            m["targets"] = json!([first, {"id":2,"url":url}]);
+            let unsafe_tabs = [tab(9, "First", A), tab(2, "Invalid", url)];
+            assert_eq!(apply(&mut stars, 0, &m, unsafe_tabs), Err(BAD_URL));
+        }
+        m["targets"] = json!([first, last]);
+        m["folder"] = json!(" reading ");
+        assert_eq!(apply(&mut stars, 0, &m, tabs()), Err(DUPLICATE_FOLDER));
+        assert_eq!(json!(stars), before);
     }
 
     #[test]

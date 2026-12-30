@@ -221,12 +221,12 @@ pub fn remove_matches(
 
 // If the primary file fails, keep both the previous library and the editor.
 // If only the backup fails, the edit is committed. Never ask to add it twice.
-pub fn change_bookmarks(
+pub fn change_bookmarks<'a>(
     dir: &Path,
     library: &mut Library,
     revision: u64,
     msg: &serde_json::Value,
-    tabs: impl IntoIterator<Item = crate::library::Link>,
+    tabs: impl IntoIterator<Item = crate::tab_state::Summary<'a>>,
 ) -> Result<(usize, bool), &'static str> {
     let mut edited = library.stars.clone();
     let count = crate::bookmarks::apply(&mut edited, revision, msg, tabs)?;

@@ -166,6 +166,105 @@ def exercise(page):
     expect(page.locator("#toast")).to_have_text("This folder path is too long to open")
     assert commands(page) == []
 
+    # Two complete pages and a single trailing entry expose misaligned last-page jumps.
+    entries = [
+        dict(title=f"Guide {i}" + (" even" if i % 2 == 0 else ""),
+             url=f"https://guides.invalid/{i}?route-id={i}&lang=en",
+             folders=[name, nested, "Archive"] if i in (3, 88, 160) else [name])
+        for i in range(161)
+    ]
+    entries[82]["title"] += ' Needle <i data-fake="1">Résumé</i>'
+    entries[160]["title"] += " Needle"
+    search = panel.locator("#filterFolder")
+    more = panel.locator("#moreFolder")
+    bulk = (panel.locator("#openFolder"), panel.locator("#renameFolder"))
+
+    def visible(expected):
+        expect(rows).to_have_count(len(expected))
+        assert rows.evaluate_all("rs => rs.map(r => r.dataset.go)") == [e["url"] for e in expected]
+        assert panel.evaluate("el => el.scrollWidth <= el.clientWidth + 1"), "Clipped folder controls"
+        assert not commands(page), "Paging or filtering issued a native command"
+
+    def jump(direction, expected):
+        button = panel.locator(f"#{direction}Folder")
+        if direction == "last":
+            button.click()
+        else:
+            button.press("Enter")
+        visible(expected)
+        expect(rows.first).to_be_focused()
+
+    def filter_rows(text, expected):
+        search.fill(text)
+        visible(expected)
+        expect(search).to_be_focused()
+        for button in bulk:
+            if text:
+                expect(button).to_be_hidden()
+            else:
+                expect(button).to_be_visible()
+
+    library(17, entries)
+    page.locator("#barlinks [data-folder]").click()
+    expect(search).to_be_focused()
+    visible(entries[:80])
+    search.press("ArrowDown")
+    rows.first.press("End")
+    visible(entries[160:])
+    expect(rows.last).to_be_focused()
+    rows.last.press("ArrowUp")
+    visible(entries[80:160])
+    expect(rows.last).to_be_focused()
+    rows.last.press("ArrowDown")
+    visible(entries[160:])
+    rows.last.press("Home")
+    visible(entries[:80])
+    rows.first.press("ArrowUp")
+    expect(search).to_be_focused()
+    jump("last", entries[160:])
+    expect(panel.locator("#folderRange")).to_have_text("161–161 of 161")
+    expect(more).to_be_hidden()
+    jump("prev", entries[80:160])
+    jump("next", entries[160:])
+    jump("first", entries[:80])
+    jump("next", entries[80:160])
+    more.press("Enter")
+    visible(entries[80:])
+    expect(panel.locator("#folderRange")).to_have_text("81–161 of 161")
+    expect(rows.nth(80)).to_be_focused()
+    expect(more).to_be_hidden()
+
+    # Search the whole snapshot, including links outside the current page.
+    filter_rows("EVEN", entries[::2][:80])
+    jump("next", entries[160:])
+    filter_rows("route-id=143", [entries[143]])
+    filter_rows(nested, [entries[i] for i in (3, 88, 160)])
+    search.press("ArrowDown")
+    expect(rows.first).to_be_focused()
+    filter_rows("no-such-entry", [])
+    expect(panel).to_contain_text("No matches")
+    search.press("Enter")
+    expect(search).to_be_focused()
+    assert not commands(page)
+    filter_rows("", entries[:80])
+    filter_rows("neEdLe", [entries[82], entries[160]])
+    expect(rows.first).to_contain_text(entries[82]["title"])
+    expect(page.locator("[data-fake]")).to_have_count(0)
+    search.press("Enter")
+    expect(panel).to_be_hidden()
+    assert commands(page) == [dict(cmd="go", url=entries[82]["url"])]
+
+    # A replacement library must not rebind a live search or its Open all confirmation.
+    page.locator("#barlinks [data-folder]").click()
+    filter_rows("Needle", [entries[82], entries[160]])
+    library(18, entries[:80])
+    expect(search).to_have_value("Needle")
+    expect(search).to_be_focused()
+    filter_rows("", entries[:80])
+    jump("last", entries[160:])
+    panel.locator("#openFolder").click()
+    confirm(page, 17, "bookmark_bar", [name], 161)
+
     # Only the native host loads pages. Check the shell for a returned lazy tab.
     tabs = [dict(id=5, title="Ready", url=same), dict(id=7, title="Deferred", url=second, sleeping=True)]
     deliver(page, dict(kind="state", tabs=tabs, active=5, home=False, zoom=100))

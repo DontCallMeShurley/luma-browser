@@ -287,6 +287,21 @@ async function checkUnloadBackground(wait, url) {
   await wait("unload marked copy only and protect the pinned page", () =>
     state.active === original && tab(first).sleeping && !tab(pinned).sleeping && !tab(second).sleeping &&
     !markedTabs.size && state.tabs.every((t, i) => t.id === order[i]));
+  const saved = db.stars.length;
+  for (const id of [pinned, first]) {
+    tabNodes.get(id).dispatchEvent(new MouseEvent("mousedown", {
+      bubbles:true, cancelable:true, button:0, metaKey:isMac, ctrlKey:!isMac,
+    }));
+  }
+  tabNodes.get(pinned).dispatchEvent(new MouseEvent("contextmenu", { bubbles:true, cancelable:true }));
+  $('#tabContext [data-action="bookmarkMarked"]').click();
+  if (document.activeElement !== $("#newFolder")) throw Error("Marked bookmark folder focus");
+  $("#newFolder").value = "Marked pages";
+  $("#saveBookmark").click();
+  await wait("save the pinned and sleeping copies only", () =>
+    !panel && !markedTabs.size && db.stars.length === saved + 2 &&
+    db.stars.slice(0, 2).every(b => b.url === url && b.folders?.[0] === "Marked pages") &&
+    state.active === original && tab(first).sleeping && tab(pinned).pinned && !tab(second).sleeping);
   for (const id of opened) send("close", { id });
   await wait("restore tabs after background unload", () => state.active === original &&
     state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));

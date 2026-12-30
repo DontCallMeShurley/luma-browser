@@ -1,4 +1,5 @@
-"""Offline tab marking and selective unloading across all three Luma shell targets."""
+"""Offline tab marking, bookmarking and selective unloading on all Luma shell targets."""
+import json
 import os
 
 import psutil
@@ -23,6 +24,9 @@ def exercise(page, host):
     menu = panel.locator('#tabContext[role="menu"]')
     confirm = panel.locator("#confirmUnloadBackground")
     cancel = panel.locator('.actions [data-action="hide"]')
+    form = panel.locator("#bookmarkForm")
+    folder = form.locator("#newFolder")
+    save = form.locator("#saveBookmark")
     tabs = fixture(11)
     tabs[0]["pinned"] = True
     tabs[3]["sleeping"] = True
@@ -100,6 +104,24 @@ def exercise(page, host):
         targets = [dict(id=tabs[i]["id"], url=tabs[i]["url"]) for i in indices]
         assert commands(page) == [dict(cmd="unloadBackground", id=tabs[active]["id"], targets=targets)]
 
+    def bookmark(i):
+        assert "bookmarkMarked" in context(i)
+        menu.locator('[data-action="bookmarkMarked"]').click()
+        assert not commands(page), "Sent an edit before the user named the folder"
+        expect(form).to_be_visible()
+        expect(folder).to_be_focused()
+        folder.fill("Read")
+
+    def rejected(message):
+        save.click()
+        assert not commands(page), "Stale or oversized bookmark selection reached the host"
+        expect(form.locator("#bookmarkError")).to_have_text(message)
+        expect(form.locator("#bookmarkError")).to_be_visible()
+        expect(folder).to_have_value("Read")
+        expect(save).to_be_enabled()
+        page.keyboard.press("Escape")
+        expect(panel).to_be_hidden()
+
     publish()
     check([])
     click(1, modifier)
@@ -114,7 +136,7 @@ def exercise(page, host):
     check([])
 
     tab(6).focus()
-    page.keyboard.press(modifier + "+Space")
+    page.keyboard.press("Shift+Space" if host == "macos" else "Control+Space")
     check([6])
     page.keyboard.press("Shift+ArrowRight")
     expect(tab(7)).to_be_focused()
@@ -137,6 +159,43 @@ def exercise(page, host):
     menu.locator('[data-action="clearMarks"]').click()
     expect(panel).to_be_hidden()
     check([])
+
+    # Home alone cannot be bookmarked, even when other unmarked pages are available.
+    click(9, modifier)
+    assert "bookmarkMarked" not in context(9)
+    menu.locator('[data-action="clearMarks"]').click()
+    check([])
+
+    # Include pinned, active, sleeping and busy pages, with two separate IDs
+    # for the same address. Exclude marked Home (9) and the unmarked page (10).
+    for case in ("cancel", "escape", "stale", "save"):
+        click(active)
+        click(9, modifier)
+        click(0, "Shift")
+        check(range(10))
+        bookmark(3)
+        if case == "cancel":
+            cancel.click()
+        elif case == "escape":
+            page.keyboard.press("Escape")
+        elif case == "stale":
+            tabs[4]["url"] = "https://changed.invalid/"
+            publish()
+            rejected("Open tabs changed. Try again.")
+            tabs[4]["url"] = tabs[1]["url"]
+            publish()
+        else:
+            targets = [dict(id=t["id"], url=t["url"]) for t in tabs[:9]]
+            folder.press("Enter")
+            assert commands(page) == [dict(cmd="saveMarkedBookmarks", folder="Read", targets=targets)]
+            expect(save).to_be_disabled()
+            stars = [dict(url=t["url"], title=t["title"], folders=["Read"]) for t in tabs[:9]]
+            data = dict(history=[], pins=[], stars=stars, engine="Google", theme="system")
+            deliver(page, dict(kind="library", revision=1, data=data),
+                    dict(kind="bookmarkResult", ok=True, count=len(targets), backup=True))
+            check([])
+        expect(panel).to_be_hidden()
+        assert not commands(page), case
 
     for case in ("cancel", "escape", "stale", "submit"):
         click(active)
@@ -192,13 +251,34 @@ def exercise(page, host):
     submit([1, -1])
     scroll(0)
     click(active)
-    click(1, modifier)
+    click(active, modifier)
     scroll(1)
     click(-1, "Shift")
-    check(range(1, len(tabs)))
+    check(range(len(tabs)))
     scroll(0.5)
     expect(tab(2500)).to_have_count(1)
-    check(range(1, len(tabs)))
+    check(range(len(tabs)))
+    bookmark(2500)
+    rejected("This bookmark request is too large")
+
+    # Mark all 5,000 again, with only 100 non-Home pages. This envelope
+    # would pass a UTF-16 length check but exceeds the UTF-8 bridge limit.
+    scroll(0)
+    click(active)
+    for i, row in enumerate(tabs):
+        row["url"] = f"https://tab.invalid/{i}/" + "界" * 100 if i % 50 == 0 else ""
+    publish()
+    targets = [dict(id=t["id"], url=t["url"]) for t in tabs if t["url"]]
+    packet = json.dumps(dict(cmd="saveMarkedBookmarks", folder="Read", targets=targets),
+                        separators=(",", ":"), ensure_ascii=False)
+    assert len(packet) < 32768 <= len(packet.encode("utf-8"))
+    click(active, modifier)
+    scroll(1)
+    click(-1, "Shift")
+    check(range(len(tabs)))
+    scroll(0.5)
+    bookmark(2500)
+    rejected("This bookmark request is too large")
     tab(2500).focus()
     page.keyboard.press("Escape")
     scroll(0)

@@ -1243,12 +1243,8 @@ impl Browser {
                 }
                 self.choose(first, true);
             }
-            "saveBookmark" | "saveAllBookmarks" | "renameFolder" => {
-                let tabs = self
-                    .tabs
-                    .iter()
-                    .filter(|t| !t.home && !t.url.is_empty())
-                    .map(Tab::link);
+            "saveBookmark" | "saveAllBookmarks" | "saveMarkedBookmarks" | "renameFolder" => {
+                let tabs = self.tabs.iter().map(crate::tab_state::Describe::describe);
                 match crate::profile::change_bookmarks(
                     &self.dir,
                     &mut self.db,

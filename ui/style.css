@@ -854,6 +854,21 @@ nav .icon svg {
   vertical-align: -3px;
 }
 .moreBookmarks { margin: 4px 14px; }
+/* Leave the bookmarks bar visible while browsing a long folder. */
+#panel:has(> #folderRows) { max-height: calc(100vh - 127px); }
+#folderPages {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 12px 5px;
+}
+#folderRange {
+  flex: 1;
+  text-align: center;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
 #scopeBox {
   overflow-y: auto;
   overscroll-behavior: contain;

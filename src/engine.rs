@@ -641,6 +641,41 @@ mod test {
     }
 
     #[test]
+    fn adjacent_updates_reuse_one_read_until_a_different_event_arrives() {
+        let view = Rc::new(Cell::new(Navigation::Initial));
+        let send = sender(&view);
+        for _ in 0..4 {
+            send(Event::Update(2));
+        }
+        send(Event::Update(3));
+        send(Event::Update(2));
+        send(Event::FocusPage(2));
+        send(Event::Update(2));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(matches!(next_event(), Some(Event::Update(3))));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(matches!(next_event(), Some(Event::FocusPage(2))));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(next_event().is_none());
+    }
+
+    #[test]
+    fn a_recreated_controller_keeps_its_own_update_even_under_the_same_tab_id() {
+        let old = Rc::new(Cell::new(Navigation::Initial));
+        let replacement = Rc::new(Cell::new(Navigation::Initial));
+        sender(&old)(Event::Update(2));
+        sender(&replacement)(Event::Update(2));
+        drop(old);
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(next_event().is_none());
+        sender(&replacement)(Event::Update(2));
+        post(Event::Update(2));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
+        assert!(next_event().is_none());
+    }
+
+    #[test]
     fn visibility_skips_unchanged_views_but_retries_errors() {
         let state = super::Visibility::default();
         let mut requests = Vec::new();

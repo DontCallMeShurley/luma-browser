@@ -48,7 +48,23 @@ fn post(e: Event) {
     post_from(e, None)
 }
 fn post_from(e: Event, source: Option<ViewSource>) {
-    QUEUE.with(|q| q.borrow_mut().push_back((e, source)));
+    let queued = QUEUE.with(|q| {
+        let mut q = q.borrow_mut();
+        // Update reads the live title, URL, navigation state and zoom together.
+        // Only an adjacent request from the same controller can reuse that read.
+        if let (Event::Update(id), Some(view), Some((Event::Update(last), Some(previous)))) =
+            (&e, &source, q.back())
+        {
+            if id == last && view.ptr_eq(previous) {
+                return false;
+            }
+        }
+        q.push_back((e, source));
+        true
+    });
+    if !queued {
+        return;
+    }
     OWNER.with(|h| unsafe {
         if !h.get().0.is_null() {
             let _ = PostMessageW(Some(h.get()), WM_APP + 11, WPARAM(0), LPARAM(0));
