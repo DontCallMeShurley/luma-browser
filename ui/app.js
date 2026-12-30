@@ -1495,6 +1495,14 @@ async function checkBookmarkEdits(wait, url) {
   await wait("save tabs in order", () => !panel && db.stars.length === 2 &&
     db.stars[0].url === url && db.stars[0].folders?.[0] === "Open pages" &&
     db.stars[1].title === "First page");
+  action("stars");
+  $("#panel [data-action=addBookmark]").click();
+  $("#bookmarkTitle").value = "On the bar";
+  $("#bookmarkUrl").value = url;
+  $("#saveBookmark").click();
+  await wait("add a direct bookmark alongside folders", () => !panel && db.stars.length === 3 &&
+    db.stars[0].url === url && !db.stars[0].folders?.length &&
+    db.stars[1].folders?.[0] === "Open pages" && db.stars[2].folders?.[0] === "Saved & edited");
 }
 async function checkTabGroups(wait) {
   const keep = state.active;
@@ -1693,7 +1701,8 @@ async function check(url, online) {
     document.querySelector('[data-switch="toggleBar"]').click();
     await wait(
       "bookmark bar",
-      () => db.show_bar && !$("#bookmarkbar").hidden && $("#barlinks").children.length > 0,
+      () => db.show_bar && !$("#bookmarkbar").hidden && $("#barlinks [data-go]") &&
+        $("#barlinks [data-folder]"),
     );
     $("#barlinks [data-go]").dispatchEvent(
       new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 115 }),

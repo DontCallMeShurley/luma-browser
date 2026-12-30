@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: ["desktop-*-check"]
-    paths: ["bench/**", ".github/workflows/performance.yml"]
+    paths: ["bench/**", "ui/**", "src/**", ".github/workflows/performance.yml"]
 
 permissions:
   contents: read
