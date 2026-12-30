@@ -1,0 +1,258 @@
+{
+  "baseline": "c1f417012e95c76e157f5a2da5a9290d5e76d33c",
+  "playwright": "1.58.0",
+  "html_sha256": {
+    "baseline": "8ae02a9e4f16fbcaf19f691b443d4fc9f1088a5e22f954ba93f1f49aea4622b6",
+    "candidate": "ad70e9049dc2b2bc8229165be587ab19582fbd26c360031abbb3a42f3ab87065"
+  },
+  "widths": [
+    1280,
+    840,
+    1600,
+    1080,
+    1280
+  ],
+  "samples": [
+    {
+      "pair": 1,
+      "variant": "baseline",
+      "render_ms": 27.1,
+      "resize4_ms": 68,
+      "suggestions8_ms": 7,
+      "resize_ms": [
+        18.2,
+        20.1,
+        15.4,
+        14.3
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 1,
+      "variant": "candidate",
+      "render_ms": 6.8,
+      "resize4_ms": 4.2,
+      "suggestions8_ms": 6,
+      "resize_ms": [
+        1.5,
+        1,
+        0.8,
+        0.9
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 2,
+      "variant": "candidate",
+      "render_ms": 6.7,
+      "resize4_ms": 3.6,
+      "suggestions8_ms": 5.4,
+      "resize_ms": [
+        1.1,
+        0.9,
+        0.8,
+        0.8
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 2,
+      "variant": "baseline",
+      "render_ms": 28,
+      "resize4_ms": 71.7,
+      "suggestions8_ms": 6.3,
+      "resize_ms": [
+        15,
+        15.2,
+        20,
+        21.5
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 3,
+      "variant": "baseline",
+      "render_ms": 25.7,
+      "resize4_ms": 66.8,
+      "suggestions8_ms": 6.5,
+      "resize_ms": [
+        15.6,
+        16.4,
+        16.6,
+        18.2
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 3,
+      "variant": "candidate",
+      "render_ms": 6.5,
+      "resize4_ms": 3.8,
+      "suggestions8_ms": 5.4,
+      "resize_ms": [
+        0.8,
+        1.3,
+        0.9,
+        0.8
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 4,
+      "variant": "candidate",
+      "render_ms": 7.2,
+      "resize4_ms": 4,
+      "suggestions8_ms": 5.3,
+      "resize_ms": [
+        1.3,
+        1,
+        0.9,
+        0.8
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 4,
+      "variant": "baseline",
+      "render_ms": 26.4,
+      "resize4_ms": 67.4,
+      "suggestions8_ms": 7.4,
+      "resize_ms": [
+        18.2,
+        17.7,
+        17,
+        14.5
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 5,
+      "variant": "baseline",
+      "render_ms": 28.6,
+      "resize4_ms": 68.2,
+      "suggestions8_ms": 6.5,
+      "resize_ms": [
+        19,
+        18,
+        16.4,
+        14.8
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 5,
+      "variant": "candidate",
+      "render_ms": 6.6,
+      "resize4_ms": 4.2,
+      "suggestions8_ms": 4.6,
+      "resize_ms": [
+        1.6,
+        1.1,
+        0.7,
+        0.8
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 6,
+      "variant": "candidate",
+      "render_ms": 7.5,
+      "resize4_ms": 4.1,
+      "suggestions8_ms": 5.4,
+      "resize_ms": [
+        0.9,
+        1.5,
+        0.8,
+        0.9
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    },
+    {
+      "pair": 6,
+      "variant": "baseline",
+      "render_ms": 28.7,
+      "resize4_ms": 73.5,
+      "suggestions8_ms": 6.3,
+      "resize_ms": [
+        19.2,
+        19.3,
+        18.4,
+        16.6
+      ],
+      "visible": [
+        8,
+        5,
+        11,
+        7,
+        8
+      ]
+    }
+  ],
+  "chromium": "145.0.7632.6"
+}

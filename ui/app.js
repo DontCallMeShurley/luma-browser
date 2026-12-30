@@ -208,41 +208,56 @@ function renderBar() {
   $("#bookmarkbar").hidden = !enabled;
   $("#pins").hidden = db.show_pins === false;
   if (!enabled) {
-    barToken = "";
+    if (barToken) {
+      $("#barlinks").replaceChildren();
+      barItems = [];
+      barLimit = 0;
+      barToken = "";
+    }
     return;
   }
   const key = JSON.stringify(db.stars);
   if (barToken === key) return;
   barToken = key;
   barItems = [];
+  const folders = new Map();
   for (const l of db.stars) {
     if (l.group === "other" || l.group === "synced") continue;
     if (l.folders?.length) {
-      let item = barItems.find((b) => b.children && b.title === l.folders[0]);
+      const title = l.folders[0];
+      let item = folders.get(title);
       if (!item) {
-        item = { title: l.folders[0], children: [] };
+        item = { title, children: [], index: barItems.length };
+        folders.set(title, item);
         barItems.push(item);
       }
       item.children.push(l);
     } else barItems.push(l);
   }
-  $("#barlinks").innerHTML = barItems
-    .map(
-      (l, i) =>
-        `<button title="${esc(l.title)}" ${l.children ? `data-folder="${i}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : prettyIcon(l)}<span class="ellipsis">${esc(l.title)}</span></button>`,
-    )
-    .join("");
+  $("#barlinks").replaceChildren();
   $("#allstars").innerHTML = folderMark + tr("All bookmarks");
   fitBar();
 }
 function fitBar() {
   if (!db.show_bar) return;
   const wrap = $("#barlinks"),
-    more = $("#overflow"),
-    all = [...wrap.children];
+    more = $("#overflow");
+  // A button is at least 34 CSS pixels wide. Keep overflow entries in data
+  // until the user opens the menu or grows the window.
+  const start = wrap.childElementCount;
+  const end = Math.min(barItems.length, Math.ceil(innerWidth / 34) + 1);
+  if (start < end) {
+    const html = barItems.slice(start, end)
+      .map((l) =>
+        `<button title="${esc(l.title)}" ${l.children ? `data-folder="${l.index}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : prettyIcon(l)}<span class="ellipsis">${esc(l.title)}</span></button>`,
+      )
+      .join("");
+    wrap.insertAdjacentHTML("beforeend", html);
+  }
+  const all = [...wrap.children];
   all.forEach((b) => (b.hidden = false));
   more.hidden = true;
-  if (wrap.scrollWidth <= wrap.clientWidth) {
+  if (all.length === barItems.length && wrap.scrollWidth <= wrap.clientWidth) {
     barLimit = all.length;
     return;
   }
@@ -259,7 +274,7 @@ function barPopup(items, at) {
     items
       .map((l) => {
         const label = l.folders?.length > 1 ? l.folders.slice(1).join(" / ") + " / " + l.title : l.title;
-        return `<button class="row" title="${esc(l.title)}" ${l.children ? `data-folder="${barItems.indexOf(l)}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`;
+        return `<button class="row" title="${esc(l.title)}" ${l.children ? `data-folder="${l.index}"` : `data-go="${esc(l.url)}"`}>${l.children ? folderMark : icon("globe")}<span class="ellipsis">${esc(label)}</span>${l.children ? "›" : ""}</button>`;
       })
       .join(""),
     { left: at, top: 119, width: 328 },
@@ -816,13 +831,16 @@ function suggestions(input) {
     return;
   }
   const seen = new Set();
-  const rows = [...db.stars, ...db.history]
-    .filter((l) => {
-      if (seen.has(l.url) || !(l.title + " " + l.url).toLowerCase().includes(q)) return false;
+  const rows = [];
+  for (const source of [db.stars, db.history]) {
+    for (const l of source) {
+      if (seen.has(l.url) || !(l.title + " " + l.url).toLowerCase().includes(q)) continue;
       seen.add(l.url);
-      return true;
-    })
-    .slice(0, 6);
+      rows.push(l);
+      if (rows.length === 6) break;
+    }
+    if (rows.length === 6) break;
+  }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   show(
     "suggest",
@@ -1055,6 +1073,41 @@ function receive(m) {
   if (m.kind === "check") check(m.url, m.online);
   if (m.kind === "desktopTest") checkDesktop(m.url);
 }
+// Use a temporary in-memory library in both native smoke tests.
+function checkLargeLibrary() {
+  const previous = db;
+  const text = query.value;
+  const stars = Array.from({ length: 256 }, (_, i) => ({
+    title: "Example " + i, url: "https://example.test/" + i,
+  }));
+  stars.push({ ...stars[0], folders: ["A & B"] }, { ...stars[1], folders: ["A & B", "Nested"] });
+  stars.push({ ...stars[2], group: "other" }, { ...stars[3], group: "synced" });
+  try {
+    db = { ...previous, stars, show_bar: true };
+    renderBar();
+    const rendered = $("#barlinks").childElementCount;
+    if (rendered > Math.ceil(innerWidth / 34) + 1 || !barLimit || $("#overflow").hidden)
+      throw Error("Bookmark bar layout");
+    $("#overflow").click();
+    const rows = $$("#panel .row");
+    if (rows.length + barLimit !== 257 || rows[0].dataset.go !== stars[barLimit].url)
+      throw Error("Bookmark overflow order");
+    rows.at(-1).click();
+    const nested = $$("#panel [data-go]");
+    if (nested.length !== 2 || nested[1].dataset.go !== stars[1].url)
+      throw Error("Bookmark folder in overflow");
+    query.value = "example";
+    suggestions(query);
+    const matches = $$("#panel [data-go]");
+    if (matches.length !== 7 || matches[6].dataset.go !== stars[5].url)
+      throw Error("Address suggestions");
+  } finally {
+    hide();
+    query.value = text;
+    db = previous;
+    renderBar();
+  }
+}
 async function checkDesktop(url) {
   async function wait(label, condition) {
     for (let i = 0; i < 160; i++) {
@@ -1065,6 +1118,7 @@ async function checkDesktop(url) {
   }
   try {
     await wait("English UI", () => state.home && current().title === "New tab" && $("#logo img")?.naturalWidth);
+    checkLargeLibrary();
     action("settings");
     for (const code of ["es", "ru", "en"]) {
       const field = $("#language");
@@ -1114,6 +1168,8 @@ async function check(url, online) {
     await new Promise((r) => setTimeout(r, 240));
     send("capture");
     await wait("preview", () => captured);
+    checkLargeLibrary();
+    passed.push("large bookmark library");
     action("about");
     $("#panel [data-action=support]").click();
     await wait("support address", () => $("#supportAddress").value === supportAddress &&

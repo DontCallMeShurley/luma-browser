@@ -885,6 +885,9 @@ body.withbar nav {
   white-space: nowrap;
   max-width: 168px;
 }
+#barlinks button {
+  min-width: 34px;
+}
 #bookmarkbar svg,
 #bookmarkbar img,
 .folderIcon {

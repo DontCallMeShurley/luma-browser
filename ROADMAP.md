@@ -1,12 +1,13 @@
 # Luma roadmap
 
-## Available in 0.5.0
+## Available in 0.5.1
 
 - English by default, with optional Spanish and Russian translations.
 - A shared shell, bookmark folders, browsing history, search, shortcuts and themes.
 - Windows with WebView2, macOS with WKWebView and Linux with WebKitGTK.
 - Single-writer profiles, atomic library updates and automatic bookmark recovery.
 - Optional recovery of up to 64 eligible HTTPS tabs. Background pages load on selection.
+- A bookmark bar that lays out only a window-sized set of links and groups folders in one pass.
 - Four desktop builds in CI and [reproducible Windows performance measurements](docs/benchmarks.md).
 
 ## Next

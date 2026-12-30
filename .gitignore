@@ -37,6 +37,7 @@
 !/scripts/*.py
 !/bench/*.html
 !/bench/*.py
+!/bench/*.js
 !/bench/*.json
 !/.github/releases/*.md
 !/scripts/*.ps1

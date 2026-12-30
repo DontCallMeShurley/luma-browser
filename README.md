@@ -18,11 +18,11 @@ Experimental builds. Windows needs WebView2. Linux needs GTK 3 and WebKitGTK 4.1
 
 ## Benchmarks
 
-| Windows 11 · median of six runs | Luma 0.5.0 | Chrome 159 |
+| Windows 11 · median of six runs | Luma 0.5.1 | Chrome 159 |
 | --- | ---: | ---: |
-| Launch to local page load | 475.45 ms | 434.15 ms |
-| JavaScript integer loop | 8.50 ms | 9.20 ms |
-| DOM creation and layout | 108.90 ms | 108.60 ms |
-| Private memory | 287.00 MiB | 372.80 MiB |
+| Launch to local page load | 456.60 ms | 407.75 ms |
+| JavaScript integer loop | 8.55 ms | 9.25 ms |
+| DOM creation and layout | 102.10 ms | 106.10 ms |
+| Private memory | 288.30 MiB | 373.10 MiB |
 
-One PC, fresh profiles, hidden Luma and headless Chrome. All timing ranges overlapped. [Method and raw data](docs/benchmarks.md)
+One PC, fresh profiles, hidden Luma and headless Chrome. [Method and raw data](docs/benchmarks.md)

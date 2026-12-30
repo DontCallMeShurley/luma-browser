@@ -1,0 +1,98 @@
+[
+  {
+    "pair": 1,
+    "browser": "luma",
+    "startup_ms": 459.0,
+    "script_ms": 8.5,
+    "dom_ms": 99.9,
+    "private_mib": 286.6
+  },
+  {
+    "pair": 1,
+    "browser": "chrome",
+    "startup_ms": 414.2,
+    "script_ms": 9.4,
+    "dom_ms": 96.3,
+    "private_mib": 365.0
+  },
+  {
+    "pair": 2,
+    "browser": "chrome",
+    "startup_ms": 421.3,
+    "script_ms": 9.1,
+    "dom_ms": 110.1,
+    "private_mib": 374.9
+  },
+  {
+    "pair": 2,
+    "browser": "luma",
+    "startup_ms": 430.7,
+    "script_ms": 8.7,
+    "dom_ms": 103.9,
+    "private_mib": 292.6
+  },
+  {
+    "pair": 3,
+    "browser": "luma",
+    "startup_ms": 454.8,
+    "script_ms": 8.6,
+    "dom_ms": 103.9,
+    "private_mib": 286.6
+  },
+  {
+    "pair": 3,
+    "browser": "chrome",
+    "startup_ms": 398.8,
+    "script_ms": 8.8,
+    "dom_ms": 99.2,
+    "private_mib": 372.8
+  },
+  {
+    "pair": 4,
+    "browser": "chrome",
+    "startup_ms": 415.9,
+    "script_ms": 11.3,
+    "dom_ms": 104.3,
+    "private_mib": 378.0
+  },
+  {
+    "pair": 4,
+    "browser": "luma",
+    "startup_ms": 458.4,
+    "script_ms": 8.1,
+    "dom_ms": 91,
+    "private_mib": 287.1
+  },
+  {
+    "pair": 5,
+    "browser": "luma",
+    "startup_ms": 470.5,
+    "script_ms": 9,
+    "dom_ms": 107.6,
+    "private_mib": 289.5
+  },
+  {
+    "pair": 5,
+    "browser": "chrome",
+    "startup_ms": 386.6,
+    "script_ms": 9.1,
+    "dom_ms": 120.1,
+    "private_mib": 367.9
+  },
+  {
+    "pair": 6,
+    "browser": "chrome",
+    "startup_ms": 401.3,
+    "script_ms": 9.5,
+    "dom_ms": 107.9,
+    "private_mib": 373.4
+  },
+  {
+    "pair": 6,
+    "browser": "luma",
+    "startup_ms": 440.2,
+    "script_ms": 8,
+    "dom_ms": 100.3,
+    "private_mib": 291.2
+  }
+]
