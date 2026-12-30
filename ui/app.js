@@ -3587,6 +3587,9 @@ function confirmUnloadBackground(id, markedOnly = false, group = null, origin = 
     send("unloadBackground", { id, targets });
   };
 }
+function ungroupedTab(tab) {
+  return !tab.pinned && !groupedTabs.has(tab.id);
+}
 function groupTargets(origin) {
   const ids = new Set();
   if (!Number.isSafeInteger(origin) || origin <= 0 || tabIndex(origin) < 0) return ids;
@@ -3605,9 +3608,18 @@ function wrapGroupFocus(editor, save) {
     (event.shiftKey ? last : close).focus();
   };
 }
-function editTabGroup(origin, targets = groupTargets(origin)) {
+function editTabGroup(origin, targets = groupTargets(origin), ungrouped = false) {
   if (!targets.size || dragging) return;
   const unchanged = () => {
+    if (ungrouped) {
+      // A bulk operation must still describe the same tabs in strip order.
+      // Compare in place, including sleeping tabs outside the rendered strip.
+      if (awaitingTabList || tabIndex(origin) < 0) return false;
+      const ids = targets.values();
+      for (const tab of state.tabs)
+        if (ungroupedTab(tab) && ids.next().value !== tab.id) return false;
+      return ids.next().done;
+    }
     const live = groupTargets(origin);
     return live.size === targets.size && [...targets].every(id => live.has(id));
   };
@@ -3615,18 +3627,18 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
   const active = state.active, count = tabGroups.size;
   const first = groupedTabs.get(targets.values().next().value);
   const common = first && [...targets].every(id => groupedTabs.get(id) === first) ? first : null;
-  const title = tr("Tab group");
+  const title = ungrouped ? tr("Group ungrouped tabs") : tr("Tab group");
   const colors = {blue:tr("Blue"), teal:tr("Teal"), amber:tr("Amber"), rose:tr("Rose"), purple:tr("Purple")};
   const nameError = tr("Enter a group name of up to 40 characters.");
-  const options = [...tabGroups.values()].map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("");
+  const options = ungrouped ? "" : [...tabGroups.values()].map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("");
   const swatches = Object.entries(colors).map(([key, label]) =>
     `<input type="radio" name="tabGroupColor" value="${key}" data-group-color="${key}" title="${esc(label)}" aria-label="${esc(label)}">`
   ).join("");
-  show("tabGroup", `<div id="tabGroupEditor" role="dialog" data-origin="${origin}" aria-label="${esc(title)}" aria-describedby="tabGroupNote">` +
-    heading(title, false, `<span class="groupCount">${esc(tr("Selected tabs: {count}", {count:targets.size}))}</span>`) +
+  show("tabGroup", `<div id="tabGroupEditor" role="dialog" data-origin="${origin}" aria-label="${esc(title)}" aria-describedby="groupSelection tabGroupNote">` +
+    heading(title, false, `<span class="groupCount" id="groupSelection">${esc(tr("Selected tabs: {count}", {count:targets.size}))}</span>`) +
     `<p id="tabGroupNote">${esc(tr("Groups last only in this window. Tabs stay open and in place."))}` +
-    (markedTabs.has(origin) && markedTabs.size > targets.size ? " " + esc(tr("Pinned tabs are excluded.")) : "") + "</p>" +
-    '<form id="tabGroupForm"><div class="groupFields">' +
+    (ungrouped || (markedTabs.has(origin) && markedTabs.size > targets.size) ? " " + esc(tr("Pinned tabs are excluded.")) : "") + "</p>" +
+    `<form id="tabGroupForm"><div class="groupFields"${ungrouped ? " hidden" : ""}>` +
     `<label for="tabGroupChoice">${esc(tr("Group"))}</label><select id="tabGroupChoice">` +
     `<option value="new">${esc(tr("New group"))}</option>${options}</select></div>` +
     `<div class="groupFields" id="tabGroupDetails"><label for="tabGroupName">${esc(tr("Name"))}</label>` +
@@ -3644,9 +3656,10 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     {width:414, top:45});
   const editor = $("#tabGroupEditor"), form = $("#tabGroupForm"), choice = $("#tabGroupChoice");
   const name = $("#tabGroupName"), error = $("#tabGroupError"), save = $("#saveTabGroup");
-  const selected = () => tabGroups.get(Number(choice.value));
+  const selected = () => ungrouped ? null : tabGroups.get(Number(choice.value));
   editor.isCurrent = packet => {
     if (state.active !== active || count !== tabGroups.size || tabIndex(origin) < 0 || dragging) return false;
+    if (ungrouped) return packet?.kind === "tabUpdated" || unchanged();
     if (packet && packet.kind !== "state") return packet.kind !== "tabRemoved" || !targets.has(packet.id);
     return unchanged();
   };
@@ -3692,7 +3705,7 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     save.textContent = editing ? tr("Save") : group ? tr("Add to group") : tr("Create group");
     bounds();
   };
-  $("#removeFromGroup").hidden = ![...targets].some(id => groupedTabs.has(id));
+  $("#removeFromGroup").hidden = ungrouped || ![...targets].some(id => groupedTabs.has(id));
   $("#removeFromGroup").onclick = () => {
     if (!valid()) return;
     for (const id of targets) assignTabGroup(id, null);
@@ -4002,10 +4015,12 @@ function action(cmd, id) {
     return;
   }
   if (cmd === "recentTabs") return showRecentTabs(panel === "tabs");
-  if (cmd === "tabGroup") {
-    const targets = $("#tabContext")?.groupTargets;
+  if (cmd === "tabGroup" || cmd === "groupUngroupedTabs") {
+    const menu = $("#tabContext"), ungrouped = cmd === "groupUngroupedTabs";
+    const targets = ungrouped ? menu?.ungroupedTargets : menu?.groupTargets;
     hide();
-    return editTabGroup(id, targets);
+    if (ungrouped && !targets) return;
+    return editTabGroup(id, targets, ungrouped);
   }
   hide();
   switch (cmd) {
@@ -5054,15 +5069,20 @@ function tabContext(el, left, top) {
   const entry = (pic, label, cmd, hot = "", disabled = false) =>
     item(pic, label, cmd, hot, 'role="menuitem" tabindex="-1"' +
       (cmd === "new" ? "" : ` data-onid="${t.id}"`) + (disabled ? " disabled" : "") +
-      (cmd === "tabGroup" ? ' aria-haspopup="dialog"' : ""));
+      (cmd === "tabGroup" || cmd === "groupUngroupedTabs" ? ' aria-haspopup="dialog"' : ""));
   const hints = active && !isMac;
   const modifier = isMac ? tr("⌘+Click") : tr("Ctrl+Click");
   const marked = markedTabs.has(t.id);
   const targets = groupTargets(t.id), unpinned = targets.size;
+  const ungrouped = new Set();
+  if (!dragging && !awaitingTabList) {
+    for (const tab of state.tabs) if (ungroupedTab(tab)) ungrouped.add(tab.id);
+  }
+  const groupAll = ungrouped.size ? entry("group", tr("Group ungrouped tabs"), "groupUngroupedTabs") : "";
   const items = marked
     ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
       entry("min", tr("Clear marks"), "clearMarks") + "<hr>" +
-      (unpinned ? entry("group", tr("Group marked tabs"), "tabGroup") : "") +
+      (unpinned ? entry("group", tr("Group marked tabs"), "tabGroup") : "") + groupAll +
       (unpinned ? entry("pin", tr("Pin marked tabs"), "pinMarked")
         : entry("pin", tr("Unpin marked tabs"), "unpinMarked")) +
       (canMoveMarked(-1) ? entry("back", tr("Move marked tabs left"), "moveMarkedLeft") : "") +
@@ -5079,7 +5099,7 @@ function tabContext(el, left, top) {
         ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
         : "") +
       entry("tabs", tr("Mark tab"), "markTab", modifier) +
-      (t.pinned ? "" : entry("group", tr("Tab group"), "tabGroup")) +
+      (t.pinned ? "" : entry("group", tr("Tab group"), "tabGroup")) + groupAll +
       (active && state.tabs.some(canUnload)
         ? entry("sleep", tr("Unload background tabs"), "unloadBackground")
         : canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
@@ -5096,6 +5116,7 @@ function tabContext(el, left, top) {
   );
   const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
   menu.groupTargets = targets;
+  menu.ungroupedTargets = ungrouped;
   options[0].focus({ preventScroll: true });
   menu.onkeydown = (e) => {
     if (e.key === "Escape" || e.key === "Tab") {

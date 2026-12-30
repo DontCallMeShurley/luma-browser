@@ -84,14 +84,16 @@ def exercise(page, host):
         assert info["fits"], "Clipped context menu"
         return [item["cmd"] for item in info["items"]]
 
-    def edit(row, keyboard=False, label="Tab group"):
+    def edit(row, keyboard=False, label="Tab group", action="tabGroup"):
         items = context(row, keyboard)
+        button = menu.locator(f'[data-action="{action}"]')
         if keyboard:
-            for _ in range(items.index("tabGroup")):
+            for _ in range(items.index(action)):
                 press("ArrowDown")
+            expect(button).to_be_focused()
             press("Enter")
         else:
-            menu.locator('[data-action="tabGroup"]').click()
+            button.click()
         expect(editor).to_have_attribute("role", "dialog")
         expect(editor).to_have_accessible_name(label)
         expect(name).to_be_focused()
@@ -395,6 +397,68 @@ def exercise(page, host):
     matches(second, archive, title="Archive")
     expect(following).to_be_hidden()
     press("Escape")
+
+    # The pinned active tab, a collapsed group and marks are interleaved with
+    # eligible tabs. Most eligible IDs are outside the rendered strip.
+    sleeper, home = tabs[1], tabs[102]
+    sleeper["sleeping"] = True
+    home.update(title="New tab", url="")
+    publish()
+    tab(archive[0]).locator("[data-group-toggle]").click()
+    for row in (last, archive[0], sleeper):
+        mark(row)
+    action, label = "groupUngroupedTabs", "Group ungrouped tabs"
+    button = menu.locator(f'[data-action="{action}"]')
+
+    def verify_groups(saved=False):
+        expected = [["Archive", [t["id"] for t in archive]]]
+        if saved:
+            expected.append(["Remaining", [t["id"] for t in [sleeper, *tabs[102:]]]])
+        assert page.evaluate("""() => [...tabGroups.values()].map(g => [g.name, [...g.members]])""") == expected
+        assert page.evaluate("[state.active, [...markedTabs], markAnchor, [...collapsedGroups]]") == [
+            last["id"], [last["id"], archive[0]["id"], sleeper["id"]], sleeper["id"],
+            [[int(second), archive[0]["id"]]]]
+        assert page.evaluate("state.tabs.map(t => t.id)") == [t["id"] for t in tabs]
+        assert page.evaluate("state.tabs[1].sleeping && tablist.childElementCount <= 128")
+        assert not commands(page), "Grouping must not select, load or reorder tabs"
+
+    assert action in context(home)
+    expect(button).to_have_accessible_name(label)
+    expect(button).to_have_attribute("aria-haspopup", "dialog")
+    stale = button.element_handle()
+    removed = tabs.pop()
+    publish("tabRemoved", index=len(tabs), id=removed["id"], count=len(tabs))
+    stale.evaluate("el => el.click()")
+    expect(panel).to_be_hidden()
+    verify_groups()
+
+    edit(last, keyboard=True, label=label, action=action)
+    expect(editor.locator(".groupCount")).to_have_text(f"Selected tabs: {len(tabs)-len(archive)-1}")
+    expect(choice.locator("option:not([value=new])")).to_have_count(0)
+    name.fill("Cancelled")
+    press("Escape")
+    expect(tab(last)).to_be_focused()
+    verify_groups()
+
+    # A move of two offscreen targets invalidates the snapshot, even at equal count.
+    edit(archive[0], label=label, action=action)
+    name.fill("Stale")
+    stale = save.element_handle()
+    tabs[-2], tabs[-1] = tabs[-1], tabs[-2]
+    publish("tabMoved", **{"from": len(tabs)-2, "to": len(tabs)-1, "id": tabs[-1]["id"], "target": tabs[-2]["id"]})
+    expect(panel).to_be_hidden()
+    stale.evaluate("el => el.click()")
+    verify_groups()
+    edit(last, label=label, action=action)
+    sleeper["title"] = "Updated while sleeping"
+    publish("tabUpdated", index=1, tab=sleeper)
+    save_as(last, "Remaining", "amber")
+    verify_groups(saved=True)
+    expect(tab(sleeper)).to_have_attribute("data-group-color", "amber")
+    for row in (home, last):
+        assert action not in context(row)
+        expect(button).to_have_count(0)
+        press("Escape")
 
     # Create the last member first. The saved folder must still follow strip order.
     tabs = fixture(6)

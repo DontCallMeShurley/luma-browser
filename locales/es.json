@@ -33,6 +33,7 @@
   "Collapse group {name} ({count} tabs)": "Contraer el grupo {name} ({count} pestañas)",
   "Expand group {name} ({count} tabs)": "Expandir el grupo {name} ({count} pestañas)",
   "Group marked tabs": "Agrupar pestañas marcadas",
+  "Group ungrouped tabs": "Agrupar pestañas sin grupo",
   "Selected tabs: {count}": "Pestañas elegidas: {count}",
   "Groups last only in this window. Tabs stay open and in place.": "Los grupos solo duran en esta ventana. Las pestañas siguen abiertas y en su sitio.",
   "Pinned tabs are excluded.": "Se excluyen las pestañas fijas.",

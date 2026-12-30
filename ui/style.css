@@ -888,11 +888,16 @@ nav .icon svg {
     padding-block: 3px;
   }
 }
-@media (max-height: 390px) {
+@media (max-height: 437px) {
   #panel #tabContext .row {
     min-height: 24px;
     padding-block: 2px;
   }
+}
+@media (max-height: 381px) {
+  /* Fit all fourteen commands while keeping a 24px click target. */
+  #panel:has(> #tabContext) { padding-block: 1px; border-radius: 8px; }
+  #panel #tabContext hr { margin-block: 1px; }
 }
 .groupCount {
   margin: 0 6px 0 auto;

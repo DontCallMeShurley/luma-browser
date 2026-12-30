@@ -33,6 +33,7 @@
   "Collapse group {name} ({count} tabs)": "Свернуть группу «{name}» (вкладок: {count})",
   "Expand group {name} ({count} tabs)": "Развернуть группу «{name}» (вкладок: {count})",
   "Group marked tabs": "Сгруппировать отмеченные вкладки",
+  "Group ungrouped tabs": "Объединить вкладки без группы",
   "Selected tabs: {count}": "Выбрано вкладок: {count}",
   "Groups last only in this window. Tabs stay open and in place.": "Группы действуют до закрытия окна. Вкладки остаются открытыми и на своих местах.",
   "Pinned tabs are excluded.": "Закреплённые вкладки не включаются.",
