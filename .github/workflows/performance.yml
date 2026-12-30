@@ -25,6 +25,8 @@ jobs:
           python -m pip install psutil==7.2.2
           python -B bench/test_compare.py
           if ($LASTEXITCODE) { throw "Benchmark tests failed" }
+          python -B bench/test_launch_pair.py
+          if ($LASTEXITCODE) { throw "Paired launch tests failed" }
           python -B bench/test_traversal.py
           if ($LASTEXITCODE) { throw "History traversal harness tests failed" }
           python -B bench/test_memory.py
@@ -66,6 +68,16 @@ jobs:
       - name: Compare Back and Forward on cacheable pages
         shell: pwsh
         run: python -B bench/traversal.py --luma dist/Luma.exe --pairs 6 --output traversal.json
+      - name: Compare relaunch with the published 0.19.0 executable
+        shell: pwsh
+        run: |
+          $baseline = Join-Path $env:RUNNER_TEMP 'Luma-0.19.0.exe'
+          Invoke-WebRequest -Uri 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.19.0/Luma.exe' -OutFile $baseline
+          if ((Get-FileHash -LiteralPath $baseline -Algorithm SHA256).Hash -ne '3AE00249117E9D9421280903C91F28994CBFDAF6E1FC754C491EDCFB88D5D6E3') {
+            throw 'Unexpected 0.19.0 executable'
+          }
+          python -B bench/launch_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 12 --output launch-pair.json
+          if ($LASTEXITCODE) { throw 'Paired launch failed' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -79,6 +91,7 @@ jobs:
             navigation.json
             memory.json
             traversal.json
+            launch-pair.json
             backup.json
             tab-state.json
 
@@ -106,6 +119,7 @@ jobs:
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
           python -B bench/bookmark_edit.py
+          python -B bench/folder_rename.py
           python -B bench/downloads.py
           python -B bench/history_filters.py
       - name: Compare the first new tab layout with 0.13.0

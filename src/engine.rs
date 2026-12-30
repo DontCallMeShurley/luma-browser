@@ -292,7 +292,7 @@ impl View {
                 if let Some(a) = args {
                     let url = read_str(|s| a.Uri(s));
                     if id == 0 {
-                        trace(&format!("UI navigate {}", url));
+                        trace("UI navigate");
                         if !initial.replace(false)
                             || !(url == "about:blank"
                                 || url.starts_with("data:text/html;charset=utf-8;base64,"))
@@ -313,18 +313,6 @@ impl View {
             &mut token,
         )?;
         if id == 0 {
-            web.add_NavigationCompleted(
-                &NavigationCompletedEventHandler::create(Box::new(move |_, a| {
-                    if let Some(arg) = a {
-                        trace(&format!(
-                            "UI completion success {}",
-                            read_bit(|b| arg.IsSuccess(b))
-                        ));
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
             settings.SetAreDevToolsEnabled(false)?;
             settings.SetAreDefaultContextMenusEnabled(false)?;
             settings.SetIsStatusBarEnabled(false)?;
@@ -339,12 +327,10 @@ impl View {
             web.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(a) = args {
-                        trace(&format!("UI sender {}", read_str(|s| a.Source(s))));
                         if read_str(|s| a.Source(s)) != "about:blank" {
                             return Ok(());
                         }
                         let msg = read_str(|s| a.WebMessageAsJson(s));
-                        trace(&format!("message {msg}"));
                         if msg.len() < 32768 {
                             if let Ok(v) = serde_json::from_str::<Value>(&msg) {
                                 post(Event::Command(v));
@@ -455,6 +441,46 @@ impl View {
     pub unsafe fn can_unload(&self, url: &str) -> bool {
         matches!(self.navigation.get(), Navigation::Succeeded(_))
             && read_str(|s| self.web.Source(s)) == url
+    }
+    /// Only the shell controller calls this. Its navigation guard permits one
+    /// local document. Never replay the script on another navigation.
+    pub unsafe fn load_interface(
+        &self,
+        markup: &HSTRING,
+        script: HSTRING,
+    ) -> windows::core::Result<()> {
+        let pending = Cell::new(Some(script));
+        let mut token = 0;
+        self.web.add_NavigationCompleted(
+            &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
+                let Some(script) = pending.take() else {
+                    return Ok(());
+                };
+                let success = args.is_some_and(|args| read_bit(|ok| args.IsSuccess(ok)));
+                let Some(web) =
+                    sender.filter(|web| success && read_str(|s| web.Source(s)) == "about:blank")
+                else {
+                    post(Event::Error(0, "Could not load the local interface".into()));
+                    return Ok(());
+                };
+                let complete = ExecuteScriptCompletedHandler::create(Box::new(|result, value| {
+                    if result.is_err() || value != "true" {
+                        post(Event::Error(
+                            0,
+                            "Could not initialize the local interface".into(),
+                        ));
+                    }
+                    Ok(())
+                }));
+                if let Err(error) = web.ExecuteScript(&script, &complete) {
+                    post(Event::Error(0, error.to_string()));
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        startup::mark("shell_nav");
+        self.web.NavigateToString(markup)
     }
     pub fn navigation_error(&self, id: u64) {
         sender(&self.navigation)(Event::Error(id, "Address unavailable".into()));

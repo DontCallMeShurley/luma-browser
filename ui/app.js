@@ -13,6 +13,7 @@ function send(cmd, extra = {}) {
   else webkitBridge?.postMessage(JSON.stringify(message));
 }
 window.addEventListener("error", (e) => send("interfaceError", { message: e.message, line: e.lineno }));
+window.addEventListener("unhandledrejection", () => send("interfaceError", { message: "Promise rejected", line: 0 }));
 const marks = LUMA_BUILTIN_MARKS;
 const supportAddress = "TGpPYmh5a9MpwE4PLz4aCiR2in75MG1AXK";
 const supportUrl = "https://tronscan.org/#/address/" + supportAddress;
@@ -325,13 +326,18 @@ function barPopup(at, folder, revision = libraryRevision) {
     }
     return html.join("");
   }
-  const open = folder?.title.trim() ? `<button class="row" id="openFolder" aria-haspopup="dialog">${icon("tabs")}<span>${esc(tr("Open all"))}</span>${items.length}</button><hr>` : "";
+  const open = folder?.title.trim() ?
+    `<button class="row" id="openFolder" aria-haspopup="dialog">${icon("tabs")}<span>${esc(tr("Open all"))}</span>${items.length}</button>` +
+    `<button class="row" id="renameFolder" aria-haspopup="dialog">${icon("edit")}<span>${esc(tr("Rename folder"))}</span></button><hr>` : "";
   show("folder", open + `<div id="folderRows">${batch()}</div>` +
     `<button class="moreBookmarks" id="moreFolder" ${cursor === items.length ? "hidden" : ""}>${esc(tr("Show more bookmarks"))}</button>`,
     { left: at, top: 119, width: 328 });
   const rows = $("#folderRows"), more = $("#moreFolder");
-  if (open) $("#openFolder").onclick = () => confirmFolder(
-    { group: "bookmark_bar", folders: [folder.title] }, items.length, revision);
+  if (open) {
+    const target = {group: "bookmark_bar", folders: [folder.title]};
+    $("#openFolder").onclick = () => confirmFolder(target, items.length, revision);
+    $("#renameFolder").onclick = () => renameFolder(target, items.length, revision);
+  }
   rows.onclick = (e) => {
     const child = e.target.closest("[data-folder]");
     if (child) barPopup(child.getBoundingClientRect().left, items[+child.dataset.folder], revision);
@@ -845,8 +851,9 @@ function list(which, reuse = false) {
   const tools = stars ? '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
     '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button>' +
-    (a.some(l => l.folders?.[0]?.trim()) ? '<button id="chooseFolder" data-action="chooseFolder" aria-haspopup="dialog">' +
-      folderMark + esc(tr("Open folder")) + '</button>' : "") + '</div>' : "";
+    (a.some(l => l.folders?.[0]?.trim()) ? '<button id="chooseFolder" data-action="chooseFolder" aria-haspopup="dialog" title="' +
+      esc(tr("Open or rename a folder")) + '">' +
+      folderMark + esc(tr("Folders")) + '</button>' : "") + '</div>' : "";
   if (!reuse) show(
     which,
     heading(title) + tools +
@@ -949,24 +956,53 @@ function chooseFolder() {
   const revision = libraryRevision, stars = db.stars;
   const folders = bookmarkFolders().filter(folder => folder.folders.length && folder.folders.every(part => part.trim()));
   if (!folders.length) return;
-  const title = tr("Open folder");
+  const title = tr("Open or rename a folder");
   show("folderChoice", `<div role="dialog" aria-label="${esc(title)}">` + heading(title) +
     `<label for="folderChoice">${esc(tr("Folder"))}</label><select id="folderChoice">` +
     folders.map((folder, i) => `<option value="${i}">${esc(pathOf(folder))}</option>`).join("") +
     `</select><div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button id="renameFolder" aria-haspopup="dialog">${esc(tr("Rename"))}</button>` +
     `<button class="primary" id="openFolder" aria-haspopup="dialog">${esc(tr("Open all"))}</button></div></div>`,
     { width: 420 });
   const picker = $("#folderChoice");
   picker.focus();
-  $("#openFolder").onclick = () => {
+  const choose = next => {
     const folder = folders[picker.selectedIndex];
-    if (!folder) return;
+    if (!picker.isConnected || !folder) return;
     let count = 0;
     for (const link of stars) {
       if ((link.group || "bookmark_bar") === folder.group &&
           folder.folders.every((part, i) => link.folders?.[i] === part)) count++;
     }
-    confirmFolder(folder, count, revision);
+    if (count) next(folder, count, revision);
+  };
+  $("#openFolder").onclick = () => choose(confirmFolder);
+  $("#renameFolder").onclick = () => choose(renameFolder);
+}
+function renameFolder(folder, count, revision) {
+  const title = tr("Rename folder");
+  show("renameFolder", `<div role="dialog" aria-label="${esc(title)}" aria-describedby="folderPath folderSummary">` +
+    heading(title) + `<p id="folderPath" dir="auto">${esc(pathOf(folder))}</p>` +
+    `<p id="folderSummary" class="folderStats">${esc(tr("Bookmarks in this folder and subfolders"))} <strong id="folderCount">${count}</strong></p>` +
+    `<form id="bookmarkForm"><label for="newFolder">${esc(tr("Folder name"))}</label>` +
+    `<input id="newFolder" class="input" dir="auto" autocomplete="off" aria-describedby="bookmarkError">` +
+    `<p role="alert" id="bookmarkError" hidden></p><div class="actions">` +
+    `<button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
+    `<button type="submit" id="saveBookmark" class="primary">${esc(tr("Rename"))}</button></div></form></div>`,
+    {width: 420});
+  const field = $("#newFolder");
+  field.value = folder.folders.at(-1);
+  field.focus();
+  field.select();
+  field.form.onsubmit = event => {
+    event.preventDefault();
+    if (!field.isConnected || field.disabled) return;
+    if (!Number.isSafeInteger(revision) || revision <= 0 || revision !== libraryRevision)
+      return bookmarkError(tr("Bookmarks changed. Choose the folder again."));
+    const name = field.value.trim();
+    if (!name || name.length > 160 || [...name].length > 80 || /[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(field.value))
+      return bookmarkError(tr("Enter a folder name of up to 80 characters"));
+    submitBookmarks("renameFolder", {revision, folder, count, name});
   };
 }
 function confirmFolder(folder, count, revision) {
@@ -1024,35 +1060,62 @@ function bookmarkForm(all, index) {
   };
   $("#bookmarkForm").onsubmit = event => {
     event.preventDefault();
-    if (save.disabled) return;
-    save.disabled = true;
-    $("#bookmarkError").hidden = true;
-    if (all) return send("saveAllBookmarks", {folder: $("#newFolder").value, urls});
+    if (!save.isConnected || save.disabled) return;
+    if (all) return submitBookmarks("saveAllBookmarks", {folder: $("#newFolder").value, urls});
     const fields = {title: $("#bookmarkTitle").value, url: $("#bookmarkUrl").value};
     if (original) Object.assign(fields, {index, original});
     const dest = picker.value;
     if (dest === "bar") fields.folder = "";
     else if (dest === "new") {
       fields.folder = $("#newFolder").value;
-      if (!fields.folder.trim()) return bookmarkResult({ok:false, error:tr("Enter a folder name of up to 80 characters")});
+      if (!fields.folder.trim()) return bookmarkError(tr("Enter a folder name of up to 80 characters"));
     } else if (dest !== "keep") fields.folder = folders[Number(dest)];
-    send("saveBookmark", fields);
+    submitBookmarks("saveBookmark", fields);
   };
   const first = $(all ? "#newFolder" : "#bookmarkTitle");
   first.focus();
   first.select();
 }
+function bookmarkError(message) {
+  const error = $("#bookmarkError");
+  error.textContent = message;
+  error.hidden = false;
+  if (panel === "renameFolder") $("#newFolder").focus();
+  bounds();
+}
+// All three edits receive the same untagged reply. Keep one in flight and
+// associate it with the actual form, even if a new editor replaces that form.
+let pendingBookmark = null;
+function submitBookmarks(cmd, fields) {
+  if (pendingBookmark) return notify(tr("Saving bookmarks…"));
+  const rename = cmd === "renameFolder";
+  if (new TextEncoder().encode(JSON.stringify({cmd, ...fields})).length >= 32768)
+    return bookmarkError(rename ? tr("This folder path is too long to rename") :
+      tr("This bookmark request is too large"));
+  const form = $("#bookmarkForm");
+  pendingBookmark = {form, rename};
+  $("#bookmarkError").hidden = true;
+  form.setAttribute("aria-busy", "true");
+  for (const field of form.elements) field.disabled = true;
+  send(cmd, fields);
+}
 function bookmarkResult(m) {
-  if (!m.ok) {
-    if (panel !== "bookmarkEditor") return notify(m.error);
-    $("#bookmarkError").textContent = m.error;
-    $("#bookmarkError").hidden = false;
-    $("#saveBookmark").disabled = false;
+  if (!pendingBookmark) return;
+  const {form, rename} = pendingBookmark;
+  pendingBookmark = null;
+  if (!form.isConnected) {
+    if (!m.ok && !panel) notify(m.error);
+    if (m.ok && m.backup === false) notify(tr("Bookmarks saved. Could not update the backup."));
     return;
   }
-  if (panel === "bookmarkEditor") hide();
+  if (!m.ok) {
+    form.removeAttribute("aria-busy");
+    for (const field of form.elements) field.disabled = false;
+    return bookmarkError(m.error);
+  }
+  hide();
   notify(m.backup === false ? tr("Bookmarks saved. Could not update the backup.") :
-    tr("Bookmarks saved: {count}", { count: m.count || 1 }));
+    rename ? tr("Folder renamed") : tr("Bookmarks saved: {count}", { count: m.count || 1 }));
 }
 function recovery() {
   const n = state.recovery;
@@ -2218,7 +2281,7 @@ function receive(m) {
     const report = async () => {
       await document.fonts.ready;
       const selected = tablist.querySelector('[aria-selected="true"]');
-      const ok = !state.home && state.active === m.id && addr.value === m.url &&
+      const ok = hasLibrary && hasState && !state.home && state.active === m.id && addr.value === m.url &&
         selected?.dataset.tab === String(m.id) && selected.offsetWidth > 0 && selected.offsetHeight > 0 &&
         addr.offsetWidth > 0 && addr.offsetHeight > 0;
       send("benchmarkShellReady", { id: m.id, ok });

@@ -140,6 +140,19 @@ async function checkBookmarkEdits(wait, url) {
   action("stars");
   $("#chooseFolder").click();
   choose($("#folderChoice"));
+  $("#renameFolder").click();
+  if ($("#folderCount").textContent !== "2" || $("#newFolder").value !== "Open pages")
+    throw Error("Check folder membership before rename");
+  $("#newFolder").value = "Reading list";
+  $("#saveBookmark").click();
+  await wait("rename the two saved pages", () => !panel && db.stars[0].folders?.[0] === "Reading list" &&
+    db.stars[2].folders?.[0] === "Reading list" && !db.stars[1].folders?.length &&
+    db.stars[3].folders?.[0] === "Saved & edited");
+  action("stars");
+  $("#chooseFolder").click();
+  const renamed = [...$("#folderChoice").options].find(o => o.textContent === pathOf(db.stars[0]));
+  if (!renamed) throw Error("Find the renamed folder");
+  $("#folderChoice").value = renamed.value;
   $("#openFolder").click();
   if ($("#folderCount").textContent !== "2" || document.activeElement !== $("#panel .actions [data-action=hide]"))
     throw Error("Confirm opening the saved folder");

@@ -846,8 +846,11 @@ nav .icon svg {
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
 #bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
+#folderChoice + .actions { flex-wrap: wrap; }
 #panel .row#openFolder, #folderCount { color: var(--accent); font-weight: 600; }
-#folderPath { max-height: 6em; overflow: auto; }
+#folderPath { max-height: 6em; overflow: auto; overflow-wrap: anywhere; }
+.folderStats { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.folderStats #folderCount { background: var(--hover); border-radius: 6px; padding: 2px 8px; }
 #bookmarkForm button:disabled { opacity: 0.6; }
 #panel .zoom {
   display: flex;

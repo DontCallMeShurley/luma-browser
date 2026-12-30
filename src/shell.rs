@@ -3,6 +3,18 @@ pub fn interface_html() -> &'static str {
     include_str!(concat!(env!("OUT_DIR"), "/shell.html"))
 }
 
+/// Windows sends the static script separately so WebView2 only navigates
+/// the small markup and CSS. Both pieces come from the same embedded file.
+#[cfg(any(windows, test))]
+pub fn split_interface(html: &str) -> (String, String) {
+    let (head, script) = html.split_once("<script>").expect("Embedded script start");
+    let (script, tail) = script
+        .rsplit_once("</script>")
+        .expect("Embedded script end");
+    let markup = format!("{head}{tail}").replace("script-src 'unsafe-inline'", "script-src 'none'");
+    (markup, format!("{script}\ntrue;"))
+}
+
 /// Keep a single embedded shell. Only native smoke runs assemble a larger
 /// script, with the message handler and its state ready before send("ready").
 pub fn smoke_html() -> String {
@@ -92,6 +104,27 @@ mod tests {
             "Generated shell differs from source bytes"
         );
         assert!(!html.contains('\0'), "WebKit expects a C string");
+    }
+
+    #[test]
+    fn windows_bootstrap_keeps_the_script_out_of_the_navigation() {
+        for html in [interface_html(), smoke_html().as_str()] {
+            let (markup, script) = split_interface(html);
+            assert!(markup.contains("script-src 'none'"));
+            assert!(!markup.contains("<script") && !markup.contains("data:image/"));
+            assert!(markup.contains("id=\"tabs\"") && markup.contains("id=\"address\""));
+            assert!(!script.contains('\0') && script.ends_with("\ntrue;"));
+            assert_eq!(script.matches("send(\"ready\");").count(), 1);
+            let body = html
+                .split_once("<script>")
+                .unwrap()
+                .1
+                .split_once("</script>")
+                .unwrap()
+                .0;
+            assert_eq!(script.strip_suffix("\ntrue;").unwrap(), body);
+            assert!(markup.len() * 4 < html.len());
+        }
     }
 
     #[test]

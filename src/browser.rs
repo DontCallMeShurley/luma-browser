@@ -182,7 +182,7 @@ pub struct Browser {
     startup_notice: Option<&'static str>,
     // Only one restored page can load before the first native UI snapshot.
     startup_event: Option<Event>,
-    shell_html: Option<HSTRING>,
+    shell_html: Option<(HSTRING, HSTRING)>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -246,15 +246,22 @@ impl Browser {
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
+        let prepare = |html: &str| {
+            let (markup, script) = crate::shell::split_interface(html);
+            (
+                HSTRING::from(markup.as_str()),
+                HSTRING::from(script.as_str()),
+            )
+        };
         app.shell_html = Some(if app.memory_test {
             let script = include_str!("../bench/memory-shell.js");
             let shell =
                 interface_html().replacen("</script>", &format!("\n{script}\n</script>"), 1);
-            HSTRING::from(shell.as_str())
+            prepare(&shell)
         } else if app.testing && app.benchmark_url.is_none() {
-            HSTRING::from(crate::shell::smoke_html().as_str())
+            prepare(&crate::shell::smoke_html())
         } else {
-            HSTRING::from(interface_html())
+            prepare(interface_html())
         });
         Ok(app)
     }
@@ -684,6 +691,10 @@ impl Browser {
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
+            }
+            "interfaceError" if self.testing => {
+                let line = m["line"].as_u64().unwrap_or_default();
+                return Err(format!("Interface error at script line {line}").into());
             }
             "benchmarkMemory" if self.memory_test && self.ready => {
                 return self.memory_checkpoint(m["stage"].as_str().unwrap_or(""));
@@ -1137,13 +1148,19 @@ impl Browser {
                 }
                 self.choose(first, true);
             }
-            "saveBookmark" | "saveAllBookmarks" => {
+            "saveBookmark" | "saveAllBookmarks" | "renameFolder" => {
                 let tabs = self
                     .tabs
                     .iter()
                     .filter(|t| !t.home && !t.url.is_empty())
                     .map(Tab::link);
-                match crate::profile::change_bookmarks(&self.dir, &mut self.db, &m, tabs) {
+                match crate::profile::change_bookmarks(
+                    &self.dir,
+                    &mut self.db,
+                    self.revision.get(),
+                    &m,
+                    tabs,
+                ) {
                     Ok((count, backup)) => {
                         self.library();
                         self.tell(json!({"kind":"bookmarkResult","ok":true,"count":count,"backup":backup}));
@@ -1337,11 +1354,10 @@ impl Browser {
             Event::Command(m) => return self.command(m),
             Event::Created(0, c) => {
                 let v = View::attach(c, 0, self.db.save_passwords)?;
-                let html = self.shell_html.take().ok_or("Unexpected second shell")?;
+                let (markup, script) = self.shell_html.take().ok_or("Unexpected second shell")?;
                 self.ui = Some(v);
                 self.resize();
-                startup::mark("shell_nav");
-                self.ui.as_ref().unwrap().web.NavigateToString(&html)?;
+                self.ui.as_ref().unwrap().load_interface(&markup, script)?;
                 // Overlap the selected page's navigation with parsing the local UI.
                 // A crash prompt never creates a page until the user chooses Restore.
                 if matches!(self.startup_event, Some(Event::Created(..))) {

@@ -14,14 +14,16 @@ const STALE_FOLDER: &str = "This folder no longer exists";
 const STALE_TABS: &str = "Open tabs changed. Try again.";
 
 /// Check exactly what was shown in the confirmation before filtering addresses
-/// or changing any bookmarks. A single-link edit does not enumerate the tabs.
+/// or changing any bookmarks. Only "saveAllBookmarks" enumerates the tabs.
 pub fn apply(
     stars: &mut Vec<Link>,
+    revision: u64,
     m: &Value,
     tabs: impl IntoIterator<Item = Link>,
 ) -> Result<usize, &'static str> {
     match m["cmd"].as_str() {
         Some("saveBookmark") => save(stars, m).map(|()| 1),
+        Some("renameFolder") => rename_folder(stars, revision, m),
         Some("saveAllBookmarks") => {
             let urls = m["urls"].as_array().ok_or(STALE_TABS)?;
             let tabs: Vec<_> = tabs.into_iter().collect();
@@ -141,13 +143,13 @@ pub struct FolderPage {
 }
 
 /// Resolve the confirmed library snapshot locally. A large folder can exceed
-/// the shell message limit if the confirmation repeats every URL. Validate the
-/// entire batch before either host creates a tab or starts any navigation.
-pub fn open_folder(
+/// the shell message limit if the confirmation repeats every URL. Indices
+/// preserve library order and distinguish duplicate links.
+fn confirmed_folder(
     stars: &[Link],
     revision: u64,
     message: &Value,
-) -> Result<Vec<FolderPage>, &'static str> {
+) -> Result<(Folder, Vec<usize>), &'static str> {
     let target = &message["folder"];
     if revision == 0
         || message["revision"].as_u64() != Some(revision)
@@ -159,13 +161,55 @@ pub fn open_folder(
     if folder.folders.is_empty() || folder.folders.iter().any(|part| part.trim().is_empty()) {
         return Err(STALE_FOLDER);
     }
-    let members: Vec<_> = stars.iter().filter(|link| folder.contains(link)).collect();
+    let members: Vec<_> = stars
+        .iter()
+        .enumerate()
+        .filter_map(|(i, link)| folder.contains(link).then_some(i))
+        .collect();
     if members.is_empty() || message["count"].as_u64() != Some(members.len() as u64) {
         return Err(STALE_FOLDER);
     }
+    Ok((folder, members))
+}
+
+/// Imported folders may exist only through descendants. Check the component
+/// at this depth even on deeper paths, skipping the source subtree itself.
+fn rename_folder(
+    stars: &mut [Link],
+    revision: u64,
+    message: &Value,
+) -> Result<usize, &'static str> {
+    let (folder, members) = confirmed_folder(stars, revision, message)?;
+    let (old, parent) = folder.folders.split_last().ok_or(STALE_FOLDER)?;
+    let name = folder_name(message["name"].as_str().ok_or(BAD_FOLDER)?)?;
+    let key = name.to_lowercase();
+    if stars.iter().any(|link| {
+        root(&link.group) == root(&folder.group)
+            && link.folders.starts_with(parent)
+            && link
+                .folders
+                .get(parent.len())
+                .is_some_and(|s| s != old && s.trim().to_lowercase() == key)
+    }) {
+        return Err(DUPLICATE_FOLDER);
+    }
+    for &i in &members {
+        stars[i].folders[parent.len()] = name.to_owned();
+    }
+    Ok(members.len())
+}
+
+/// Validate the entire batch before either host creates a tab or navigates.
+pub fn open_folder(
+    stars: &[Link],
+    revision: u64,
+    message: &Value,
+) -> Result<Vec<FolderPage>, &'static str> {
+    let (_, members) = confirmed_folder(stars, revision, message)?;
     members
         .into_iter()
-        .map(|link| {
+        .map(|i| {
+            let link = &stars[i];
             let url = address(&link.url).ok_or(BAD_URL)?;
             let title = link.title.trim().chars().take(200).collect();
             Ok(FolderPage { title, url })
@@ -250,6 +294,80 @@ mod tests {
             folders: vec!["Reading".into(), "Travel / Maps".into()],
             time: 123,
         }
+    }
+
+    #[test]
+    fn rename_changes_one_component_of_exact_members_preserving_imports() {
+        let mut descendant = nested();
+        descendant.group.clear();
+        descendant.folders.push("Travel / Maps".into());
+        let mut other = nested();
+        other.group = "other".into();
+        let mut separate = nested();
+        separate.folders[0] = "Books".into();
+        separate.folders[1] = "Places / Maps".into();
+        let mut legacy = nested();
+        legacy.url = "file:///local".into();
+        let mut stars = vec![nested(), other, descendant, separate, legacy, nested()];
+        let mut expected = stars.clone();
+        for i in [0, 2, 4, 5] {
+            expected[i].folders[1] = "Places / Maps".into();
+        }
+        let m = json!({"cmd":"renameFolder","revision":7,"count":4,"name":" Places / Maps ",
+            "folder":{"group":"bookmark_bar","folders":["Reading","Travel / Maps"]}});
+        assert_eq!(apply(&mut stars, 7, &m, []), Ok(4));
+        assert_eq!(json!(stars), json!(expected));
+    }
+
+    #[test]
+    fn rename_checks_nested_siblings_even_if_only_descendants_exist() {
+        let mut sibling = nested();
+        sibling.group.clear();
+        sibling.folders[1] = "  Café ".into();
+        sibling.folders.push("Subfolder".into());
+        let mut stars = vec![nested(), sibling];
+        let before = json!(stars);
+        let mut m = json!({"cmd":"renameFolder","revision":4,"count":1,"name":"CAFÉ",
+            "folder":{"group":"","folders":["Reading","Travel / Maps"]}});
+        assert_eq!(apply(&mut stars, 4, &m, []), Err(DUPLICATE_FOLDER));
+        assert_eq!(json!(stars), before);
+        m["name"] = json!("travel / maps");
+        assert_eq!(apply(&mut stars, 4, &m, []), Ok(1));
+        assert_eq!(stars[0].folders, ["Reading", "travel / maps"]);
+        assert_eq!(json!(stars[1]), before[1]);
+    }
+
+    #[test]
+    fn rename_requires_a_current_nonempty_folder_and_valid_name() {
+        let mut stars = vec![nested()];
+        let before = json!(stars);
+        let mut m = json!({"cmd":"renameFolder","revision":3,"count":1,"name":"Books",
+            "folder":{"group":"","folders":["Reading"]}});
+        assert_eq!(apply(&mut stars, 4, &m, []), Err(STALE_FOLDER));
+        for (field, value) in [
+            ("count", json!(2)),
+            ("revision", Value::Null),
+            ("folder", json!({"group":"","folders":[]})),
+            ("folder", json!({"folders":["Reading"]})),
+            ("folder", json!({"group":"other","folders":["Reading"]})),
+        ] {
+            let mut stale = m.clone();
+            stale[field] = value;
+            assert_eq!(apply(&mut stars, 3, &stale, []), Err(STALE_FOLDER));
+        }
+        for bad in [
+            Value::Null,
+            json!("  "),
+            json!("A\nB"),
+            json!("é".repeat(81)),
+        ] {
+            m["name"] = bad;
+            assert_eq!(apply(&mut stars, 3, &m, []), Err(BAD_FOLDER));
+        }
+        assert_eq!(json!(stars), before);
+        m["name"] = json!("é".repeat(80));
+        assert_eq!(apply(&mut stars, 3, &m, []), Ok(1));
+        assert_eq!(stars[0].folders, ["é".repeat(80), "Travel / Maps".into()]);
     }
 
     #[test]
@@ -348,7 +466,7 @@ mod tests {
             Link::new("Second", B),
             Link::new("Third", A),
         ];
-        assert_eq!(apply(&mut stars, &m, tabs), Ok(3));
+        assert_eq!(apply(&mut stars, 0, &m, tabs), Ok(3));
         assert_eq!(stars.len(), 4);
         assert_eq!(json!(stars[3]), json!(existing));
         for (link, (title, url)) in stars
@@ -376,7 +494,7 @@ mod tests {
             Value::Null,
         ] {
             let m = json!({"cmd":"saveAllBookmarks","folder":"New","urls":urls});
-            assert_eq!(apply(&mut stars, &m, tabs.clone()), Err(STALE_TABS));
+            assert_eq!(apply(&mut stars, 0, &m, tabs.clone()), Err(STALE_TABS));
             assert_eq!(json!(stars), before);
         }
     }
@@ -415,7 +533,7 @@ mod tests {
         let before = json!(stars[0]);
         let edit = json!({"cmd":"saveBookmark","index":1,"original":stars[1],
                           "title":" Revised ","url":B});
-        assert_eq!(apply(&mut stars, &edit, []), Ok(1));
+        assert_eq!(apply(&mut stars, 0, &edit, []), Ok(1));
         assert_eq!(json!(stars[0]), before);
         assert_eq!(stars[1].title, "Revised");
         assert_eq!(stars[1].url, B);

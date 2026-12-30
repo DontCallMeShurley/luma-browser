@@ -763,13 +763,19 @@ impl App {
                 }
                 return self.select(first);
             }
-            "saveBookmark" | "saveAllBookmarks" => {
+            "saveBookmark" | "saveAllBookmarks" | "renameFolder" => {
                 let tabs = self
                     .tabs
                     .iter()
                     .filter(|t| !t.home && !t.url.is_empty())
                     .map(Tab::link);
-                match crate::profile::change_bookmarks(&self.dir, &mut self.db, &m, tabs) {
+                match crate::profile::change_bookmarks(
+                    &self.dir,
+                    &mut self.db,
+                    self.revision.get(),
+                    &m,
+                    tabs,
+                ) {
                     Ok((count, backup)) => {
                         self.library();
                         tell(
@@ -1714,6 +1720,43 @@ mod tests {
         assert_eq!(restored.current().url, urls[1]);
         assert!(!restored.tabs[0].loaded);
         assert!(restored.current().loaded);
+    }
+
+    #[test]
+    fn rename_folder_publishes_one_snapshot_before_success_and_rejects_stale_edits() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        let mut link = Link::new("Original", "https://example.org/");
+        link.group = "other".into();
+        link.folders = vec!["Work".into(), "Notes".into()];
+        app.db.stars = vec![link.clone(), link];
+        app.start();
+        let mut m = json!({"cmd":"renameFolder","revision":app.revision.get(),"count":2,
+            "folder":{"group":"other","folders":["Work","Notes"]},"name":"Drafts"});
+        let saved = messages(|| app.command(m.clone()));
+        assert_eq!(saved[0]["kind"], "library");
+        assert_eq!(saved[0]["revision"], 2);
+        assert_eq!(
+            saved[0]["data"]["stars"][1]["folders"],
+            json!(["Work", "Drafts"])
+        );
+        assert_eq!(
+            saved[1],
+            json!({"kind":"bookmarkResult","ok":true,"count":2,"backup":true})
+        );
+
+        // Same count and still-existing path, but confirmed before the rename.
+        m["folder"]["folders"] = json!(["Work"]);
+        m["name"] = json!("Outdated");
+        let stale = messages(|| app.command(m));
+        assert_eq!(
+            stale[0],
+            json!({"kind":"bookmarkResult","ok":false,
+            "error":tr("This folder no longer exists")})
+        );
+        assert_eq!(app.revision.get(), 2);
+        assert_eq!(app.db.stars[0].folders, ["Work", "Drafts"]);
+        assert_eq!(order(&app), [(1, false)]);
     }
 
     #[test]

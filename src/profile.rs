@@ -224,11 +224,12 @@ pub fn remove_matches(
 pub fn change_bookmarks(
     dir: &Path,
     library: &mut Library,
+    revision: u64,
     msg: &serde_json::Value,
     tabs: impl IntoIterator<Item = crate::library::Link>,
 ) -> Result<(usize, bool), &'static str> {
     let mut edited = library.stars.clone();
-    let count = crate::bookmarks::apply(&mut edited, msg, tabs)?;
+    let count = crate::bookmarks::apply(&mut edited, revision, msg, tabs)?;
     std::mem::swap(&mut library.stars, &mut edited);
     let Ok(primary) = write_primary(dir, library) else {
         library.stars = edited;
@@ -413,14 +414,44 @@ pub(crate) mod tests {
         let mut db = Library::default();
         let message = serde_json::json!({"cmd":"saveBookmark","url":"https://example.org/","title":"Test","folder":""});
         let missing = temp.0.join("missing").join("profile");
-        assert!(change_bookmarks(&missing, &mut db, &message, []).is_err());
+        assert!(change_bookmarks(&missing, &mut db, 0, &message, []).is_err());
         assert!(db.stars.is_empty());
         assert_eq!(
-            change_bookmarks(&temp.0, &mut db, &message, []),
+            change_bookmarks(&temp.0, &mut db, 0, &message, []),
             Ok((1, true))
         );
         assert_eq!(open(&temp.0).unwrap().library.stars[0].title, "Test");
     }
+
+    #[test]
+    fn renaming_commits_the_entire_subtree_or_restores_the_original() {
+        let tmp = Temp::new();
+        let mut db = Library::default();
+        let mut direct = Link::new("Direct", "https://example.org/");
+        direct.folders.push("Work".into());
+        let mut nested = direct.clone();
+        nested.folders.push("Notes".into());
+        db.stars = vec![direct, nested];
+        db.visit(Link::new("Private", "https://history.invalid/"));
+        db.save(&tmp.0).unwrap();
+        let old = json!(db);
+        let m = json!({"cmd":"renameFolder","revision":5,"count":2,"name":"Project",
+            "folder":{"group":"","folders":["Work"]}});
+        let primary = tmp.0.join(PRIMARY);
+        assert!(change_bookmarks(&tmp.0, &mut db, 6, &m, []).is_err());
+        assert!(change_bookmarks(&primary, &mut db, 5, &m, []).is_err());
+        assert_eq!(json!(db), old);
+        assert_eq!(json!(load(&primary).unwrap()), old);
+        assert_recovery(&tmp.0, &db);
+
+        assert_eq!(change_bookmarks(&tmp.0, &mut db, 5, &m, []), Ok((2, true)));
+        assert_eq!(db.stars[0].folders, ["Project"]);
+        assert_eq!(db.stars[1].folders, ["Project", "Notes"]);
+        assert_eq!(json!(db.history), old["history"]);
+        assert_eq!(json!(load(&primary).unwrap()), json!(db));
+        assert_recovery(&tmp.0, &db);
+    }
+
     pub(crate) struct Temp(pub(crate) PathBuf);
     impl Temp {
         pub(crate) fn new() -> Self {
@@ -597,7 +628,7 @@ pub(crate) mod tests {
         fs::create_dir(&path).unwrap();
         let mut db = Library::default();
         let msg = serde_json::json!({"cmd":"saveBookmark","url":"https://saved.invalid/","title":"Keep","folder":""});
-        let edited = change_bookmarks(&tmp.0, &mut db, &msg, []);
+        let edited = change_bookmarks(&tmp.0, &mut db, 0, &msg, []);
         let failed = db.save(&tmp.0);
         fs::remove_dir(&path).unwrap();
         assert_eq!(edited, Ok((1, false)));

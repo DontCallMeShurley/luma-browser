@@ -116,6 +116,12 @@ def exercise(page):
         assert commands(page) == []
 
     library(11, stars)
+    page.locator("#barlinks [data-folder]").first.click()
+    panel.locator("#renameFolder").click()
+    expect(panel.locator("#newFolder")).to_have_value(name)
+    expect(panel.locator("#folderCount")).to_have_text("3")
+    page.keyboard.press("Escape")
+    assert not commands(page)
     for cancel in ("button", "escape", None):
         page.locator("#barlinks [data-folder]").first.click()
         assert rows.evaluate_all("els => els.map(el => el.dataset.go)") == [same, second, same]
