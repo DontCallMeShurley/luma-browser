@@ -19,6 +19,16 @@ fn respond(mut stream: TcpStream) -> std::io::Result<()> {
             break;
         }
     }
+    if request[..used].starts_with(b"GET /download HTTP/") {
+        let body = "Luma download test\n";
+        return write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\n\
+             Content-Disposition: attachment; filename=\"luma-test.txt\"\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+    }
     let second = request[..used].starts_with(b"GET /second");
     let page = if second { "Second" } else { "First" };
     let body = format!(

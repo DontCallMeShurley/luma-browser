@@ -19,6 +19,10 @@ void luma_page(uint64_t id, const char *url, const char *title,
 // "title" sets the window title, "zoom" takes a decimal factor.
 // "findNext" and "findPrevious" take a query. "endFind" clears highlights.
 // "print" opens the native print dialog for the selected page.
+// "cancelDownload", "revealDownload" and "forgetDownload" take a transfer id.
+// Adapters send downloadEvent with id, name (basename only), received, total
+// (bytes, zero for unknown) and state (active, done, cancelled or error).
+// Local paths and download handles stay in the native adapter.
 // "back", "forward", "reload", "stop", "fullscreen", "quit".
 // "finish" exits a test with status 0 if value is "ok", 1 otherwise.
 // The shell posts a JSON string to window.webkit.messageHandlers.luma.

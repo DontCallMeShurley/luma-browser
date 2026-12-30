@@ -1,8 +1,15 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <WebKit/WebKit.h>
+#import <WebKit/WKDownload.h>
+#import <WebKit/WKDownloadDelegate.h>
 #include <dispatch/dispatch.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <sys/stat.h>
+#include <sys/stdio.h>
+#include <unistd.h>
 #include "luma.h"
 
 // All callbacks run on AppKit's main thread. Only the bundled UI has a
@@ -19,6 +26,372 @@ static void command(NSDictionary *message) {
     NSString *json = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     if (json) luma_command(json.UTF8String);
 }
+
+// A suggestion is a display name, never a path. Show the full extension and
+// reject invisible direction overrides, path separators and hidden names.
+static BOOL validDownloadName(NSString *name) {
+    if (!name.length || [name hasPrefix:@"."] || [name lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 255)
+        return NO;
+    NSString *trimmed = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (![trimmed isEqualToString:name]) return NO;
+    NSCharacterSet *unsafe = [NSCharacterSet characterSetWithCharactersInString:
+        @"/\\:\u061c\u200e\u200f\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"];
+    return [name rangeOfCharacterFromSet:unsafe].location == NSNotFound &&
+           [name rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
+}
+
+// Keep a descriptor for the selected directory and a private staging directory
+// on that volume. WebKit requires a destination that does not already exist.
+@interface LumaTransfer : NSObject
+@property(nonatomic) uint64_t number;
+@property(nonatomic, strong) WKDownload *download;
+@property(nonatomic, copy) NSString *name;
+@property(nonatomic, strong) NSURL *destination;
+@property(nonatomic) int64_t received;
+@property(nonatomic) int64_t total;
+- (NSURL *)stage:(NSURL *)url;
+- (BOOL)publish;
+- (void)cleanup;
+- (void)emit:(NSString *)state;
+@end
+
+@implementation LumaTransfer {
+    int _directory, _stage;
+    NSString *_folder;
+}
+- (instancetype)init {
+    if (!(self = [super init])) return nil;
+    _directory = _stage = -1;
+    _name = @"Download";
+    return self;
+}
+- (NSURL *)stage:(NSURL *)url {
+    if (_directory >= 0 || !url.isFileURL || !validDownloadName(url.lastPathComponent)) return nil;
+    NSURL *parent = url.URLByDeletingLastPathComponent;
+    _directory = open(parent.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (_directory < 0) return nil;
+    NSString *folder = [@".luma-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    if (mkdirat(_directory, folder.fileSystemRepresentation, 0700) != 0) return nil;
+    _folder = folder;
+    _stage = openat(_directory, folder.fileSystemRepresentation,
+                    O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (_stage < 0) return nil;
+    _destination = url;
+    _name = url.lastPathComponent;
+    return [[parent URLByAppendingPathComponent:folder isDirectory:YES]
+            URLByAppendingPathComponent:@"payload" isDirectory:NO];
+}
+- (BOOL)publish {
+    if (_stage < 0 || !_destination) return NO;
+    int file = openat(_stage, "payload", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (file < 0) return NO;
+    struct stat info, entry;
+    BOOL valid = fstat(file, &info) == 0 && S_ISREG(info.st_mode) &&
+                 info.st_nlink == 1 && fchmod(file, 0600) == 0 &&
+                 fstatat(_stage, "payload", &entry, AT_SYMLINK_NOFOLLOW) == 0 &&
+                 entry.st_dev == info.st_dev && entry.st_ino == info.st_ino;
+    // A second process could have created the chosen file since the sheet
+    // closed. Never replace it. Renaming also preserves quarantine metadata.
+    BOOL moved = valid && renameatx_np(_stage, "payload", _directory,
+                                      _name.fileSystemRepresentation, RENAME_EXCL) == 0;
+    close(file);
+    if (!moved) return NO;
+    _received = _total = info.st_size;
+    return YES;
+}
+- (void)cleanup {
+    if (_stage >= 0) {
+        unlinkat(_stage, "payload", 0);
+        close(_stage);
+        _stage = -1;
+    }
+    if (_directory >= 0) {
+        if (_folder) unlinkat(_directory, _folder.fileSystemRepresentation, AT_REMOVEDIR);
+        close(_directory);
+        _directory = -1;
+    }
+}
+- (void)emit:(NSString *)state {
+    command(@{@"cmd": @"downloadEvent", @"id": @(_number), @"name": _name,
+              @"state": state, @"received": @(_received), @"total": @(_total)});
+}
+@end
+
+// Exercise the race between choosing a new filename and completing a download.
+// The caller supplies an empty, private directory created for --self-test.
+static BOOL checkDownloadCollision(NSURL *directory) {
+    if (validDownloadName(@"../escape") || validDownloadName(@"a\\b") ||
+        validDownloadName(@"report\u202egpj.exe")) return NO;
+    LumaTransfer *job = [LumaTransfer new];
+    NSURL *target = [directory URLByAppendingPathComponent:@"existing.txt"];
+    NSURL *partial = [job stage:target];
+    NSData *original = [@"original" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *incoming = [@"incoming" dataUsingEncoding:NSUTF8StringEncoding];
+    BOOL created = partial && [incoming writeToURL:partial options:NSDataWritingWithoutOverwriting error:nil] &&
+                   [original writeToURL:target options:NSDataWritingWithoutOverwriting error:nil];
+    BOOL safe = created && ![job publish] && [[NSData dataWithContentsOfURL:target] isEqualToData:original];
+    [job cleanup];
+    if (created) unlink(target.fileSystemRepresentation);
+    return safe;
+}
+
+// Downloads belong to the window, so closing the source tab after choosing
+// a file does not discard the transfer. Only this object keeps local URLs.
+@interface LumaDownloads : NSObject <WKDownloadDelegate, NSOpenSavePanelDelegate>
+@property(nonatomic, readonly) BOOL testPassed;
+- (instancetype)initWithWindow:(NSWindow *)window testing:(BOOL)testing;
+- (void)useTestOrigin:(NSURL *)url;
+- (BOOL)allows:(NSURL *)url;
+- (void)start:(WKDownload *)download fromURL:(NSURL *)url;
+- (void)cancel:(uint64_t)number;
+- (void)reveal:(uint64_t)number;
+- (void)forget:(uint64_t)number;
+- (void)shutdown;
+@end
+
+@implementation LumaDownloads {
+    __weak NSWindow *_window;
+    NSMutableDictionary<NSNumber *, LumaTransfer *> *_active;
+    NSMutableSet<LumaTransfer *> *_cancelling;
+    NSMutableDictionary<NSNumber *, NSURL *> *_saved;
+    NSMutableArray<NSNumber *> *_completed;
+    uint64_t _next;
+    NSTimer *_timer;
+    NSSavePanel *_panel;
+    LumaTransfer *_choosing;
+    void (^_decision)(NSURL *);
+    BOOL _stopped, _testing;
+    NSURL *_testURL, *_testDirectory;
+}
+- (instancetype)initWithWindow:(NSWindow *)window testing:(BOOL)testing {
+    if (!(self = [super init])) return nil;
+    _window = window;
+    _testing = testing;
+    _active = [NSMutableDictionary dictionary];
+    _cancelling = [NSMutableSet set];
+    _saved = [NSMutableDictionary dictionary];
+    _completed = [NSMutableArray array];
+    return self;
+}
+- (void)useTestOrigin:(NSURL *)url {
+    if (_testing && !_testURL && [url.scheme isEqualToString:@"http"] &&
+        [url.host isEqualToString:@"127.0.0.1"] && url.port.intValue > 0 &&
+        [url.path isEqualToString:@"/"] && !url.query && !url.fragment)
+        _testURL = [url URLByAppendingPathComponent:@"download" isDirectory:NO];
+}
+- (BOOL)allows:(NSURL *)url {
+    if (_stopped || !_window || _window.attachedSheet || _choosing || !webURL(url)) return NO;
+    if (_testing) return !_testPassed && [url isEqual:_testURL];
+    return _window.isKeyWindow;
+}
+- (BOOL)removeTestDirectory {
+    if (!_testDirectory) return YES;
+    NSURL *output = [_testDirectory URLByAppendingPathComponent:@"luma-test.txt"];
+    if (unlink(output.fileSystemRepresentation) != 0 && errno != ENOENT) return NO;
+    if (rmdir(_testDirectory.fileSystemRepresentation) != 0) return NO;
+    _testDirectory = nil;
+    return YES;
+}
+- (LumaTransfer *)transfer:(WKDownload *)download {
+    for (LumaTransfer *job in _active.allValues)
+        if (job.download == download) return job;
+    return nil;
+}
+- (void)start:(WKDownload *)download fromURL:(NSURL *)url {
+    if (_next >= 9007199254740991ULL || ![self allows:url] ||
+        (download.originalRequest && ![self allows:download.originalRequest.URL])) {
+        [download cancel:nil];
+        return;
+    }
+    LumaTransfer *job = [LumaTransfer new];
+    job.number = ++_next;
+    job.download = download;
+    _active[@(job.number)] = job;
+    download.delegate = self;
+}
+- (void)progress {
+    for (LumaTransfer *job in _active.allValues) {
+        if (!job.destination || !_active[@(job.number)]) continue;
+        NSProgress *progress = job.download.progress;
+        int64_t received = MAX(job.received, progress.completedUnitCount);
+        int64_t total = progress.totalUnitCount > 0 ? progress.totalUnitCount : job.total;
+        if (received == job.received && total == job.total) continue;
+        job.received = received;
+        job.total = total;
+        [job emit:@"active"];
+    }
+}
+- (void)finish:(LumaTransfer *)job state:(NSString *)state cancel:(BOOL)cancel {
+    if (!job || !_active[@(job.number)]) return;
+    [_active removeObjectForKey:@(job.number)];
+    if (!_active.count) {
+        [_timer invalidate];
+        _timer = nil;
+    }
+    if (job == _choosing) {
+        void (^decide)(NSURL *) = _decision;
+        _decision = nil;
+        _choosing = nil;
+        _panel.delegate = nil;
+        [_panel cancel:nil];
+        _panel = nil;
+        decide(nil);
+    } else if (cancel && job.destination && !_stopped) {
+        // Wait until WebKit has stopped writing. On quit, shutdown also
+        // cleans pending cancellations before the application loop exits.
+        [_cancelling addObject:job];
+        __weak LumaDownloads *owner = self;
+        __weak LumaTransfer *pending = job;
+        [job.download cancel:^(NSData *unused) {
+            LumaTransfer *transfer = pending;
+            if (!transfer) return;
+            [transfer cleanup];
+            LumaDownloads *manager = owner;
+            if (manager) [manager->_cancelling removeObject:transfer];
+        }];
+    } else if (cancel) {
+        [job.download cancel:nil];
+    }
+    if (![_cancelling containsObject:job]) [job cleanup];
+    if (!_stopped) [job emit:state];
+}
+- (void)cancel:(uint64_t)number {
+    [self finish:_active[@(number)] state:@"cancelled" cancel:YES];
+}
+- (void)reveal:(uint64_t)number {
+    if (_testing || _stopped) return;
+    NSURL *url = _saved[@(number)].filePathURL;
+    struct stat info;
+    if (url && lstat(url.fileSystemRepresentation, &info) == 0 && S_ISREG(info.st_mode))
+        [NSWorkspace.sharedWorkspace activateFileViewerSelectingURLs:@[url]];
+}
+- (void)forget:(uint64_t)number {
+    [_saved removeObjectForKey:@(number)];
+    [_completed removeObject:@(number)];
+}
+- (void)shutdown {
+    _stopped = YES;
+    for (NSNumber *number in _active.allKeys) [self cancel:number.unsignedLongLongValue];
+    for (LumaTransfer *job in _cancelling) [job cleanup];
+    [_cancelling removeAllObjects];
+    [_saved removeAllObjects];
+    [_completed removeAllObjects];
+    [self removeTestDirectory];
+}
+- (BOOL)available:(NSURL *)url {
+    if (!url.isFileURL || !url.path.isAbsolutePath || !validDownloadName(url.lastPathComponent)) return NO;
+    struct stat info;
+    if (lstat(url.fileSystemRepresentation, &info) == 0 || errno != ENOENT) return NO;
+    NSString *path = url.URLByStandardizingPath.path;
+    for (LumaTransfer *job in _active.allValues) {
+        if (job.destination &&
+            [job.destination.URLByStandardizingPath.path caseInsensitiveCompare:path] == NSOrderedSame)
+            return NO;
+    }
+    return YES;
+}
+- (BOOL)panel:(id)sender validateURL:(NSURL *)url error:(NSError **)error {
+    if ([self available:url]) return YES;
+    if (error) *error = [NSError errorWithDomain:@"LumaDownloads" code:1 userInfo:@{
+        NSLocalizedDescriptionKey: @"Choose a new filename. Luma cannot replace an existing file or another download."
+    }];
+    return NO;
+}
+- (void)download:(WKDownload *)download willPerformHTTPRedirection:(NSHTTPURLResponse *)response
+      newRequest:(NSURLRequest *)request decisionHandler:(void (^)(WKDownloadRedirectPolicy))decide {
+    BOOL allowed = !_testing && [self transfer:download] && webURL(request.URL);
+    if (!allowed) [self finish:[self transfer:download] state:@"error" cancel:NO];
+    decide(allowed ? WKDownloadRedirectPolicyAllow : WKDownloadRedirectPolicyCancel);
+}
+- (void)choose:(NSURL *)url forTransfer:(LumaTransfer *)job reply:(void (^)(NSURL *))reply {
+    NSURL *partial = [self available:url] ? [job stage:url] : nil;
+    if (!partial) {
+        [self finish:job state:url ? @"error" : @"cancelled" cancel:NO];
+        reply(nil);
+        return;
+    }
+    if (!_timer) {
+        __weak LumaDownloads *owner = self;
+        _timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES
+            block:^(NSTimer *timer) { [owner progress]; }];
+    }
+    reply(partial);
+    if (_active[@(job.number)]) [job emit:@"active"];
+}
+- (void)download:(WKDownload *)download decideDestinationUsingResponse:(NSURLResponse *)response
+ suggestedFilename:(NSString *)suggestion completionHandler:(void (^)(NSURL *))decide {
+    LumaTransfer *job = [self transfer:download];
+    NSHTTPURLResponse *http = [response isKindOfClass:NSHTTPURLResponse.class] ?
+                              (NSHTTPURLResponse *)response : nil;
+    if (!job || ![self allows:response.URL] || http.statusCode < 200 || http.statusCode >= 300) {
+        [self finish:job state:@"error" cancel:NO];
+        decide(nil);
+        return;
+    }
+    if (validDownloadName(suggestion)) job.name = suggestion;
+    job.total = MAX(0, response.expectedContentLength);
+    if (_testing) {
+        // Only the exact loopback fixture can reach this branch. The URL
+        // and suggested name never supply any part of the output path.
+        NSURL *root = [NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES];
+        NSString *folder = [@"luma-test-" stringByAppendingString:NSUUID.UUID.UUIDString];
+        NSURL *directory = [root URLByAppendingPathComponent:folder isDirectory:YES];
+        if (!_testDirectory && mkdir(directory.fileSystemRepresentation, 0700) == 0) {
+            _testDirectory = directory;
+            if (checkDownloadCollision(directory)) {
+                [self choose:[directory URLByAppendingPathComponent:@"luma-test.txt"]
+                 forTransfer:job reply:decide];
+                return;
+            }
+        }
+        [self finish:job state:@"error" cancel:NO];
+        decide(nil);
+        return;
+    }
+    _choosing = job;
+    _decision = [decide copy];
+    _panel = NSSavePanel.savePanel;
+    _panel.delegate = self;
+    _panel.canCreateDirectories = YES;
+    _panel.extensionHidden = NO;
+    _panel.canSelectHiddenExtension = NO;
+    _panel.showsTagField = NO;
+    _panel.nameFieldStringValue = job.name;
+    _panel.message = @"Choose a new file for this download.";
+    [_panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+        if (self->_choosing != job) return;
+        NSURL *url = result == NSModalResponseOK ? self->_panel.URL : nil;
+        void (^reply)(NSURL *) = self->_decision;
+        self->_decision = nil;
+        self->_choosing = nil;
+        self->_panel.delegate = nil;
+        self->_panel = nil;
+        [self choose:url forTransfer:job reply:reply];
+    }];
+}
+- (void)downloadDidFinish:(WKDownload *)download {
+    LumaTransfer *job = [self transfer:download];
+    if (!job) return;
+    BOOL saved = [job publish];
+    if (_testing) {
+        NSData *expected = [@"Luma download test\n" dataUsingEncoding:NSUTF8StringEncoding];
+        BOOL matches = saved && job.received == (int64_t)expected.length &&
+                       [[NSData dataWithContentsOfURL:job.destination] isEqualToData:expected];
+        [job cleanup];
+        _testPassed = [self removeTestDirectory] && matches;
+        saved = _testPassed;
+    } else if (saved) {
+        _saved[@(job.number)] = job.destination.fileReferenceURL;
+        [_completed addObject:@(job.number)];
+        if (_completed.count > 100) [self forget:_completed.firstObject.unsignedLongLongValue];
+    }
+    [self finish:job state:saved ? @"done" : @"error" cancel:NO];
+}
+- (void)download:(WKDownload *)download didFailWithError:(NSError *)error resumeData:(NSData *)data {
+    BOOL cancelled = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled;
+    [self finish:[self transfer:download] state:cancelled ? @"cancelled" : @"error" cancel:NO];
+}
+@end
 
 // Keep a full viewport for CSS vh units, menu positioning and scroll limits.
 // Only the toolbar and the popup should obscure the page or intercept clicks.
@@ -69,6 +442,7 @@ static void command(NSDictionary *message) {
 // as it remains in the tab list, including while it is in the background.
 @interface LumaPage : NSView <WKNavigationDelegate, WKUIDelegate>
 @property(nonatomic, strong, readonly) WKWebView *web;
+@property(nonatomic, weak) LumaDownloads *downloads;
 - (instancetype)initWithID:(uint64_t)tab store:(WKWebsiteDataStore *)store;
 - (void)load:(NSURL *)url;
 - (void)reload;
@@ -81,6 +455,7 @@ static void command(NSDictionary *message) {
     uint64_t _tab;
     NSURL *_requested;
     WKNavigation *_navigation;
+    WKNavigation *_downloadNavigation;
     NSTextField *_error;
     BOOL _queued;
     uint64_t _findGeneration;
@@ -202,8 +577,23 @@ static NSArray<NSString *> *observations(void) {
     }
 }
 
+- (BOOL)canDownload:(NSURL *)url {
+    return _tab && !self.hidden && [_downloads allows:url];
+}
+
+- (void)acceptDownload:(WKDownload *)download fromURL:(NSURL *)url {
+    if ([self canDownload:url]) [_downloads start:download fromURL:url];
+    else [download cancel:nil];
+}
+
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    if (action.shouldPerformDownload) {
+        BOOL allow = [self canDownload:action.request.URL] && action.sourceFrame.mainFrame &&
+                     action.navigationType == WKNavigationTypeLinkActivated;
+        decide(allow ? WKNavigationActionPolicyDownload : WKNavigationActionPolicyCancel);
+        return;
+    }
     if (!action.targetFrame || (action.navigationType == WKNavigationTypeLinkActivated &&
         ((action.modifierFlags & NSEventModifierFlagCommand) || action.buttonNumber == 2))) {
         decide(WKNavigationActionPolicyCancel);
@@ -221,12 +611,48 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationResponse:(WKNavigationResponse *)response
  decisionHandler:(void (^)(WKNavigationResponsePolicy))decide {
-    decide(webURL(response.response.URL) && response.canShowMIMEType ?
-           WKNavigationResponsePolicyAllow : WKNavigationResponsePolicyCancel);
+    if (!webURL(response.response.URL)) {
+        decide(WKNavigationResponsePolicyCancel);
+        return;
+    }
+    NSHTTPURLResponse *http = [response.response isKindOfClass:NSHTTPURLResponse.class] ?
+                              (NSHTTPURLResponse *)response.response : nil;
+    NSString *header = [http valueForHTTPHeaderField:@"Content-Disposition"];
+    NSString *mode = [[header componentsSeparatedByString:@";"].firstObject
+                       stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (response.canShowMIMEType && ![mode.lowercaseString isEqualToString:@"attachment"]) {
+        decide(WKNavigationResponsePolicyAllow);
+        return;
+    }
+    BOOL allow = response.forMainFrame && [self canDownload:response.response.URL] &&
+                 http.statusCode >= 200 && http.statusCode < 300;
+    if (allow) _downloadNavigation = _navigation;
+    decide(allow ? WKNavigationResponsePolicyDownload : WKNavigationResponsePolicyCancel);
+}
+
+- (void)webView:(WKWebView *)web navigationAction:(WKNavigationAction *)action
+ didBecomeDownload:(WKDownload *)download {
+    [self acceptDownload:download fromURL:action.request.URL];
+}
+
+// Handing a response to WKDownload interrupts the provisional navigation.
+// Keep the previous document and never mark the attachment as a visit.
+- (void)restoreAfterDownload {
+    _navigation = nil;
+    _requested = nil;
+    if (webURL(_web.URL)) [self report:NO];
+    else if (_tab) luma_page(_tab, "", "", 0, _web.canGoBack, _web.canGoForward, 0);
+}
+
+- (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response
+ didBecomeDownload:(WKDownload *)download {
+    if (_downloadNavigation && _downloadNavigation == _navigation) [self restoreAfterDownload];
+    [self acceptDownload:download fromURL:response.response.URL];
 }
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     [self invalidateFind];
+    _downloadNavigation = nil;
     _navigation = navigation;
     if (webURL(web.URL)) _requested = web.URL;
     [self report:NO];
@@ -243,6 +669,11 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
     if (_navigation && _navigation != navigation) return;
+    if (_downloadNavigation && navigation == _downloadNavigation) {
+        _downloadNavigation = nil;
+        [self restoreAfterDownload];
+        return;
+    }
     _navigation = nil;
     _requested = nil;
     [self report:YES];
@@ -250,6 +681,11 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error {
     if (_navigation && navigation && _navigation != navigation) return;
+    if (_downloadNavigation && navigation == _downloadNavigation) {
+        _downloadNavigation = nil;
+        [self restoreAfterDownload];
+        return;
+    }
     [self invalidateFind];
     _navigation = nil;
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
@@ -311,6 +747,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     WKWebView *_shell;
     WKWebsiteDataStore *_store;
     NSMutableDictionary<NSNumber *, LumaPage *> *_pages;
+    LumaDownloads *_downloads;
     uint64_t _selected;
     CGFloat _height, _bar;
     NSRect _popup;
@@ -370,6 +807,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(go, @"Forward", @"]", @"forward");
     [go addItem:NSMenuItem.separatorItem];
     item(go, @"Show History", @"y", @"history");
+    item(go, @"Downloads", @"j", @"downloads").keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagShift;
     item(go, @"Toggle Bookmark", @"d", @"star");
     item(go, @"Show Bookmarks", @"O", @"stars");
 
@@ -454,6 +893,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 - (void)stop:(int)status {
     if (_stopped) return;
     _stopped = YES;
+    [_downloads shutdown];
     _result = status;
     [NSApp stop:nil];
     // A timer or WebKit callback can stop the loop while AppKit is waiting
@@ -514,6 +954,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     _window.title = @"Luma";
     _window.delegate = self;
+    _downloads = [[LumaDownloads alloc] initWithWindow:_window testing:_testing];
 
     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
@@ -560,6 +1001,7 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
                                         NSApplicationActivationPolicyRegular];
     NSApp.delegate = self;
     [NSApp run];
+    [_downloads shutdown];
     [_timer invalidate];
     _timer = nil;
     if (_monitor) [NSEvent removeMonitor:_monitor];
@@ -582,8 +1024,10 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     } else if ([action isEqualToString:@"load"]) {
         NSURL *url = [NSURL URLWithString:value];
         if (!tab || !webURL(url)) return;
+        if (_testing) [_downloads useTestOrigin:url];
         if (!page) {
             page = [[LumaPage alloc] initWithID:tab store:_store];
+            page.downloads = _downloads;
             page.hidden = tab != _selected;
             _pages[@(tab)] = page;
             [_window.contentView addSubview:page positioned:NSWindowBelow relativeTo:_chrome];
@@ -619,6 +1063,12 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         if (tab == _selected) [page find:value backwards:[action isEqualToString:@"findPrevious"]];
     } else if ([action isEqualToString:@"endFind"]) {
         [page endFind];
+    } else if ([action isEqualToString:@"cancelDownload"]) {
+        [_downloads cancel:tab];
+    } else if ([action isEqualToString:@"revealDownload"]) {
+        [_downloads reveal:tab];
+    } else if ([action isEqualToString:@"forgetDownload"]) {
+        [_downloads forget:tab];
     } else if ([action isEqualToString:@"print"]) {
         if (_testing || !page || tab != _selected || page.hidden || page.web.hidden ||
             _window.attachedSheet || !webURL(page.web.URL)) return;
@@ -643,7 +1093,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     } else if ([action isEqualToString:@"quit"]) {
         [self stop:_testing ? 1 : 0];
     } else if ([action isEqualToString:@"finish"] && _testing) {
-        [self stop:[value isEqualToString:@"ok"] ? 0 : 1];
+        if (!_downloads.testPassed) NSLog(@"Luma download self-test did not complete");
+        [self stop:([value isEqualToString:@"ok"] && _downloads.testPassed) ? 0 : 1];
     }
 }
 @end

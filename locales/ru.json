@@ -197,5 +197,13 @@
   "Select and copy the address.": "Выделите и скопируйте адрес.",
   "Spanish": "Испанский",
   "Rust manages the tabs. WebKit renders pages.": "Вкладками управляет Rust. Страницы отображает WebKit.",
-  "Some changes take effect when you restart Luma.": "Для некоторых изменений нужен перезапуск Luma."
+  "Some changes take effect when you restart Luma.": "Для некоторых изменений нужен перезапуск Luma.",
+  "Downloading": "Загрузка",
+  "Completed": "Завершено",
+  "Failed": "Ошибка",
+  "Cancelled": "Отменено",
+  "Show in folder": "Показать в папке",
+  "Download failed": "Не удалось загрузить файл",
+  "No downloads this session": "В этом сеансе нет загрузок",
+  "Clear list": "Очистить список"
 }

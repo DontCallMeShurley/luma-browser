@@ -40,6 +40,32 @@ fn notice(msg: &str) {
     tell(json!({"kind":"notice","text":tr(msg)}));
 }
 
+// The local shell never needs a destination path or a download URL.
+fn download_id(m: &Value) -> Option<u64> {
+    m["id"]
+        .as_u64()
+        .filter(|v| (1..=9_007_199_254_740_991).contains(v))
+}
+
+fn download_event(m: &Value) -> Option<Value> {
+    let id = download_id(m)?;
+    let name = m["name"].as_str()?;
+    let state = m["state"].as_str()?;
+    if !matches!(state, "active" | "done" | "cancelled" | "error")
+        || name.is_empty()
+        || name.len() > 4096
+        || name.contains(['/', '\0'])
+    {
+        return None;
+    }
+    let received = m["received"].as_u64()?;
+    let total = m["total"].as_u64()?;
+    Some(
+        json!({"kind":"downloadEvent","id":id,"state":state,"name":name,
+                "received":received, "total":total}),
+    )
+}
+
 #[derive(Default)]
 struct Tab {
     id: u64,
@@ -503,9 +529,20 @@ impl App {
                     self.save();
                 }
             }
-            "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu" => {
-                self.action(cmd)
+            "downloadEvent" => {
+                if let Some(event) = download_event(&m) {
+                    tell(event);
+                }
+                return;
             }
+            "cancelDownload" | "revealDownload" | "forgetDownload" => {
+                if let Some(number) = download_id(&m) {
+                    native(cmd, number, "");
+                }
+                return;
+            }
+            "address" | "settings" | "history" | "stars" | "tabs" | "about" | "menu"
+            | "downloads" => self.action(cmd),
             "star" if !self.current().home => {
                 let link = self.current().link();
                 if let Some(j) = self.db.stars.iter().position(|t| t.url == link.url) {
@@ -734,6 +771,31 @@ fn start() -> Result<i32, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downloads_expose_only_status_and_a_basename() {
+        let mut msg = json!({"id":1,"state":"active","received":4,"total":0,
+                             "name":"a \"b\".txt","path":"/temp/a","url":"http://example.test/"});
+        let event = download_event(&msg).unwrap();
+        assert!(event.get("url").is_none() && event.get("path").is_none());
+        assert_eq!(event["name"], msg["name"]);
+        for id in [
+            Value::Null,
+            json!(0),
+            json!(-1),
+            json!("1"),
+            json!(1u64 << 53),
+        ] {
+            msg["id"] = id;
+            assert!(download_event(&msg).is_none());
+        }
+        msg["id"] = json!(2);
+        msg["state"] = json!("unknown");
+        assert!(download_event(&msg).is_none());
+        msg["state"] = json!("done");
+        msg["name"] = json!("/temp/a");
+        assert!(download_event(&msg).is_none());
+    }
 
     fn order(app: &App) -> Vec<(u64, bool)> {
         app.tabs.iter().map(|t| (t.id, t.pinned)).collect()

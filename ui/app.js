@@ -22,6 +22,7 @@ let translations = Object.create(null);
 function tr(key, values = {}, form = "") {
   const text = translations[key + "|" + form] ?? translations[key] ?? key;
   const label = text.replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+  if (isMac && key === "Downloads (Ctrl+J)") return label.replace("Ctrl+J", "⇧⌘J");
   return isMac ? label.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘")
     .replace("Alt+F4", "⌘Q").replace("Alt+Left", "⌘[").replace("Alt+Right", "⌘]").replace("F11", "⌃⌘F") : label;
 }
@@ -443,7 +444,7 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   pop.style.top = top + "px";
   pop.innerHTML = html;
   if (isMac) for (const hint of pop.querySelectorAll("kbd")) {
-    const macKeys = { "Ctrl+H": "⌘Y", "Alt+F4": "⌘Q" };
+    const macKeys = { "Ctrl+H": "⌘Y", "Ctrl+J": "⇧⌘J", "Alt+F4": "⌘Q" };
     hint.textContent = macKeys[hint.textContent] ??
       hint.textContent.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘");
   }
@@ -816,7 +817,108 @@ function confirmTabClose(cmd, id) {
     send(cmd, { id, targets });
   };
 }
+// Downloads are session-only. Keep active transfers and the last 100 outcomes.
+// The host owns paths and file operations. The shell only sees a display name.
+const transfers = new Map(), outcomes = [];
+const downloadStates = {active: "Downloading", done: "Completed", error: "Failed", cancelled: "Cancelled"};
+const forgottenIds = new Set();
+function discardTransfer(id) {
+  if (transfers.get(id)?.state === "done") send("forgetDownload", { id });
+  transfers.delete(id);
+  forgottenIds.add(id);
+  if (forgottenIds.size > 200) forgottenIds.delete(forgottenIds.values().next().value);
+  $('#downloadsPanel [data-download-id="' + id + '"]')?.remove();
+}
+function sizeLabel(bytes) {
+  const i = Math.min(4, Math.floor(Math.log2(Math.max(bytes, 1)) / 10));
+  return (bytes / (1024 ** i)).toLocaleString(locale, {maximumFractionDigits: 1}) +
+    " " + ["B", "KiB", "MiB", "GiB", "TiB"][i];
+}
+function drawTransfer(m) {
+  let row = $('#downloadsPanel [data-download-id="' + m.id + '"]');
+  const active = m.state === "active";
+  if (!row) {
+    row = document.createElement("li");
+    row.dataset.downloadId = m.id;
+    $("#downloadsPanel ol").prepend(row);
+  }
+  if (row.dataset.state !== m.state) {
+    const hadFocus = row.contains(document.activeElement);
+    row.dataset.state = m.state;
+    row.innerHTML = '<div><bdi dir="auto"></bdi><small></small></div>';
+    if (active) row.firstChild.append(document.createElement("progress"));
+    if (active || m.state === "done") {
+      const button = document.createElement("button");
+      button.dataset.action = active ? "cancelDownload" : "revealDownload";
+      button.dataset.onid = m.id;
+      button.textContent = active ? tr("Cancel") : tr("Show in folder");
+      row.append(button);
+    }
+    if (hadFocus) $("#downloadsPanel h3 button").focus({preventScroll:true});
+  }
+  const display = m.name.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, "�");
+  row.querySelector("bdi").textContent = display;
+  const known = active && m.total > 0;
+  row.querySelector("small").textContent = tr(downloadStates[m.state]) + " · " +
+    sizeLabel(m.received) + (known ? " / " + sizeLabel(m.total) : "");
+  const button = row.querySelector("button");
+  if (button) button.setAttribute("aria-label", button.textContent + " · " + display);
+  if (active) {
+    const progress = row.querySelector("progress");
+    progress.setAttribute("aria-label", display);
+    if (known) {
+      progress.max = Math.max(m.received, m.total);
+      progress.value = m.received;
+    } else progress.removeAttribute("value");
+  }
+}
+function downloadStatus() {
+  $("#downloadsPanel p").hidden = transfers.size !== 0;
+  $("#downloadsPanel [data-action=clearDownloads]").disabled = !outcomes.length;
+}
+function reportTransfer(m) {
+  const previous = transfers.get(m.id);
+  if (isWindows || !Number.isSafeInteger(m.id) || m.id <= 0 || forgottenIds.has(m.id) ||
+      !Object.prototype.hasOwnProperty.call(downloadStates, m.state) ||
+      typeof m.name !== "string" || !m.name || ![m.received, m.total].every(
+        n => Number.isFinite(n) && n >= 0) || (previous && previous.state !== "active")) return;
+  if (previous && m.state === "active" && previous.received > m.received) return;
+  transfers.set(m.id, m);
+  if (m.state !== "active") {
+    outcomes.push(m.id);
+    if (outcomes.length > 100) discardTransfer(outcomes.shift());
+  }
+  const toolbar = $('nav [data-action="downloads"]');
+  if (toolbar) toolbar.classList.toggle("transferring", outcomes.length < transfers.size);
+  if (panel === "downloads") {
+    drawTransfer(m);
+    downloadStatus();
+  } else if (m.state === "error") notify(tr("Download failed"));
+}
+function downloads() {
+  show("downloads", '<section id="downloadsPanel">' + heading(tr("Downloads")) +
+    '<p>' + esc(tr("No downloads this session")) + '</p><ol></ol>' +
+    '<div class="actions"><button data-action="clearDownloads">' +
+    esc(tr("Clear list")) + '</button></div></section>', {width: 412});
+  transfers.forEach(drawTransfer);
+  downloadStatus();
+  $("#downloadsPanel h3 button").focus({preventScroll:true});
+  bounds();
+}
 function action(cmd, id) {
+  if (panel === "downloads") {
+    if (cmd === "clearDownloads") {
+      outcomes.splice(0).forEach(discardTransfer);
+      downloadStatus();
+      $("#downloadsPanel h3 button").focus();
+      return;
+    }
+    if (cmd === "cancelDownload" || cmd === "revealDownload") {
+      if (transfers.get(id)?.state === (cmd === "cancelDownload" ? "active" : "done"))
+        send(cmd, { id });
+      return;
+    }
+  }
   if (cmd === "find") return findInPage();
   if (cmd === "copySupport" && panel === "support") {
     const input = $("#supportAddress");
@@ -845,6 +947,10 @@ function action(cmd, id) {
   hide();
   switch (cmd) {
     case "hide":
+      break;
+    case "downloads":
+      if (isWindows) send(cmd);
+      else downloads();
       break;
     case "menu":
       menu();
@@ -1161,6 +1267,7 @@ let captured = false,
 let saveState = null,
   sessionStatus = null;
 function receive(m) {
+  if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
   if (m.kind === "locale") setLocale(m);
   if (m.kind === "sessionStatus") sessionStatus = m;
@@ -1330,6 +1437,16 @@ async function checkDesktop(url) {
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     send("back");
     await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
+    go(url + "download");
+    await wait("WebKit download", () => outcomes.length === 1);
+    const saved = transfers.get(outcomes[0]);
+    if (saved.state !== "done" || saved.name !== "luma-test.txt" || saved.received !== 19)
+      throw new Error("Unexpected download outcome");
+    action("downloads");
+    if (!$("#downloadsPanel [data-action=revealDownload]")) throw new Error("Missing download");
+    $("#downloadsPanel [data-action=clearDownloads]").click();
+    if (transfers.size) throw new Error("Download list was not cleared");
+    hide();
     send("close");
     await wait("close tab", () => state.home && state.tabs.length === 1);
     send("finishCheck", { ok: true });

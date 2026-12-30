@@ -197,5 +197,13 @@
   "Select and copy the address.": "Selecciona y copia la dirección.",
   "Spanish": "Español",
   "Rust manages the tabs. WebKit renders pages.": "Rust gestiona las pestañas. WebKit muestra las páginas.",
-  "Some changes take effect when you restart Luma.": "Algunos cambios requieren reiniciar Luma."
+  "Some changes take effect when you restart Luma.": "Algunos cambios requieren reiniciar Luma.",
+  "Downloading": "Descargando",
+  "Completed": "Completado",
+  "Failed": "Error",
+  "Cancelled": "Cancelado",
+  "Show in folder": "Mostrar en carpeta",
+  "Download failed": "Error de descarga",
+  "No downloads this session": "No hay descargas en esta sesión",
+  "Clear list": "Borrar lista"
 }

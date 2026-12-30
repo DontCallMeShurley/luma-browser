@@ -1,10 +1,17 @@
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "luma.h"
 
+#include <fcntl.h>
+#include <glib/gstdio.h>
 #include <gtk/gtk.h>
 #include <jsc/jsc.h>
 #include <webkit2/webkit2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 typedef struct {
     uint64_t id;
@@ -15,6 +22,20 @@ typedef struct {
     gboolean find_active, find_busy, queued_backwards;
 } Page;
 
+typedef struct {
+    guint64 id;
+    WebKitDownload *source;
+    GtkFileChooserNative *chooser;
+    char *name, *path, *stage, *test_dir;
+    gint64 last_update;
+    gboolean cancelled, failed;
+} Transfer;
+
+typedef struct {
+    guint64 id;
+    char *path;
+} SavedFile;
+
 static struct {
     GtkWidget *window, *overlay, *clip, *content;
     WebKitWebView *shell;
@@ -22,6 +43,10 @@ static struct {
     JSCContext *json;
     GHashTable *pages;
     Page *selected;
+    GQueue transfers, completed;
+    guint64 transfer_id;
+    GMainLoop *draining;
+    char *test_url;
     int bar, height, status;
     cairo_rectangle_int_t panel;
     gboolean running, testing, fullscreen, shell_committed, printing;
@@ -62,6 +87,361 @@ static gboolean website(const char *uri)
     return host && *host && !g_uri_get_userinfo(parsed);
 }
 
+// A server suggestion is only a display name. Never join it to a directory.
+static char *suggested_name(const char *input)
+{
+    g_autofree char *valid = g_utf8_make_valid(input ? input : "", -1);
+    g_strdelimit(valid, "\\", '/');
+    char *leaf = strrchr(valid, '/');
+    leaf = leaf ? leaf + 1 : valid;
+    while (*leaf == '.' || g_ascii_isspace(*leaf))
+        ++leaf;
+    GString *name = g_string_new(NULL);
+    for (const char *p = leaf; *p; p = g_utf8_next_char(p)) {
+        gunichar ch = g_utf8_get_char(p);
+        if (g_unichar_iscntrl(ch) || g_unichar_type(ch) == G_UNICODE_FORMAT)
+            ch = '_';
+        if (name->len + g_unichar_to_utf8(ch, NULL) > 200)
+            break;
+        g_string_append_unichar(name, ch);
+    }
+    if (!name->len)
+        g_string_append(name, "download");
+    return g_string_free(name, FALSE);
+}
+
+static void download_event(Transfer *t, const char *state)
+{
+    if (!app.running)
+        return;
+    WebKitURIResponse *response = webkit_download_get_response(t->source);
+    guint64 total = response ? webkit_uri_response_get_content_length(response) : 0;
+    guint64 received = webkit_download_get_received_data_length(t->source);
+    if (!app.json)
+        app.json = jsc_context_new();
+    g_autoptr(JSCValue) value = jsc_value_new_string(app.json, t->name ? t->name : "download");
+    g_autofree char *name = jsc_value_to_json(value, 0);
+    if (!name)
+        return;
+    g_autofree char *json = g_strdup_printf(
+        "{\"cmd\":\"downloadEvent\",\"id\":%" G_GUINT64_FORMAT ",\"name\":%s,"
+        "\"state\":\"%s\",\"received\":%" G_GUINT64_FORMAT ",\"total\":%" G_GUINT64_FORMAT "}",
+        t->id, name, state, received, total == G_MAXUINT64 ? (guint64)0 : total);
+    t->last_update = g_get_monotonic_time();
+    luma_command(json);
+}
+
+static void close_chooser(Transfer *t)
+{
+    if (t->chooser) {
+        g_signal_handlers_disconnect_by_data(t->chooser, t);
+        gtk_native_dialog_destroy(GTK_NATIVE_DIALOG(t->chooser));
+        g_clear_object(&t->chooser);
+    }
+}
+
+static void cleanup_stage(Transfer *t)
+{
+    if (!t->stage)
+        return;
+    g_autofree char *partial = g_strconcat(t->stage, ".wkdownload", NULL);
+    g_autofree char *directory = g_path_get_dirname(t->stage);
+    g_unlink(partial);
+    g_unlink(t->stage);
+    g_rmdir(directory);
+    g_clear_pointer(&t->stage, g_free);
+}
+
+static void free_transfer(gpointer data)
+{
+    Transfer *t = data;
+    close_chooser(t);
+    if (t->source) {
+        g_signal_handlers_disconnect_by_data(t->source, t);
+        if (!t->cancelled && !t->failed)
+            webkit_download_cancel(t->source);
+        g_object_unref(t->source);
+    }
+    cleanup_stage(t);
+    if (t->test_dir) {
+        g_rmdir(t->test_dir);
+        g_free(t->test_dir);
+    }
+    g_free(t->name);
+    g_free(t->path);
+    g_free(t);
+}
+
+static void forget_file(gpointer data)
+{
+    SavedFile *file = data;
+    g_free(file->path);
+    g_free(file);
+}
+
+static void cancel_transfer(Transfer *t)
+{
+    if (t->cancelled || t->failed)
+        return;
+    t->cancelled = TRUE;
+    close_chooser(t);
+    webkit_download_cancel(t->source);
+}
+
+static gboolean stop_draining(gpointer loop)
+{
+    g_main_loop_quit(loop);
+    return G_SOURCE_CONTINUE;
+}
+
+static void shutdown_downloads(void)
+{
+    // Cancellation goes to WebKit's network process. Let it close its files
+    // before cleaning up, but never wait indefinitely for a stalled process.
+    for (GList *node = app.transfers.head; node;) {
+        Transfer *t = node->data;
+        node = node->next;
+        cancel_transfer(t);
+    }
+    if (app.transfers.length) {
+        app.draining = g_main_loop_new(NULL, FALSE);
+        guint timeout = g_timeout_add(1500, stop_draining, app.draining);
+        g_main_loop_run(app.draining);
+        g_source_remove(timeout);
+        g_clear_pointer(&app.draining, g_main_loop_unref);
+    }
+    g_queue_clear_full(&app.transfers, free_transfer);
+    g_queue_clear_full(&app.completed, forget_file);
+    g_clear_pointer(&app.test_url, g_free);
+}
+
+static void destination_created(WebKitDownload *source, const char *destination, Transfer *t)
+{
+    if (!t->cancelled && !t->failed)
+        download_event(t, "active");
+}
+
+static void download_progress(WebKitDownload *source, guint64 bytes, Transfer *t)
+{
+    if (!t->failed && !t->cancelled && g_get_monotonic_time() - t->last_update >= 200000)
+        download_event(t, "active");
+}
+
+static void download_failed(WebKitDownload *source, GError *error, Transfer *t)
+{
+    // WebKit always follows failed with finished. Never forward its URL-bearing error.
+    t->failed = TRUE;
+    if (g_error_matches(error, WEBKIT_DOWNLOAD_ERROR, WEBKIT_DOWNLOAD_ERROR_CANCELLED_BY_USER))
+        t->cancelled = TRUE;
+}
+
+static gboolean verify_test_download(Transfer *t, off_t size)
+{
+    static const char expected[] = "Luma download test\n";
+    g_autofree char *contents = NULL;
+    gsize length = 0;
+    gboolean valid = size == sizeof(expected) - 1 &&
+        g_file_get_contents(t->path, &contents, &length, NULL) &&
+        length == sizeof(expected) - 1 && !memcmp(contents, expected, length);
+    if (g_unlink(t->path) || g_rmdir(t->test_dir))
+        return FALSE;
+    g_clear_pointer(&t->test_dir, g_free);
+    return valid;
+}
+
+static void download_finished(WebKitDownload *source, Transfer *t)
+{
+    g_queue_remove(&app.transfers, t);
+    if (app.draining && !app.transfers.length)
+        g_main_loop_quit(app.draining);
+    g_signal_handlers_disconnect_by_data(source, t);
+    close_chooser(t);
+    // Publish exactly once, atomically. A new file, symlink or concurrent save
+    // at the chosen path must win without having its contents replaced.
+    struct stat st;
+    gboolean saved = app.running && !t->cancelled && !t->failed && t->stage &&
+        !lstat(t->stage, &st) && S_ISREG(st.st_mode) &&
+        !renameat2(AT_FDCWD, t->stage, AT_FDCWD, t->path, RENAME_NOREPLACE);
+    cleanup_stage(t);
+    if (saved && app.testing) {
+        saved = verify_test_download(t, st.st_size);
+    } else if (saved) {
+        // Keep only the ID and local path. A finished WebKitDownload retains
+        // the request URL, which must not become part of the download list.
+        SavedFile *file = g_new(SavedFile, 1);
+        file->id = t->id;
+        file->path = g_steal_pointer(&t->path);
+        g_queue_push_head(&app.completed, file);
+        if (app.completed.length > 100)
+            forget_file(g_queue_pop_tail(&app.completed));
+    }
+    download_event(t, saved ? "done" : t->cancelled ? "cancelled" : "error");
+    g_clear_object(&t->source);
+    free_transfer(t);
+}
+
+static char *prepare_destination(Transfer *t, const char *path)
+{
+    if (!path || !g_path_is_absolute(path))
+        return NULL;
+    g_autofree char *parent = g_path_get_dirname(path);
+    g_autofree char *directory = realpath(parent, NULL);
+    g_autofree char *leaf = g_path_get_basename(path);
+    if (!directory || !*leaf || !strcmp(leaf, ".") || !strcmp(leaf, "..") || strchr(leaf, '/'))
+        return NULL;
+    g_autofree char *target = g_build_filename(directory, leaf, NULL);
+    if (g_file_test(target, G_FILE_TEST_EXISTS | G_FILE_TEST_IS_SYMLINK))
+        return NULL;
+    for (GList *node = app.transfers.head; node; node = node->next) {
+        Transfer *other = node->data;
+        if (!g_strcmp0(other->path, target))
+            return NULL;
+    }
+    // WebKit can replace a neighboring .wkdownload file. Keep both of its
+    // filenames in a private directory on the destination filesystem.
+    g_autofree char *stage = g_build_filename(directory, ".luma-XXXXXX", NULL);
+    if (!g_mkdtemp_full(stage, 0700))
+        return NULL;
+    t->stage = g_build_filename(stage, "payload", NULL);
+    char *uri = g_filename_to_uri(t->stage, NULL, NULL);
+    if (!uri) {
+        cleanup_stage(t);
+        return NULL;
+    }
+    t->path = g_steal_pointer(&target);
+    g_free(t->name);
+    t->name = g_filename_display_basename(t->path);
+    return uri;
+}
+
+static gboolean start_transfer(Transfer *t, const char *path)
+{
+    g_autofree char *uri = prepare_destination(t, path);
+    if (!uri)
+        return FALSE;
+    close_chooser(t);
+    webkit_download_set_allow_overwrite(t->source, FALSE);
+    webkit_download_set_destination(t->source, uri);
+    return TRUE;
+}
+
+static void save_response(GtkNativeDialog *dialog, gint response, Transfer *t)
+{
+    if (response != GTK_RESPONSE_ACCEPT || !app.running || app.testing) {
+        cancel_transfer(t);
+        return;
+    }
+    g_autofree char *path = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
+    if (!start_transfer(t, path)) {
+        gtk_native_dialog_set_title(dialog, "Choose an unused name in a writable folder");
+        gtk_native_dialog_show(dialog);
+    }
+}
+
+static gboolean choose_destination(WebKitDownload *source, const char *suggested, Transfer *t)
+{
+    WebKitURIResponse *response = webkit_download_get_response(source);
+    if (t->cancelled || !app.running || !app.selected ||
+        webkit_download_get_web_view(source) != app.selected->view ||
+        !response || !website(webkit_uri_response_get_uri(response))) {
+        cancel_transfer(t);
+        return TRUE;
+    }
+    t->name = suggested_name(suggested);
+    if (app.testing) {
+        // Only the first test navigation's exact loopback fixture may bypass
+        // the save dialog. Never use server-provided text to construct a path.
+        if (t->id == 1 && app.test_url &&
+            !g_strcmp0(webkit_uri_request_get_uri(webkit_download_get_request(source)), app.test_url) &&
+            !g_strcmp0(webkit_uri_response_get_uri(response), app.test_url) &&
+            webkit_uri_response_get_status_code(response) == 200 &&
+            !strcmp(t->name, "luma-test.txt"))
+            t->test_dir = g_dir_make_tmp("luma-test-XXXXXX", NULL);
+        if (t->test_dir) {
+            g_autofree char *path = g_build_filename(t->test_dir, "luma-test.txt", NULL);
+            if (start_transfer(t, path))
+                return TRUE;
+        }
+        g_printerr("Luma could not prepare the test download.\n");
+        cancel_transfer(t);
+        return TRUE;
+    }
+    for (GList *node = app.transfers.head; node; node = node->next) {
+        Transfer *other = node->data;
+        if (other->chooser) {
+            cancel_transfer(t);
+            return TRUE;
+        }
+    }
+    t->chooser = gtk_file_chooser_native_new("Save download", GTK_WINDOW(app.window),
+        GTK_FILE_CHOOSER_ACTION_SAVE, "_Save", "_Cancel");
+    GtkFileChooser *chooser = GTK_FILE_CHOOSER(t->chooser);
+    gtk_file_chooser_set_local_only(chooser, TRUE);
+    gtk_file_chooser_set_do_overwrite_confirmation(chooser, FALSE);
+    const char *folder = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
+    if (folder)
+        gtk_file_chooser_set_current_folder(chooser, folder);
+    gtk_file_chooser_set_current_name(chooser, t->name);
+    g_signal_connect(t->chooser, "response", G_CALLBACK(save_response), t);
+    gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(t->chooser), TRUE);
+    gtk_native_dialog_show(GTK_NATIVE_DIALOG(t->chooser));
+    return TRUE; // WebKitGTK 2.40+ waits for set_destination or cancel.
+}
+
+static void download_started(WebKitWebContext *context, WebKitDownload *source, gpointer data)
+{
+    if (!app.running || context != app.sites || !app.selected ||
+        app.transfer_id >= G_GUINT64_CONSTANT(9007199254740991) ||
+        webkit_download_get_web_view(source) != app.selected->view) {
+        webkit_download_cancel(source);
+        return;
+    }
+    Transfer *t = g_new0(Transfer, 1);
+    t->id = ++app.transfer_id;
+    t->source = g_object_ref(source);
+    g_queue_push_head(&app.transfers, t);
+    g_signal_connect(source, "decide-destination", G_CALLBACK(choose_destination), t);
+    g_signal_connect(source, "created-destination", G_CALLBACK(destination_created), t);
+    g_signal_connect(source, "received-data", G_CALLBACK(download_progress), t);
+    g_signal_connect(source, "failed", G_CALLBACK(download_failed), t);
+    g_signal_connect(source, "finished", G_CALLBACK(download_finished), t);
+}
+
+static void show_directory(const char *path)
+{
+    if (!app.running || app.testing)
+        return;
+    g_autofree char *directory = g_path_get_dirname(path);
+    g_autofree char *uri = g_filename_to_uri(directory, NULL, NULL);
+    if (uri && g_file_test(directory, G_FILE_TEST_IS_DIR))
+        gtk_show_uri_on_window(GTK_WINDOW(app.window), uri, GDK_CURRENT_TIME, NULL);
+}
+
+static void reveal_finished(GObject *object, GAsyncResult *result, gpointer data)
+{
+    g_autofree char *path = data;
+    g_autoptr(GVariant) reply = g_dbus_connection_call_finish(G_DBUS_CONNECTION(object), result, NULL);
+    if (!reply)
+        show_directory(path);
+}
+
+static void reveal_ready(GObject *object, GAsyncResult *result, gpointer data)
+{
+    g_autofree char *path = data;
+    g_autoptr(GDBusConnection) bus = g_bus_get_finish(result, NULL);
+    if (!app.running || app.testing)
+        return;
+    g_autofree char *uri = g_filename_to_uri(path, NULL, NULL);
+    if (!uri || !bus) {
+        show_directory(path);
+        return;
+    }
+    const char *items[] = {uri, NULL};
+    g_dbus_connection_call(bus, "org.freedesktop.FileManager1", "/org/freedesktop/FileManager1",
+        "org.freedesktop.FileManager1", "ShowItems", g_variant_new("(^ass)", items, ""),
+        NULL, G_DBUS_CALL_FLAGS_NONE, 5000, NULL, reveal_finished, g_steal_pointer(&path));
+}
+
 // Keep the URL as data, including when a page supplies a target=_blank link.
 static void open_link(const char *uri)
 {
@@ -97,6 +477,18 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
             !g_strcmp0(uri, "about:blank"))
             return FALSE;
     } else if (website(uri)) {
+        if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+            WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
+            guint status = webkit_uri_response_get_status_code(
+                webkit_response_policy_decision_get_response(response));
+            if (status >= 200 && status < 300 && status != 204 && status != 205 &&
+                webkit_response_policy_decision_is_main_frame_main_resource(response) &&
+                !webkit_response_policy_decision_is_mime_type_supported(response)) {
+                webkit_policy_decision_download(decision);
+                return TRUE;
+            }
+            return FALSE; // WebKit also handles Content-Disposition: attachment.
+        }
         if (type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION)
             return FALSE;
         if (app.running && webkit_navigation_action_is_user_gesture(action))
@@ -406,6 +798,8 @@ static void destroy_page(gpointer data)
 
 static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
 {
+    if (!app.running)
+        return FALSE;
     guint key = gdk_keyval_to_lower(event->keyval);
     guint mods = event->state & gtk_accelerator_get_default_mod_mask();
     gboolean shift = (mods & GDK_SHIFT_MASK) != 0;
@@ -420,6 +814,7 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_f: if (!shift) cmd = "find"; break;
         case GDK_KEY_p: if (!shift) cmd = "print"; break;
         case GDK_KEY_h: cmd = "history"; break;
+        case GDK_KEY_j: if (!shift) cmd = "downloads"; break;
         case GDK_KEY_d: cmd = "star"; break;
         case GDK_KEY_b: if (shift) cmd = "toggleBar"; break;
         case GDK_KEY_o: if (shift) cmd = "stars"; break;
@@ -479,7 +874,39 @@ void luma_native(const char *action, uint64_t id, const char *value)
     Page *page = g_hash_table_lookup(app.pages, &id);
     if (!strcmp(action, "eval")) {
         webkit_web_view_evaluate_javascript(app.shell, value, -1, NULL, NULL, NULL, NULL, NULL);
+    } else if (!strcmp(action, "cancelDownload")) {
+        for (GList *node = app.transfers.head; node; node = node->next) {
+            Transfer *t = node->data;
+            if (t->id == id) {
+                cancel_transfer(t);
+                break;
+            }
+        }
+    } else if (!strcmp(action, "forgetDownload") || !strcmp(action, "revealDownload")) {
+        for (GList *node = app.completed.head; node; node = node->next) {
+            SavedFile *file = node->data;
+            if (file->id != id)
+                continue;
+            if (!strcmp(action, "forgetDownload")) {
+                g_queue_delete_link(&app.completed, node);
+                forget_file(file);
+            } else if (!app.testing) {
+                g_bus_get(G_BUS_TYPE_SESSION, NULL, reveal_ready, g_strdup(file->path));
+            }
+            break;
+        }
     } else if (!strcmp(action, "load") && id && website(value)) {
+        if (app.testing && !app.test_url) {
+            g_autoptr(GUri) origin = g_uri_parse(value, G_URI_FLAGS_ENCODED, NULL);
+            if (!origin || !g_str_has_prefix(value, "http://127.0.0.1:") ||
+                g_uri_get_port(origin) < 1 || g_strcmp0(g_uri_get_path(origin), "/") ||
+                g_uri_get_query(origin) || g_uri_get_fragment(origin)) {
+                g_printerr("Unexpected Luma test origin.\n");
+                finish(1);
+                return;
+            }
+            app.test_url = g_strconcat(value, "download", NULL);
+        }
         if (!page)
             page = create_page(id);
         webkit_web_view_load_uri(page->view, value);
@@ -559,6 +986,7 @@ int luma_run(const char *html, const char *locale, int test)
     app.bar = 88;
     app.pages = g_hash_table_new_full(g_int64_hash, g_int64_equal, NULL, destroy_page);
     app.sites = test ? webkit_web_context_new_ephemeral() : webkit_web_context_new();
+    g_signal_connect(app.sites, "download-started", G_CALLBACK(download_started), NULL);
     const char *languages[] = {locale, NULL};
     if (locale && *locale)
         webkit_web_context_set_preferred_languages(app.sites, languages);
@@ -582,6 +1010,7 @@ int luma_run(const char *html, const char *locale, int test)
     // Only the local interface receives a script handler, with its own ephemeral
     // WebKit context and content manager, both separate from all website views.
     g_autoptr(WebKitWebContext) local = webkit_web_context_new_ephemeral();
+    g_signal_connect(local, "download-started", G_CALLBACK(download_started), NULL);
     g_autoptr(WebKitUserContentManager) manager = webkit_user_content_manager_new();
     app.shell = g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", local,
                              "user-content-manager", manager, NULL);
@@ -608,6 +1037,8 @@ int luma_run(const char *html, const char *locale, int test)
     }
     if (app.timeout)
         g_source_remove(app.timeout);
+    gtk_widget_hide(app.window);
+    shutdown_downloads();
     g_hash_table_destroy(app.pages);
     gtk_widget_destroy(app.window);
     g_clear_object(&app.json);
