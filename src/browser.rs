@@ -448,9 +448,12 @@ impl Browser {
         self.tell(json!({"kind":"action","cmd":name}));
     }
     unsafe fn open(&mut self, url: Option<String>) -> Outcome<()> {
+        self.open_at(self.tabs.len(), url)
+    }
+    unsafe fn open_at(&mut self, index: usize, url: Option<String>) -> Outcome<()> {
         self.seq += 1;
         let id = self.seq;
-        self.tabs.push(Tab::new(id));
+        self.tabs.insert(index, Tab::new(id));
         self.choose(id, url.is_none());
         if let Some(s) = url {
             self.navigate(s)?
@@ -766,6 +769,13 @@ impl Browser {
                 }
             }
             "new" => self.open(None)?,
+            "newRight" => {
+                if let Some(at) = m["id"].as_u64().and_then(|anchor| {
+                    tab_order::right_of(&self.tabs, anchor, |t| (t.id, t.pinned))
+                }) {
+                    self.open_at(at, None)?;
+                }
+            }
             "reopen" => {
                 if let Some(s) = self.closed.pop() {
                     self.open(Some(s))?
@@ -826,6 +836,16 @@ impl Browser {
                 {
                     tab_order::move_to(&mut self.tabs, a, b, |t| t.pinned);
                     self.sync()
+                }
+            }
+            "moveLeft" | "moveRight" => {
+                let Some(anchor) = m.get("id").map_or(Some(self.active), Value::as_u64) else {
+                    return Ok(true);
+                };
+                if tab_order::move_one(&mut self.tabs, anchor, name == "moveRight", |t| {
+                    (t.id, t.pinned)
+                }) {
+                    self.sync();
                 }
             }
             "close" => self.close(id),

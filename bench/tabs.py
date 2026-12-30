@@ -29,6 +29,24 @@ GEOMETRY = """el => {
 }"""
 
 
+# Measure before Playwright can scroll a clipped command into view.
+MENU = """menu => {
+    const panel = menu.closest('#panel'), box = panel.getBoundingClientRect();
+    const rows = Array.from(menu.querySelectorAll('[role=menuitem]'));
+    const fits = box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+        panel.scrollWidth <= panel.clientWidth + 1 && panel.scrollHeight <= panel.clientHeight + 1 &&
+        rows.every(row => {
+            const r = row.getBoundingClientRect();
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+            return r.width > 0 && r.height > 0 && r.left >= box.left && r.right <= box.right &&
+                r.top >= box.top && r.bottom <= box.bottom && (row.disabled || row.contains(hit));
+        });
+    return {fits, items: rows.filter(r => !r.disabled).map(r => ({
+        cmd: r.dataset.action, id: Number(r.dataset.onid), hint: r.querySelector('kbd')?.textContent || ''
+    }))};
+}"""
+
+
 def exercise(page, count, host):
     failures = []
     tabs = [dict(id=6000-7*i, title=f'Sample <{i}> & "title"', url=f"https://tab-{i}.invalid/",
@@ -69,6 +87,48 @@ def exercise(page, count, host):
         verify(tab, label)
         return tab
 
+    def context(target, moves, command=None, keyboard=False):
+        tab = strip.locator(selector(target))
+        point = verify(tab, "menu target")
+        if not point["ok"]:
+            return
+        active = tab.get_attribute("aria-selected") == "true"
+        if keyboard:
+            tab.focus()
+            page.keyboard.press("Shift+F10")
+        else:
+            page.mouse.click(point["x"], point["y"], button="right")
+        menu = page.locator('#tabContext[role="menu"]')
+        details = menu.evaluate(MENU)
+        items = {item["cmd"]: item for item in details["items"]}
+        check(details["fits"], f"clipped context menu for tab {target['id']}")
+        check(len(items) == len(details["items"]), "duplicate menu commands")
+        check(items.keys() & {"moveLeft", "moveRight"} == moves, f"move boundary for tab {target['id']}")
+        for cmd in {"newRight", *moves}:
+            check(items.get(cmd, {}).get("id") == target["id"], f"{cmd} menu target")
+        for cmd, key in (("moveLeft", "PageUp"), ("moveRight", "PageDown")):
+            if cmd in moves:
+                hint = "Ctrl+Shift+" + key if active and host != "macos" else ""
+                check(items.get(cmd, {}).get("hint") == hint, f"{cmd} shortcut")
+        modifier = "⌘" if host == "macos" else "Ctrl+"
+        check(items.get("new", {}).get("hint") == modifier + "T", "new menu shortcut")
+        close_hint = modifier + "W" if active else ""
+        check(items.get("close", {}).get("hint") == close_hint, "close menu shortcut")
+        if keyboard:
+            for key, index in (("Home", 0), ("ArrowDown", 1), ("End", -1), ("ArrowUp", -2)):
+                page.keyboard.press(key)
+                focused = page.evaluate("document.activeElement.dataset.action")
+                check(focused == list(items)[index], f"menu focus after {key}")
+        if command and command in items:
+            check(not active, "command target must be a background tab")
+            menu.locator(f'[data-action="{command}"]').click()
+            sent(command, target)
+        else:
+            page.keyboard.press("Escape")
+            if keyboard:
+                check(tab.evaluate("el => el === document.activeElement"), "restore menu focus")
+        check(not menu.is_visible(), "context menu left open")
+
     state(tabs[2])
     regular = tabs[3]
     for pin in (True, False):
@@ -94,6 +154,7 @@ def exercise(page, count, host):
     page.set_viewport_size({"width":560, "height":520})
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
     verify(last, "last after resize")
+    context(tabs[-1], {"moveLeft"})
     close = last.locator(f'button[data-close="{tabs[-1]["id"]}"]')
     check(close.count()==1, "missing close")
     if close.count():
@@ -104,6 +165,32 @@ def exercise(page, count, host):
             page.mouse.click(r["x"], r["y"])
             sent("close", tabs[-1])
     select(tabs[0], "first after resize")
+    # Each probe starts with the same host order. The mock records requests
+    # without simulating native insertion or movement.
+    context(tabs[1], {"moveLeft"}, "moveLeft")
+    context(tabs[2], {"moveRight"}, "moveRight")
+    context(tabs[3], {"moveLeft", "moveRight"}, "newRight")
+    state(tabs[3])
+    context(tabs[3], {"moveLeft", "moveRight"}, keyboard=True)
+    context(tabs[0], {"moveRight"}, "newRight")
+
+    # Moving a background tab rebuilds the strip. Preserve keyboard focus
+    # on that tab, then follow the active tab on a selection-only switch.
+    anchor, active = tabs[2], tabs[3]
+    context(anchor, {"moveRight"}, "moveRight", keyboard=True)
+    tabs[2], tabs[3] = active, anchor
+    state(active)
+    check(page.evaluate("document.activeElement.dataset.tab") == str(anchor["id"]), "background move focus")
+    page.evaluate("window.priorTabs = Array.from(document.querySelectorAll('#tabs [role=tab]'))")
+    changed = state(tabs[-1])
+    verify(changed, "switched with keyboard focus")
+    check(changed.evaluate("el => el === document.activeElement && el.tabIndex === 0"), "selected tab focus")
+    check(strip.locator('[role=tab][tabindex="0"]').count() == 1, "single tab stop")
+    check(page.evaluate("priorTabs.every((el,i) => el === document.querySelector('#tabs').children[i])"),
+          "selection replaced tab nodes")
+    page.locator("#address").focus()
+    state(tabs[0])
+    check(page.evaluate("document.activeElement.id") == "address", "stole address focus")
     return failures
 
 

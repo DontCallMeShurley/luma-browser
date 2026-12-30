@@ -143,6 +143,7 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
   dragging = 0,
   toastTimer,
   lastTabs = "",
+  stripActive = 0,
   lastLib = "",
   priorAddress = "",
   stamp = "";
@@ -335,23 +336,49 @@ function updateStar() {
   star.setAttribute("aria-label", star.title);
   star.hidden = state.home;
 }
-function refresh() {
-  const t = current(),
-    key = JSON.stringify([state.tabs, state.active]);
-  if (key !== lastTabs && !dragging) {
-    lastTabs = key;
-    tablist.innerHTML = state.tabs.map((tab) => {
-      const label = esc(tab.title + (tab.pinned ? tr(" · Pinned") : "") +
-        (tab.sleeping ? tr(" · Loads when selected") : ""));
-      const close = tab.pinned ? "" :
-        `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
-      const classes = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
-      return `<div role="tab" aria-selected="${tab.id === state.active}" class="${classes}" title="${label}" aria-label="${label}" data-tab="${tab.id}" draggable="true">` +
-        favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
-        (tab.mute ? icon("mute") : "") + close + "</div>";
-    }).join("");
-    tabSize();
+function refreshTabs() {
+  if (dragging) return;
+  const key = JSON.stringify(state.tabs);
+  const switched = stripActive !== state.active;
+  if (!switched && key === lastTabs) return;
+  const focused = document.activeElement?.dataset.tab;
+  // A selection change only affects two tabs. Leave other DOM nodes and
+  // their images intact, including the keyboard focus on the tab strip.
+  if (key === lastTabs) {
+    const previous = tablist.querySelector('[aria-selected="true"]');
+    const selected = tablist.children[state.tabs.findIndex(t => t.id === state.active)];
+    if (previous && selected) {
+      previous.setAttribute("aria-selected", "false");
+      previous.tabIndex = -1;
+      selected.setAttribute("aria-selected", "true");
+      selected.tabIndex = 0;
+      stripActive = state.active;
+      if (focused) selected.focus({ preventScroll: true });
+      tabSize();
+      return;
+    }
   }
+  lastTabs = key;
+  stripActive = state.active;
+  tablist.innerHTML = state.tabs.map((tab) => {
+    const label = esc(tab.title + (tab.pinned ? tr(" · Pinned") : "") +
+      (tab.sleeping ? tr(" · Loads when selected") : ""));
+    const close = tab.pinned ? "" :
+      `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
+    const classes = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
+    return `<div role="tab" aria-selected="${tab.id === state.active}" tabindex="${tab.id === state.active ? 0 : -1}" aria-haspopup="menu" class="${classes}" title="${label}" aria-label="${label}" data-tab="${tab.id}" draggable="true">` +
+      favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
+      (tab.mute ? icon("mute") : "") + close + "</div>";
+  }).join("");
+  if (focused) {
+    const target = !switched && [...tablist.children].find(el => el.dataset.tab === focused);
+    (target || tablist.querySelector('[aria-selected="true"]'))?.focus({ preventScroll: true });
+  }
+  tabSize();
+}
+function refresh() {
+  const t = current();
+  refreshTabs();
   $("#max").innerHTML = icon(state.max ? "restore" : "max");
   $("#max").title = state.max ? tr("Restore") : tr("Maximize");
   $("#home").hidden = !state.home;
@@ -1203,6 +1230,11 @@ function action(cmd, id) {
     case "closeRight":
       confirmTabClose(cmd, id);
       break;
+    case "moveLeft":
+    case "moveRight":
+      tablist.querySelector(`[data-tab="${id}"]`)?.focus({ preventScroll: true });
+      send(cmd, { id });
+      break;
     case "reload":
       if (state.home) {
         addr.value = "";
@@ -1326,7 +1358,7 @@ document.addEventListener("mousedown", (e) => {
     send("close", { id: +item.dataset.tab });
     return;
   }
-  if (e.button !== 0) return;
+  if (e.button !== 0 || (item && isMac && e.ctrlKey)) return;
   if (panel && !e.target.closest("#panel,[data-action],#omni,#search")) hide();
   if (e.target.closest("#drag") || e.target.id === "strip") {
     if (e.detail === 2) send("maximize");
@@ -1399,26 +1431,78 @@ tablist.ondragend = () => {
   lastTabs = "";
   refresh();
 };
+function tabContext(el, left, top) {
+  const index = state.tabs.findIndex(t => t.id === +el.dataset.tab), t = state.tabs[index];
+  if (!t) return;
+  const active = t.id === state.active;
+  const canMove = step => {
+    const neighbor = state.tabs[index + step];
+    return neighbor && !!neighbor.pinned === !!t.pinned;
+  };
+  const entry = (pic, label, cmd, hot = "", disabled = false) =>
+    item(pic, label, cmd, hot, 'role="menuitem" tabindex="-1"' +
+      (cmd === "new" ? "" : ` data-onid="${t.id}"`) + (disabled ? " disabled" : ""));
+  const hints = active && !isMac;
+  show(
+    "context",
+    `<div id="tabContext" role="menu" aria-label="${esc(t.title || tr("New tab"))}">` +
+      entry("plus", tr("New tab"), "new", "Ctrl+T") +
+      entry("tabs", tr("New tab to the right"), "newRight") +
+      entry("duplicate", tr("Duplicate"), "duplicate") +
+      entry("pin", t.pinned ? tr("Unpin tab") : tr("Pin tab"), "togglePinned") +
+      (t.url && !isMac
+        ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
+        : "") +
+      (canMove(-1) ? entry("back", tr("Move tab left"), "moveLeft", hints ? "Ctrl+Shift+PageUp" : "") : "") +
+      (canMove(1) ? entry("forward", tr("Move tab right"), "moveRight", hints ? "Ctrl+Shift+PageDown" : "") : "") +
+      "<hr>" +
+      entry("cross", tr("Close tab"), "close", active ? "Ctrl+W" : "") +
+      entry("tabs", tr("Close other tabs"), "closeOthers", "", !tabTargets("closeOthers", t.id).length) +
+      entry("forward", tr("Close tabs to the right"), "closeRight", "", !tabTargets("closeRight", t.id).length) +
+      "</div>",
+    { left, top, width: hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
+  );
+  const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
+  options[0].focus({ preventScroll: true });
+  menu.onkeydown = (e) => {
+    if (e.key === "Escape" || e.key === "Tab") {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+      tablist.querySelector(`[data-tab="${t.id}"]`)?.focus();
+      return;
+    }
+    const i = options.indexOf(document.activeElement);
+    const next = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: options.length - 1 }[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    options[next]?.focus();
+  };
+}
 tablist.oncontextmenu = (e) => {
   e.preventDefault();
   const el = e.target.closest("[data-tab]");
+  if (el) tabContext(el, e.clientX, e.clientY);
+};
+tablist.onkeydown = (e) => {
+  const el = e.target.closest("[data-tab]");
   if (!el) return;
-  const t = state.tabs.find((t) => t.id === +el.dataset.tab),
-    id = `data-onid="${t.id}"`;
-  show(
-    "context",
-    item("plus", tr("New tab"), "new", "Ctrl+T") +
-      item("duplicate", tr("Duplicate"), "duplicate", "", id) +
-      item("pin", t.pinned ? tr("Unpin tab") : tr("Pin tab"), "togglePinned", "", id) +
-      (t.url && !isMac
-        ? item(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute", "", id)
-        : "") +
-      "<hr>" +
-      item("cross", tr("Close tab"), "close", "Ctrl+W", id) +
-      item("tabs", tr("Close other tabs"), "closeOthers", "", id + (tabTargets("closeOthers", t.id).length ? "" : " disabled")) +
-      item("forward", tr("Close tabs to the right"), "closeRight", "", id + (tabTargets("closeRight", t.id).length ? "" : " disabled")),
-    { left: e.clientX, top: e.clientY, width: 274 },
-  );
+  if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey)) {
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    tabContext(el, r.left, r.bottom);
+  } else if (el === e.target && !e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      send("select", { id: +el.dataset.tab });
+    } else {
+      const next = { ArrowLeft: el.previousElementSibling, ArrowRight: el.nextElementSibling,
+        Home: tablist.firstElementChild, End: tablist.lastElementChild }[e.key];
+      if (!next) return;
+      e.preventDefault();
+      next.focus();
+    }
+  }
 };
 let captured = false,
   regionOK = false;
@@ -1593,17 +1677,38 @@ async function checkBookmarkEdits(wait, url) {
     db.stars[1].folders?.[0] === "Open pages" && db.stars[2].folders?.[0] === "Saved & edited");
 }
 async function checkTabGroups(wait) {
+  function choose(id, cmd, unavailable) {
+    const tab = tablist.querySelector(`[data-tab="${id}"]`);
+    tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+    for (const direction of unavailable) {
+      if ($(`#tabContext [data-action="${direction}"]:enabled`)) throw Error("Invalid tab move " + direction);
+    }
+    const entry = $(`#tabContext [data-action="${cmd}"]:enabled`);
+    if (!entry || +entry.dataset.onid !== id) throw Error("Wrong tab target for " + cmd);
+    entry.click();
+  }
   const keep = state.active;
   send("togglePinned", { id: keep });
   await wait("pin first tab", () => current().pinned);
   send("new");
   await wait("add regular tab", () => state.tabs.length === 2);
+  const last = state.active;
+  choose(keep, "newRight", ["moveLeft", "moveRight"]);
+  await wait("new tab after pinned group", () => state.tabs.length === 3 && state.tabs[0].id === keep &&
+    state.tabs[1].id === state.active && !current().pinned && state.tabs[2].id === last);
   const middle = state.active;
-  send("new");
-  await wait("third tab", () => state.tabs.length === 3);
+  choose(last, "moveLeft", ["moveRight"]);
+  await wait("move background tab left", () => state.active === middle &&
+    state.tabs[1].id === last && state.tabs[2].id === middle);
+  choose(last, "moveRight", ["moveLeft"]);
+  await wait("move background tab right", () => state.active === middle &&
+    state.tabs[1].id === middle && state.tabs[2].id === last);
+  choose(middle, "newRight", ["moveLeft"]);
+  await wait("new tab between regular tabs", () => state.tabs.length === 4 && state.tabs[1].id === middle &&
+    state.tabs[2].id === state.active && !current().pinned && state.tabs[3].id === last);
   action("closeOthers", middle);
   $("#panel .actions [data-action=hide]").click();
-  if (panel || state.tabs.length !== 3) throw Error("Cancel group close");
+  if (panel || state.tabs.length !== 4) throw Error("Cancel group close");
   action("closeRight", middle);
   $("#confirmTabs").click();
   await wait("close right and keep pinned tab", () =>

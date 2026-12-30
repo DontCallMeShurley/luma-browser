@@ -304,8 +304,11 @@ impl App {
         }
     }
     fn open(&mut self, url: Option<String>) {
+        self.open_at(self.tabs.len(), url)
+    }
+    fn open_at(&mut self, index: usize, url: Option<String>) {
         self.seq += 1;
-        self.tabs.push(Tab::new(self.seq));
+        self.tabs.insert(index, Tab::new(self.seq));
         self.active = self.seq;
         if let Some(address) = url {
             self.navigate(&address)
@@ -414,6 +417,14 @@ impl App {
                 return;
             }
             "new" => self.open(None),
+            "newRight" => {
+                if let Some(at) = m["id"].as_u64().and_then(|anchor| {
+                    crate::tab_order::right_of(&self.tabs, anchor, |t| (t.id, t.pinned))
+                }) {
+                    self.open_at(at, None);
+                }
+                return;
+            }
             "select" => self.select(id),
             "close" => self.close(id),
             "closeWindow" => native("quit", 0, ""),
@@ -471,6 +482,16 @@ impl App {
                     (self.index(id), m["to"].as_u64().and_then(|j| self.index(j)))
                 {
                     crate::tab_order::move_to(&mut self.tabs, from, to, |t| t.pinned);
+                }
+            }
+            "moveLeft" | "moveRight" => {
+                let Some(anchor) = m.get("id").map_or(Some(self.active), Value::as_u64) else {
+                    return;
+                };
+                if !crate::tab_order::move_one(&mut self.tabs, anchor, cmd == "moveRight", |t| {
+                    (t.id, t.pinned)
+                }) {
+                    return;
                 }
             }
             "mute" => {
@@ -825,6 +846,58 @@ mod tests {
 
     fn order(app: &App) -> Vec<(u64, bool)> {
         app.tabs.iter().map(|t| (t.id, t.pinned)).collect()
+    }
+
+    #[test]
+    fn explicit_bad_tab_ids_never_fall_back_to_the_active_tab() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.command(json!({"cmd":"new"}));
+        app.command(json!({"cmd":"new"}));
+        app.command(json!({"cmd":"select","id":2}));
+        let initial = order(&app);
+        app.command(json!({"cmd":"newRight"}));
+        for id in [json!(null), json!("2"), json!(-1), json!(1.5), json!(99)] {
+            for cmd in ["moveLeft", "moveRight", "newRight"] {
+                app.command(json!({"cmd":cmd,"id":id}));
+                assert_eq!(order(&app), initial);
+                assert_eq!(app.active, 2);
+                assert_eq!(app.seq, 3);
+            }
+        }
+    }
+
+    #[test]
+    fn adjacent_commands_preserve_sleeping_tabs_and_select_only_new_tabs() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.restore(Snapshot {
+            clean: true,
+            active: Some(3),
+            pinned: 2,
+            urls: (1..=4)
+                .map(|i| format!("https://example.org/{i}"))
+                .collect(),
+        });
+        app.command(json!({"cmd":"moveRight","id":2}));
+        app.command(json!({"cmd":"moveLeft"}));
+        assert_eq!(order(&app), [(3, true), (2, true), (5, false), (4, false)]);
+        assert_eq!(app.active, 5);
+        app.command(json!({"cmd":"moveRight"}));
+        assert_eq!(order(&app), [(3, true), (2, true), (4, false), (5, false)]);
+        assert_eq!(app.active, 5);
+
+        app.command(json!({"cmd":"newRight","id":3}));
+        assert_eq!(app.active, 6);
+        assert_eq!(app.index(6), Some(2));
+        assert!(app.current().home && !app.current().pinned);
+        app.command(json!({"cmd":"newRight","id":4}));
+        assert_eq!(app.active, 7);
+        assert_eq!(app.index(7), Some(4));
+        assert!(app.current().home && !app.current().pinned);
+        app.command(json!({"cmd":"new"}));
+        assert_eq!(app.tabs.last().unwrap().id, app.active);
+        assert!(app.tabs.iter().all(|t| t.loaded == (t.id == 5)));
     }
 
     #[test]

@@ -80,6 +80,8 @@ fn key_command(key: u32, ctrl: bool, shift: bool, alt: bool) -> Option<Value> {
             0x44 => "star",
             0x09 if shift => "prev",
             0x09 => "next",
+            0x21 if shift => "moveLeft",
+            0x22 if shift => "moveRight",
             0x21 => "prev",
             0x22 => "next",
             0x42 if shift => "toggleBar",
@@ -374,6 +376,22 @@ impl View {
 #[cfg(test)]
 mod test {
     use super::*;
+    #[test]
+    fn moving_tabs_uses_shift_and_keeps_page_navigation_distinct() {
+        for (key, select, reorder) in [(0x21, "prev", "moveLeft"), (0x22, "next", "moveRight")] {
+            assert_eq!(
+                key_command(key, true, false, false),
+                Some(json!({"cmd": select}))
+            );
+            assert_eq!(
+                key_command(key, true, true, false),
+                Some(json!({"cmd": reorder}))
+            );
+            assert!(key_command(key, false, true, false).is_none());
+            assert!(key_command(key, true, true, true).is_none());
+        }
+    }
+
     #[test]
     fn keys() {
         assert_eq!(

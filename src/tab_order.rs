@@ -28,6 +28,35 @@ pub fn move_to<T>(tabs: &mut Vec<T>, from: usize, to: usize, pinned: impl Fn(&T)
     tabs.insert(to, item);
 }
 
+/// A fresh tab is unpinned, so it cannot split the pinned prefix.
+pub fn right_of<T>(tabs: &[T], anchor: u64, describe: impl Fn(&T) -> (u64, bool)) -> Option<usize> {
+    let index = tabs.iter().position(|t| describe(t).0 == anchor)?;
+    Some(if describe(&tabs[index]).1 {
+        tabs.partition_point(|t| describe(t).1)
+    } else {
+        index + 1
+    })
+}
+
+pub fn move_one<T>(
+    tabs: &mut [T],
+    anchor: u64,
+    right: bool,
+    describe: impl Fn(&T) -> (u64, bool),
+) -> bool {
+    let Some(from) = tabs.iter().position(|t| describe(t).0 == anchor) else {
+        return false;
+    };
+    let Some(to) = from.checked_add_signed(if right { 1 } else { -1 }) else {
+        return false;
+    };
+    if to >= tabs.len() || describe(&tabs[from]).1 != describe(&tabs[to]).1 {
+        return false;
+    }
+    tabs.swap(from, to);
+    true
+}
+
 /// Validate the exact list that was shown in the confirmation. Another tab
 /// can open, close or move before the native host receives the command.
 pub fn take_group<T>(
@@ -65,6 +94,31 @@ pub fn take_group<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_tab_follows_the_anchor_or_the_last_pin() {
+        let tabs = [(8, true), (4, true), (3, false), (1, false)];
+        assert_eq!(right_of(&tabs, 8, |t| *t), Some(2));
+        assert_eq!(right_of(&tabs, 4, |t| *t), Some(2));
+        assert_eq!(right_of(&tabs[..2], 8, |t| *t), Some(2));
+        assert_eq!(right_of(&tabs, 3, |t| *t), Some(3));
+        assert_eq!(right_of(&tabs, 1, |t| *t), Some(4));
+        assert_eq!(right_of(&tabs, 9, |t| *t), None);
+        assert_eq!(right_of(&tabs[..0], 8, |t| *t), None);
+    }
+
+    #[test]
+    fn one_step_never_wraps_or_crosses_the_pin_boundary() {
+        let original = [(8, true), (4, true), (3, false), (1, false)];
+        let mut tabs = original;
+        for (id, right) in [(8, false), (4, true), (3, false), (1, true), (9, false)] {
+            assert!(!move_one(&mut tabs, id, right, |t| *t));
+            assert_eq!(tabs, original);
+        }
+        assert!(move_one(&mut tabs, 8, true, |t| *t));
+        assert!(move_one(&mut tabs, 1, false, |t| *t));
+        assert_eq!(tabs, [(4, true), (8, true), (1, false), (3, false)]);
+    }
 
     #[test]
     fn group_close_never_touches_pins_or_a_changed_target_list() {

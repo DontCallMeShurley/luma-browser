@@ -820,6 +820,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     [window addItem:NSMenuItem.separatorItem];
     item(window, @"Previous Tab", @"{", @"prev");
     item(window, @"Next Tab", @"}", @"next");
+    item(window, @"Move Tab Left", @"", @"moveLeft");
+    item(window, @"Move Tab Right", @"", @"moveRight");
     item(window, @"Search Tabs", @"A", @"tabs");
     NSApp.windowsMenu = window;
 }

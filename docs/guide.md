@@ -24,6 +24,7 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | --- | --- | --- |
 | Focus address bar | Ctrl+L | ⌘L |
 | New tab / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
+| Move the current tab left or right | Ctrl+Shift+Page Up / Page Down | Window → Move Tab Left / Right |
 | Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
 | Reload | Ctrl+R | ⌘R |
 | Toggle bookmark | Ctrl+D | ⌘D |
@@ -36,6 +37,8 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Print | Ctrl+P | ⌘P |
 
 Use the arrow at the left of the tab strip to search tabs. When tabs overflow, scroll the strip with the mouse wheel. Selecting a tab brings it into view.
+
+Right-click a tab and choose **New tab to the right** to open a blank tab beside it. From a pinned tab the new tab opens after the last pin. **Move tab left** and **Move tab right** move the clicked tab one position within its group without selecting a background page.
 
 Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
 

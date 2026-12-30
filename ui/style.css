@@ -121,6 +121,7 @@ button {
   align-items: center;
   justify-content: center;
 }
+.tab:focus-visible,
 button:focus-visible,
 select:focus-visible {
   outline: 2px solid var(--accent);
@@ -751,6 +752,17 @@ nav .icon svg {
 .row kbd {
   font: 12px "Segoe UI";
   color: var(--dim);
+}
+#panel #tabContext .row {
+  gap: 10px;
+  padding-inline: 14px;
+}
+#tabContext kbd:empty { display: none; }
+@media (max-height: 540px) {
+  #panel #tabContext .row {
+    min-height: 30px;
+    padding-block: 4px;
+  }
 }
 .row small {
   display: block;
