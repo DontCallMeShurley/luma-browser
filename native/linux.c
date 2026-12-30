@@ -17,6 +17,9 @@ typedef struct {
     uint64_t id;
     WebKitWebView *view;
     gboolean committed, failed;
+    char *direct;
+    gboolean sent;
+    guint64 retry;
     WebKitFindController *find; // Borrowed from view on first use.
     char *queued_query;
     gboolean find_active, find_busy, queued_backwards;
@@ -45,7 +48,7 @@ static struct {
     GHashTable *pages;
     Page *selected;
     GQueue transfers, completed;
-    guint64 transfer_id;
+    guint64 transfer_id, retry_id;
     GMainLoop *draining;
     char *test_url;
     int bar, height, status;
@@ -466,6 +469,22 @@ static void open_link(const char *uri)
         luma_command(json);
 }
 
+static void forget_direct(Page *page)
+{
+    g_clear_pointer(&page->direct, g_free);
+    page->sent = FALSE;
+    page->retry = 0;
+}
+
+static void load_direct(Page *page, const char *uri)
+{
+    g_autofree char *target = g_strdup(uri);
+    forget_direct(page);
+    if (strlen(target) <= 8192)
+        page->direct = g_strdup(target);
+    webkit_web_view_load_uri(page->view, target);
+}
+
 static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision,
                               WebKitPolicyDecisionType type, gpointer data)
 {
@@ -475,7 +494,17 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
         type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
         action = webkit_navigation_policy_decision_get_navigation_action(
             WEBKIT_NAVIGATION_POLICY_DECISION(decision));
-        uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
+        WebKitURIRequest *request = webkit_navigation_action_get_request(action);
+        uri = webkit_uri_request_get_uri(request);
+        Page *page = data;
+        if (page && page->direct && type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
+            if (page->sent || g_strcmp0(page->direct, uri) ||
+                g_strcmp0(webkit_uri_request_get_http_method(request), "GET") ||
+                webkit_navigation_action_is_redirect(action))
+                forget_direct(page);
+            else
+                page->sent = TRUE;
+        }
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         uri = webkit_uri_response_get_uri(webkit_response_policy_decision_get_response(response));
@@ -606,7 +635,8 @@ static void report(Page *page, gboolean loading, gboolean visited)
     if (website(uri))
         luma_page(page->id, uri, title ? title : "", loading,
                   webkit_web_view_can_go_back(view), webkit_web_view_can_go_forward(view),
-                  visited);
+                  visited, !loading && !visited && page->retry &&
+                  !g_strcmp0(uri, page->direct) ? page->retry : 0);
 }
 
 static void page_changed(WebKitWebView *view, GParamSpec *property, Page *page)
@@ -722,16 +752,42 @@ static void page_load(WebKitWebView *view, WebKitLoadEvent event, Page *page)
         end_find(page);
         page->committed = FALSE;
         page->failed = FALSE;
+    } else if (event == WEBKIT_LOAD_REDIRECTED) {
+        forget_direct(page);
     } else if (event == WEBKIT_LOAD_COMMITTED) {
+        // WebKit may commit its own error page after load-failed.
+        if (!page->retry)
+            forget_direct(page);
         page->find_busy = FALSE;
         page->committed = TRUE;
     } else if (event == WEBKIT_LOAD_FINISHED && page->committed && !page->failed) {
         WebKitWebResource *resource = webkit_web_view_get_main_resource(view);
         WebKitURIResponse *response = resource ? webkit_web_resource_get_response(resource) : NULL;
         guint status = response ? webkit_uri_response_get_status_code(response) : 0;
+        if (status)
+            forget_direct(page);
         visited = status >= 200 && status < 400;
     }
     report(page, event != WEBKIT_LOAD_FINISHED, visited);
+}
+
+static gboolean connection_error(const GError *error)
+{
+    return g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_TRANSPORT) ||
+           g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_NOT_FOUND) ||
+           g_error_matches(error, G_RESOLVER_ERROR, G_RESOLVER_ERROR_TEMPORARY_FAILURE) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_NOT_FOUND) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_HOST_UNREACHABLE) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_NETWORK_UNREACHABLE) ||
+           g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
+}
+
+static gboolean tls_failed(WebKitWebView *view, const char *uri, GTlsCertificate *certificate,
+                           GTlsCertificateFlags flags, Page *page)
+{
+    forget_direct(page);
+    return FALSE;
 }
 
 static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const char *uri,
@@ -745,6 +801,11 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
         return TRUE;
     }
     page->failed = TRUE;
+    if (event == WEBKIT_LOAD_STARTED && page->sent && !page->retry &&
+        !g_strcmp0(page->direct, uri) && connection_error(error))
+        page->retry = ++app.retry_id;
+    else
+        forget_direct(page);
     return FALSE; // WebKit's error page has no successful HTTP response.
 }
 
@@ -759,6 +820,7 @@ static void process_terminated(WebKitWebView *view, WebKitWebProcessTerminationR
         page->find_busy = FALSE;
         g_clear_pointer(&page->queued_query, g_free);
         page->failed = TRUE;
+        forget_direct(page);
         report(page, FALSE, FALSE);
     }
 }
@@ -784,6 +846,7 @@ static Page *create_page(uint64_t id)
     page->id = id;
     page->view = WEBKIT_WEB_VIEW(webkit_web_view_new_with_context(app.sites));
     observe(page->view, page);
+    g_signal_connect(page->view, "load-failed-with-tls-errors", G_CALLBACK(tls_failed), page);
     g_signal_connect(page->view, "load-changed", G_CALLBACK(page_load), page);
     g_signal_connect(page->view, "notify::title", G_CALLBACK(page_changed), page);
     g_signal_connect(page->view, "notify::uri", G_CALLBACK(page_changed), page);
@@ -801,6 +864,7 @@ static void destroy_page(gpointer data)
     if (page->find)
         g_signal_handlers_disconnect_by_data(page->find, page);
     g_free(page->queued_query);
+    forget_direct(page);
     g_signal_handlers_disconnect_by_data(page->view, page);
     gtk_widget_destroy(GTK_WIDGET(page->view));
     g_free(page);
@@ -1048,7 +1112,12 @@ void luma_native(const char *action, uint64_t id, const char *value)
         }
         if (!page)
             page = create_page(id);
-        webkit_web_view_load_uri(page->view, value);
+        load_direct(page, value);
+    } else if (!strcmp(action, "retry") && page && page == app.selected && page->retry &&
+               !webkit_web_view_is_loading(page->view) && website(page->direct) &&
+               !g_strcmp0(page->direct, webkit_web_view_get_uri(page->view)) &&
+               g_ascii_strtoull(value, NULL, 10) == page->retry) {
+        load_direct(page, page->direct);
     } else if (!strcmp(action, "select") && page != app.selected) {
         fullscreen(FALSE);
         if (app.selected) {

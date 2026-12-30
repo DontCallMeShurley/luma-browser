@@ -448,6 +448,21 @@ nav .icon svg {
   height: 19px;
   stroke-width: 2;
 }
+#reload[data-action="retry"] {
+  color: var(--accent);
+  background: var(--chip);
+}
+#reload[data-action="retry"]:hover { background: var(--hover2); }
+@media (min-width: 560px) {
+  #reload[data-action="retry"] {
+    width: auto;
+    gap: 5px;
+    margin-inline: 4px;
+    padding-inline: 10px;
+    border-radius: 18px;
+  }
+  #reload[data-action="retry"]::after { content: attr(title); }
+}
 #omni {
   display: flex;
   align-items: center;

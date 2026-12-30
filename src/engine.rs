@@ -28,6 +28,62 @@ pub(super) enum Navigation {
     Failed(u64),
 }
 
+// Navigate submits a fresh GET. Never retry a page's own navigation via
+// Reload, which can submit form data or reload an older document.
+#[derive(Default)]
+enum DirectGet {
+    #[default]
+    None,
+    Issued(String),
+    Pending(u64, String),
+    Failed(u64, String, u64),
+}
+
+impl DirectGet {
+    fn start(&mut self, nav: u64, url: &str, direct: bool) {
+        if let Self::Issued(original) = std::mem::take(self) {
+            if direct && original == url {
+                *self = Self::Pending(nav, original);
+            }
+        }
+    }
+
+    fn finish(&mut self, nav: u64, error: COREWEBVIEW2_WEB_ERROR_STATUS) {
+        if !matches!(self, Self::Pending(id, _) if *id == nav) {
+            return;
+        }
+        let Self::Pending(_, url) = std::mem::take(self) else {
+            return;
+        };
+        if matches!(
+            error,
+            COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT
+                | COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET
+                | COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED
+                | COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED
+                | COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE
+                | COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT
+        ) {
+            // Navigation IDs can repeat after unloading and recreating a view.
+            thread_local! {static TICKET: Cell<u64> = const {Cell::new(0)};}
+            let ticket = TICKET.get() + 1;
+            TICKET.set(ticket);
+            *self = Self::Failed(nav, url, ticket);
+        }
+    }
+
+    fn token(&self, navigation: Navigation, url: &str) -> Option<u64> {
+        match self {
+            Self::Failed(nav, original, ticket)
+                if navigation == Navigation::Failed(*nav) && original == url =>
+            {
+                Some(*ticket)
+            }
+            _ => None,
+        }
+    }
+}
+
 // The browser reads the controller's live Source when handling an event. Check
 // the ID both in the callback and again after any time spent in the UI queue.
 #[derive(Clone)]
@@ -222,6 +278,7 @@ pub struct View {
     reduced_memory: Applied<bool>,
     bounds: Applied<RECT>,
     navigation: Rc<Cell<Navigation>>,
+    direct: Rc<RefCell<DirectGet>>,
     pub ctl: ICoreWebView2Controller,
     pub web: ICoreWebView2,
 }
@@ -603,6 +660,8 @@ impl View {
         let shell = (id == 0).then(|| Rc::new(Cell::new(ShellPhase::Initial)));
         let guard = shell.clone();
         let starting = Rc::downgrade(&navigation);
+        let direct = Rc::new(RefCell::new(DirectGet::None));
+        let request = direct.clone();
         web.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
@@ -619,12 +678,15 @@ impl View {
                             a.SetCancel(true)?;
                         }
                     } else if safe_url(&url).is_none() && url != "about:blank" {
+                        request.take();
                         a.SetCancel(true)?;
                     } else {
                         let mut nav = 0;
                         a.NavigationId(&mut nav)?;
-                        NavigationToken::new(&starting, nav)
-                            .start(id, read_bit(|b| a.IsRedirected(b)));
+                        let mut redirect = BOOL(0);
+                        let direct = a.IsRedirected(&mut redirect).is_ok() && !redirect.as_bool();
+                        request.borrow_mut().start(nav, &url, direct);
+                        NavigationToken::new(&starting, nav).start(id, redirect.as_bool());
                     }
                 }
                 Ok(())
@@ -708,13 +770,19 @@ impl View {
                 &mut token,
             )?;
             let finished = Rc::downgrade(&navigation);
+            let request = direct.clone();
             web.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
                     if let Some(a) = args {
                         let mut nav = 0;
                         a.NavigationId(&mut nav)?;
-                        NavigationToken::new(&finished, nav)
-                            .finish(id, read_bit(|b| a.IsSuccess(b)));
+                        let success = read_bit(|b| a.IsSuccess(b));
+                        let mut error = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                        if !success && a.WebErrorStatus(&mut error).is_err() {
+                            error = COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN;
+                        }
+                        request.borrow_mut().finish(nav, error);
+                        NavigationToken::new(&finished, nav).finish(id, success);
                     }
                     Ok(())
                 })),
@@ -757,6 +825,7 @@ impl View {
             web,
             ctl,
             navigation,
+            direct,
             visibility: Applied::default(),
             idle: Cell::default(),
             // WebView2 starts each controller at the normal target. Leave it
@@ -768,6 +837,22 @@ impl View {
     pub unsafe fn has_committed_url(&self, url: &str) -> bool {
         matches!(self.navigation.get(), Navigation::Succeeded(_))
             && read_str(|s| self.web.Source(s)) == url
+    }
+    pub unsafe fn navigate(&self, url: &str) -> bool {
+        *self.direct.borrow_mut() = if url.len() <= 8192 {
+            DirectGet::Issued(url.to_owned())
+        } else {
+            DirectGet::None
+        };
+        if self.web.Navigate(&HSTRING::from(url)).is_ok() {
+            true
+        } else {
+            self.direct.take();
+            false
+        }
+    }
+    pub fn retry_token(&self, url: &str) -> Option<u64> {
+        self.direct.borrow().token(self.navigation.get(), url)
     }
     pub unsafe fn load_interface(
         &self,
@@ -1173,6 +1258,51 @@ mod test {
 
     fn token(view: &Rc<Cell<Navigation>>, id: u64) -> NavigationToken {
         NavigationToken::new(&Rc::downgrade(view), id)
+    }
+
+    #[test]
+    fn retry_only_offers_a_fresh_direct_get_after_a_transient_error() {
+        let url = "https://example.invalid/";
+        let failure = COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT;
+        let failed = Navigation::Failed(8);
+        let mut direct = DirectGet::Issued(url.into());
+        direct.start(8, url, true);
+        direct.finish(7, failure);
+        assert_eq!(direct.token(failed, url), None);
+        direct.finish(8, failure);
+        let ticket = direct.token(failed, url).unwrap();
+        assert_eq!(direct.token(failed, "https://other.invalid/"), None);
+        assert_eq!(direct.token(Navigation::Failed(7), url), None);
+        assert_eq!(direct.token(Navigation::Pending(8), url), None);
+        direct.start(9, url, true);
+        direct.finish(9, failure);
+        assert_eq!(direct.token(Navigation::Failed(9), url), None);
+
+        let mut next = DirectGet::Issued(url.into());
+        next.start(8, url, true);
+        next.finish(8, failure);
+        assert_ne!(next.token(failed, url).unwrap(), ticket);
+        for error in [
+            COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID,
+            COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+            COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN,
+        ] {
+            let mut denied = DirectGet::Issued(url.into());
+            denied.start(8, url, true);
+            denied.finish(8, error);
+            assert_eq!(denied.token(failed, url), None);
+        }
+        for (destination, direct) in [(url, false), ("https://other.invalid/", true)] {
+            let mut denied = DirectGet::Issued(url.into());
+            denied.start(8, destination, direct);
+            denied.finish(8, failure);
+            assert_eq!(denied.token(failed, url), None);
+        }
+        let mut redirected = DirectGet::Issued(url.into());
+        redirected.start(8, url, true);
+        redirected.start(8, url, false);
+        redirected.finish(8, failure);
+        assert_eq!(redirected.token(failed, url), None);
     }
 
     #[test]

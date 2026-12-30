@@ -23,11 +23,12 @@ void luma_free_path(char *path);
 // Only the trusted local shell may call this function via the luma message handler.
 void luma_command(const char *json);
 void luma_page(uint64_t id, const char *url, const char *title,
-               int loading, int back, int forward, int visited);
+               int loading, int back, int forward, int visited, uint64_t retry);
 
 // luma_native actions:
 // "eval" runs JS in the local shell only.
 // "load" creates the independent page view if needed, then navigates to value.
+// "retry" takes a failure token. Only the originating view holds the request.
 // "select" shows page id (0 for home), "close" removes a page, "focus" focuses a page.
 // "height" sets shell height in logical pixels (0 for full home).
 // "title" sets the window title, "zoom" takes a decimal factor.

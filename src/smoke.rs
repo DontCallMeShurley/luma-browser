@@ -8,7 +8,76 @@ use std::{
     time::Duration,
 };
 
-fn respond(mut stream: TcpStream, probe_hits: &AtomicUsize) -> std::io::Result<()> {
+#[derive(Default)]
+struct Probes {
+    cache: AtomicUsize,
+    #[cfg(windows)]
+    direct: AtomicUsize,
+    #[cfg(windows)]
+    redirects: AtomicUsize,
+    #[cfg(windows)]
+    posts: AtomicUsize,
+}
+
+// Abort only a connection accepted by the disposable loopback smoke server.
+// A graceful close without a response can be indistinguishable from a bad
+// HTTP message. WebView2 needs an actual connection reset for this test.
+#[cfg(windows)]
+fn reset(stream: TcpStream) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawSocket;
+    use windows::Win32::Networking::WinSock::{setsockopt, SOCKET, SOL_SOCKET, SO_LINGER};
+    let socket = SOCKET(stream.as_raw_socket() as usize);
+    let linger = [1u16.to_ne_bytes(), 0u16.to_ne_bytes()];
+    if unsafe { setsockopt(socket, SOL_SOCKET, SO_LINGER, Some(linger.as_flattened())) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn retry_probe(mut stream: TcpStream, request: &[u8], probes: &Probes) -> std::io::Result<()> {
+    let body = if request.starts_with(b"GET /retry-direct HTTP/") {
+        let hits = probes.direct.fetch_add(1, Ordering::Relaxed) + 1;
+        if hits == 1 {
+            return reset(stream);
+        }
+        format!("<title>Direct {hits}</title>")
+    } else if request.starts_with(b"GET /retry-redirect HTTP/") {
+        return write!(
+            stream,
+            "HTTP/1.1 302 Found\r\nLocation: /retry-target\r\n\
+            Content-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    } else if request.starts_with(b"GET /retry-target HTTP/") {
+        probes.redirects.fetch_add(1, Ordering::Relaxed);
+        return reset(stream);
+    } else if request.starts_with(b"GET /retry-form HTTP/") {
+        "<form method='post' action='/retry-submit'></form><script>document.forms[0].submit()</script>".into()
+    } else if request.starts_with(b"POST /retry-submit HTTP/") {
+        probes.posts.fetch_add(1, Ordering::Relaxed);
+        return reset(stream);
+    } else if request.starts_with(b"GET /retry-counts HTTP/") {
+        format!(
+            "<title>Requests {} {} {}</title>",
+            probes.direct.load(Ordering::Relaxed),
+            probes.redirects.load(Ordering::Relaxed),
+            probes.posts.load(Ordering::Relaxed)
+        )
+    } else {
+        return write!(
+            stream,
+            "HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        );
+    };
+    write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\n\
+         Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+fn respond(mut stream: TcpStream, probes: &Probes) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_millis(500)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let mut request = [0u8; 4096];
@@ -22,6 +91,10 @@ fn respond(mut stream: TcpStream, probe_hits: &AtomicUsize) -> std::io::Result<(
         if request[..used].windows(4).any(|s| s == b"\r\n\r\n") {
             break;
         }
+    }
+    #[cfg(windows)]
+    if request[..used].starts_with(b"GET /retry-") || request[..used].starts_with(b"POST /retry-") {
+        return retry_probe(stream, &request[..used], probes);
     }
     if request[..used].starts_with(b"GET /live-draft HTTP/") {
         let body = r#"<!doctype html><link rel="icon" href="data:,"><textarea></textarea>
@@ -60,7 +133,7 @@ document.addEventListener("visibilitychange", () => {
         );
     }
     if request[..used].starts_with(b"GET /reload-probe.js HTTP/") {
-        let hit = probe_hits.fetch_add(1, Ordering::Relaxed) + 1;
+        let hit = probes.cache.fetch_add(1, Ordering::Relaxed) + 1;
         let body = format!(
             "document.title = (location.pathname.endsWith('-warm') ? 'Luma warm ' : 'Luma cache ') + {hit};"
         );
@@ -97,15 +170,15 @@ document.addEventListener("visibilitychange", () => {
 pub fn server() -> std::io::Result<String> {
     let socket = TcpListener::bind("127.0.0.1:0")?;
     let address = format!("http://{}/", socket.local_addr()?);
-    let probe_hits = Arc::new(AtomicUsize::new(0));
+    let probes = Arc::new(Probes::default());
     // Only used in the short-lived test process. Speculative connections and
     // favicon requests must never exhaust the fixture before the final visit.
     for _ in 0..3 {
         let listener = socket.try_clone()?;
-        let probe_hits = Arc::clone(&probe_hits);
+        let probes = Arc::clone(&probes);
         std::thread::spawn(move || {
             while let Ok((stream, _)) = listener.accept() {
-                let _ = respond(stream, &probe_hits);
+                let _ = respond(stream, &probes);
             }
         });
     }

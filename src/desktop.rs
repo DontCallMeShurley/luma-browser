@@ -114,7 +114,7 @@ fn native(action: &str, id: u64, value: &str) {
         });
     } else {
         let trace = match action {
-            "load" | "select" | "focus" | "close" => &TEST_VIEWS,
+            "load" | "select" | "focus" | "close" | "retry" => &TEST_VIEWS,
             "height" | "panel" => &TEST_GEOMETRY,
             _ => return,
         };
@@ -172,6 +172,7 @@ struct Tab {
     title: String,
     loaded: bool,
     busy: bool,
+    retry: Option<u64>,
     back: bool,
     forward: bool,
     zoom: f64,
@@ -212,6 +213,10 @@ impl Tab {
         } else {
             &self.title
         }
+    }
+    fn retry_token(&self) -> Option<u64> {
+        self.retry
+            .filter(|_| self.loaded && !self.busy && !self.home)
     }
     fn link(&self) -> Link {
         Link::new(self.label(), &self.url)
@@ -356,6 +361,7 @@ impl App {
         }
         tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
+            retry: t.retry_token(),
             active: self.active,
             home: t.home,
             back: !t.home,
@@ -546,6 +552,7 @@ impl App {
         let tab = &mut self.tabs[i];
         tab.home = false;
         tab.busy = true;
+        tab.retry = None;
         tab.title.clear();
         tab.resumable = false;
         tab.resume_zoom = None;
@@ -568,6 +575,7 @@ impl App {
             return false;
         }
         tab.loaded = false;
+        tab.retry = None;
         tab.back = false;
         tab.forward = false;
         tab.resume_zoom = Some(tab.zoom);
@@ -608,6 +616,7 @@ impl App {
         back: bool,
         forward: bool,
         visited: bool,
+        retry: u64,
     ) {
         let Some(i) = self.index(id) else { return };
         let tab = &mut self.tabs[i];
@@ -625,9 +634,20 @@ impl App {
             self.page_history.clear();
         }
         tab.busy = busy;
+        tab.retry = None;
         tab.back = back;
         tab.forward = forward;
         if let Some(canonical) = canonical {
+            if !visited
+                && !busy
+                && (1..(1u64 << 53)).contains(&retry)
+                && tab.url == canonical
+                && canonical == url
+                && url.len() <= 8192
+            {
+                tab.retry = Some(retry);
+                tab.resumable = false;
+            }
             if tab.url != canonical {
                 tab.resumable = false;
                 tab.resume_zoom = None;
@@ -906,6 +926,16 @@ impl App {
             "forward" if self.current().home && !self.current().url.is_empty() => {
                 self.tabs[i].home = false;
                 return self.select_with(self.active, SyncMode::Update(i));
+            }
+            "retry" if self.ready => {
+                let ticket = self.current().retry_token();
+                if crate::tab_state::retry_requested(&m, self.active, ticket) {
+                    self.page_history.clear();
+                    self.tabs[i].retry = None;
+                    native("retry", id, &ticket.unwrap().to_string());
+                } else {
+                    return;
+                }
             }
             "back" | "forward" | "reload" | "reloadBypass" | "stop"
                 if !self.current().home && self.current().loaded =>
@@ -1257,7 +1287,7 @@ impl App {
 
 enum Event {
     Command(Value),
-    Page(u64, String, String, bool, bool, bool, bool),
+    Page(u64, String, String, bool, bool, bool, bool, u64),
 }
 
 thread_local! {
@@ -1276,7 +1306,7 @@ fn dispatch(event: Event) {
             if let Some(app) = cell.borrow_mut().as_mut() {
                 match e {
                     Event::Command(v) => app.command(v),
-                    Event::Page(id, u, t, b, p, f, v) => app.page(id, u, t, b, p, f, v),
+                    Event::Page(id, u, t, b, p, f, v, r) => app.page(id, u, t, b, p, f, v, r),
                 }
                 app.checkpoint(false);
             }
@@ -1311,6 +1341,7 @@ unsafe extern "C" fn luma_page(
     back: i32,
     forward: i32,
     visited: i32,
+    retry: u64,
 ) {
     dispatch(Event::Page(
         id,
@@ -1320,6 +1351,7 @@ unsafe extern "C" fn luma_page(
         back != 0,
         forward != 0,
         visited != 0,
+        retry,
     ));
 }
 
@@ -1441,6 +1473,42 @@ mod tests {
             .is_none());
         run();
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn retry_is_one_shot_and_scoped_to_the_active_failed_view() {
+        let mut app = background_tabs();
+        app.ready = true;
+        let url = app.current().url.clone();
+        let retry = json!({"cmd":"retry","id":3,"token":23});
+        let failure = |app: &mut App, id, token| {
+            let url = app.tabs[app.index(id).unwrap()].url.clone();
+            messages(|| app.page(id, url, "".into(), false, true, true, false, token))
+        };
+        assert!(failure(&mut app, 2, 22)[0].get("retry").is_none());
+        assert_eq!(failure(&mut app, 3, 23)[0]["retry"], 23);
+        assert!(!app.current().resumable && app.db.history.is_empty());
+        TEST_VIEWS.with(|cell| cell.replace(Some(Vec::new())));
+        app.command(json!({"cmd":"retry","id":2,"token":22}));
+        app.command(json!({"cmd":"retry","id":3,"token":22}));
+        app.tabs[2].home = true;
+        app.command(retry.clone());
+        app.tabs[2].home = false;
+        assert!(TEST_VIEWS.with(|cell| cell.borrow().as_ref().unwrap().is_empty()));
+        app.command(retry.clone());
+        app.command(retry);
+        assert_eq!(
+            TEST_VIEWS.with(|cell| cell.take().unwrap()),
+            vec![json!(["retry", 3, "23"])]
+        );
+        assert_eq!(app.current().url, url);
+        assert!(app.current().retry_token().is_none());
+        assert_eq!(failure(&mut app, 3, 24)[0]["retry"], 24);
+        app.page(3, url, "".into(), true, true, true, false, 24);
+        assert!(app.current().retry_token().is_none());
+        failure(&mut app, 3, 25);
+        app.navigate("https://other.invalid/");
+        assert_eq!(app.current().retry, None);
     }
 
     #[test]
@@ -1593,6 +1661,7 @@ mod tests {
             true,
             true,
             false,
+            0,
         );
         // The menu survives a title change. Rechecking its path against the
         // empty native test stub must yield a stale notice, never a URL load.
@@ -1601,7 +1670,16 @@ mod tests {
         assert_eq!(sent[0]["kind"], "notice");
 
         let jump = seed(&mut app, 3);
-        app.page(3, current.clone(), String::new(), true, true, true, false);
+        app.page(
+            3,
+            current.clone(),
+            String::new(),
+            true,
+            true,
+            true,
+            false,
+            0,
+        );
         assert!(messages(|| app.command(jump)).is_empty());
         assert_eq!(app.current().url, current);
         assert!(app.current().busy);
@@ -2026,10 +2104,17 @@ mod tests {
         assert_eq!(warm["count"], 5);
         assert_eq!(warm["active"], 5);
         assert_eq!(warm["zoom"], 125);
-        assert!(
-            messages(|| app.page(7, String::new(), String::new(), false, false, false, true))
-                .is_empty()
-        );
+        assert!(messages(|| app.page(
+            7,
+            String::new(),
+            String::new(),
+            false,
+            false,
+            false,
+            true,
+            0
+        ))
+        .is_empty());
 
         let reopened = one_tab_update(&mut app, json!({"cmd":"reopen"}));
         assert_eq!(reopened["kind"], "tabInserted");
@@ -2263,6 +2348,7 @@ mod tests {
                     false,
                     false,
                     false,
+                    0,
                 )
             })
         };
@@ -2319,6 +2405,7 @@ mod tests {
                     true,
                     false,
                     false,
+                    0,
                 ),
                 Event::Command(json!({"cmd":"next"})),
                 Event::Command(json!({"cmd":"mute","id":2})),
@@ -2444,6 +2531,7 @@ mod tests {
                     true,
                     true,
                     false,
+                    0,
                 ));
                 q.push_back(Event::Command(json!({"cmd":"findResult","id":id})));
             }
@@ -2461,6 +2549,7 @@ mod tests {
                 true,
                 true,
                 false,
+                0,
             );
             let tab = &app.tabs[app.index(id).unwrap()];
             assert!(!tab.loaded && !tab.busy && !tab.back && !tab.forward);
@@ -2496,7 +2585,7 @@ mod tests {
         app.command(json!({"cmd":"select","id":1}));
         app.command(request.clone()); // Still loading.
         assert!(app.tabs[1].loaded);
-        app.page(2, url.into(), "Title".into(), false, false, false, false);
+        app.page(2, url.into(), "Title".into(), false, false, false, false, 0);
         app.command(json!({"cmd":"select","id":2}));
         app.command(request.clone()); // Active.
         assert!(app.tabs[1].loaded);
@@ -2526,7 +2615,7 @@ mod tests {
         let mut app = App::new(PathBuf::new(), Library::default(), false);
         let url = "https://example.org/docs";
         app.command(json!({"cmd":"open","url":url}));
-        app.page(2, url.into(), "Docs".into(), false, true, true, false);
+        app.page(2, url.into(), "Docs".into(), false, true, true, false, 0);
         app.tabs[1].zoom = 1.25;
         app.tabs[1].muted = true;
         app.tabs[1].resumable = true;
@@ -2543,13 +2632,14 @@ mod tests {
                 true,
                 true,
                 false,
+                0,
             ));
             q.push_back(Event::Command(json!({"cmd":"findResult","id":2})));
             q.push_back(Event::Command(json!({"cmd":"downloadEvent","id":2})));
         });
         app.command(json!({"cmd":"unloadTab","id":2,"url":url}));
         assert!(!app.unload(2, url));
-        app.page(2, url.into(), "Late".into(), true, true, true, false);
+        app.page(2, url.into(), "Late".into(), true, true, true, false, 0);
         let tab = &app.tabs[1];
         assert!(!tab.loaded && !tab.busy && !tab.back && !tab.forward);
         assert!(tab.muted && tab.resumable && !tab.home);
@@ -2989,7 +3079,7 @@ mod tests {
 
         let query = "https://example.org/search?q=private";
         app.command(json!({"cmd":"open","url":query}));
-        app.page(5, query.into(), String::new(), false, false, false, true);
+        app.page(5, query.into(), String::new(), false, false, false, true, 0);
         app.command(json!({"cmd":"togglePinned","id":5}));
         app.command(json!({"cmd":"select","id":4}));
         app.checkpoint(true);
@@ -3646,6 +3736,7 @@ mod tests {
             false,
             false,
             true,
+            0,
         );
         app.command(json!({"cmd":"star"}));
         app.command(json!({"cmd":"startup","value":"continue"}));

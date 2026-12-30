@@ -1013,6 +1013,10 @@ function updateMaximizeButton() {
   toolbarIcon(max, state.max ? "restore" : "max");
   toolbarLabel(max, state.max ? tr("Restore") : tr("Maximize"));
 }
+function canRetry(tab) {
+  return Number.isSafeInteger(state.retry) && state.retry > 0 && !state.home && !tab.busy &&
+    !tab.sleeping && tab.id === state.active && plainWebAddress(tab.url);
+}
 function refreshToolbar() {
   const t = current();
   const reload = $("#reload"), back = $("#back"), forward = $("#forward"), home = $("#home");
@@ -1022,10 +1026,10 @@ function refreshToolbar() {
   document.body.classList.toggle("browsing", !state.home);
   if (back.disabled !== !state.back) back.disabled = !state.back;
   if (forward.disabled !== !state.forward) forward.disabled = !state.forward;
-  const command = t.busy ? "stop" : "reload";
+  const command = t.busy ? "stop" : canRetry(t) ? "retry" : "reload";
   if (reload.dataset.action !== command) reload.dataset.action = command;
   toolbarIcon(reload, t.busy ? "cross" : "reload");
-  toolbarLabel(reload, t.busy ? tr("Stop") : tr("Reload (Ctrl+R)"));
+  toolbarLabel(reload, t.busy ? tr("Stop") : command === "retry" ? tr("Retry") : tr("Reload (Ctrl+R)"));
   toolbarIcon($("#site"), state.home ? (searchEngine.value === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
   if (!editing || priorAddress !== state.active) {
@@ -4152,6 +4156,9 @@ function action(cmd, id) {
       tablist.querySelector(`[data-tab="${id}"]`)?.focus({ preventScroll: true });
       send(cmd, { id });
       break;
+    case "retry":
+      if (canRetry(current())) send("retry", {id:state.active, token:state.retry});
+      break;
     case "reload":
       if (state.home) {
         resetSearchField(addr);
@@ -5066,9 +5073,10 @@ function validTabRow(tab) {
 }
 function validTabAppend(m) {
   const {index, count, added} = m;
-  // All eleven shared fields have been checked. Only these three batch
-  // fields are allowed, and no live index changes until every row passes.
-  if (Object.keys(m).length !== 14 || index !== state.tabs.length || !index || !Array.isArray(added) ||
+  // Only a background append can keep the active page's retry action.
+  const retry = "retry" in m;
+  if (retry && (m.active !== state.active || m.retry !== state.retry || !canRetry(current()))) return false;
+  if (Object.keys(m).length !== (retry ? 15 : 14) || index !== state.tabs.length || !index || !Array.isArray(added) ||
       !added.length || count !== index + added.length || count > 0xffffffff) return false;
   // The native hosts allocate IDs in ascending order within a folder.
   // Only pre-existing IDs need a lookup, even for thousands of new rows.
@@ -5232,7 +5240,7 @@ function receive(m) {
     const old = update && state.tabs[m.index];
     const urlChanged = update && old.url !== m.tab.url;
     // A title or icon change alone needs neither an address rewrite nor a bookmark lookup.
-    const toolbar = !compact || selection || m.active !== state.active ||
+    const toolbar = !compact || selection || m.active !== state.active || m.retry !== state.retry ||
       m.max !== state.max || m.back !== state.back || m.forward !== state.forward ||
       (update && m.tab.id === m.active && (urlChanged || m.tab.busy !== old.busy));
     if (panel === "find") {

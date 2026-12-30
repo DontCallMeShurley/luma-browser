@@ -1,16 +1,61 @@
 """Take the keyboard from the toolbar to the menu, page and Home in offline shells."""
 import argparse
+import json
 import os
 
 import psutil
 from playwright.sync_api import expect, sync_playwright
 
 from bookmark_folder import document, offline
-from bookmarks import shell
+from bookmarks import ROOT, shell
 from downloads import commands, deliver
 from memory_settings import library
-from page_history import OTHER, STATE, TAB
+from page_history import CONTROLS, OTHER, STATE, TAB
 from settings_search import settle
+
+
+def retry(page):
+    button = page.locator("#reload")
+    deliver(page, library(2, show_home=True), STATE)
+    # An error can follow the last busy update without changing the URL.
+    update = dict(CONTROLS, kind="tabUpdated", index=0, tab=TAB, revision=2, retry=32)
+    deliver(page, update)
+    expect(button).to_have_accessible_name("Retry")
+    button.press("Enter")
+    assert commands(page) == [dict(cmd="retry", id=7, token=32)]
+    deliver(page, dict(CONTROLS, kind="selection", active=9, revision=2))
+    expect(button).to_have_attribute("data-action", "reload")
+    deliver(page, dict(CONTROLS, kind="selection", revision=2, retry=32))
+    deliver(page, dict(CONTROLS, kind="tabsAppended", index=2, count=3,
+                       added=[dict(OTHER, id=10, sleeping=True)], revision=3, retry=32))
+    button.click()
+    assert commands(page) == [dict(cmd="retry", id=7, token=32)]
+    deliver(page, dict(update, revision=4, tab=dict(TAB, busy=True)))
+    expect(button).to_have_accessible_name("Stop")
+    deliver(page, dict(CONTROLS, kind="tabUpdated", index=0, tab=TAB, revision=5))
+    expect(button).to_have_attribute("data-action", "reload")
+    button.click(modifiers=["Shift"])
+    assert commands(page) == [dict(cmd="reloadBypass")]
+    for invalid in ({"retry":0}, {"retry":"7"}, {"retry":2**53}, {"home":True},
+                    {"tabs":[dict(TAB, url="about:blank")]}, {"tabs":[dict(TAB, sleeping=True)]},
+                    {"tabs":[dict(TAB, url="https://user@other.invalid/")]}):
+        deliver(page, {**STATE, "retry":33, **invalid})
+        expect(button).to_have_attribute("data-action", "reload")
+    deliver(page, dict(STATE, retry=34))
+    for locale in ("es", "ru"):
+        labels = json.loads((ROOT / "locales" / f"{locale}.json").read_text(encoding="utf-8"))
+        deliver(page, dict(kind="locale", locale=locale, labels=labels))
+        expect(button).to_have_accessible_name(labels["Retry"])
+        for width in (390, 480, 560, 960):
+            page.set_viewport_size(dict(width=width, height=360))
+            settle(page)
+            assert button.evaluate("""el => {
+              const nav = el.closest("nav"), r = el.getBoundingClientRect();
+              return nav.scrollWidth <= nav.clientWidth && $("#address").clientWidth >= 60 &&
+                el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+            }"""), "Clipped retry action"
+    button.press("Space")
+    assert commands(page) == [dict(cmd="retry", id=7, token=34)]
 
 
 def exercise(page):
@@ -78,6 +123,7 @@ def exercise(page):
     action("focusMenu")
     action("focusContent")
     expect(find("#query")).to_be_focused()
+    retry(page)
 
 
 def main():

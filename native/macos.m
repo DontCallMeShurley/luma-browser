@@ -484,6 +484,7 @@ static BOOL checkFailedReload(void) {
 @property(nonatomic, weak) LumaDownloads *downloads;
 - (instancetype)initWithID:(uint64_t)tab store:(WKWebsiteDataStore *)store;
 - (void)load:(NSURL *)url;
+- (void)retry:(NSString *)ticket;
 - (void)reload;
 - (void)reloadBypassingCache;
 - (void)find:(NSString *)query backwards:(BOOL)backwards;
@@ -495,6 +496,7 @@ static BOOL checkFailedReload(void) {
 
 @implementation LumaPage {
     uint64_t _tab;
+    uint64_t _retry;
     NSURL *_requested;
     NSURLRequest *_directRequest;
     WKNavigation *_navigation;
@@ -557,7 +559,8 @@ static NSArray<NSString *> *observations(void) {
     NSString *title = _error && !_navigation ? _error.stringValue : (_requested ? @"" : _web.title);
     BOOL busy = !visited && (_navigation || (!_error && _web.loading));
     luma_page(_tab, url.absoluteString.UTF8String, title.UTF8String ?: "",
-              busy, _web.canGoBack, _web.canGoForward, visited);
+              busy, _web.canGoBack, _web.canGoForward, visited,
+              _error && _directRequest && !busy && !visited ? _retry : 0);
 }
 
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
@@ -614,6 +617,7 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)load:(NSURL *)url bypassingCache:(BOOL)bypass {
     if (!webURL(url)) return;
+    _retry = 0;
     [self invalidateFind];
     _requested = url;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
@@ -626,6 +630,14 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)load:(NSURL *)url {
     [self load:url bypassingCache:NO];
+}
+
+- (void)retry:(NSString *)ticket {
+    if (!_tab || self.hidden || !_error || !_web.hidden || _web.loading || _navigation ||
+        !_retry || ![ticket isEqualToString:@(_retry).stringValue] ||
+        ![_directRequest.HTTPMethod isEqualToString:@"GET"] ||
+        ![_directRequest.URL.absoluteString isEqualToString:_requested.absoluteString]) return;
+    [self load:_directRequest.URL];
 }
 
 - (void)reload {
@@ -721,7 +733,7 @@ static NSArray<NSString *> *observations(void) {
     _navigation = nil;
     _requested = nil;
     if (webURL(_web.URL)) [self report:NO];
-    else if (_tab) luma_page(_tab, "", "", 0, _web.canGoBack, _web.canGoForward, 0);
+    else if (_tab) luma_page(_tab, "", "", 0, _web.canGoBack, _web.canGoForward, 0, 0);
 }
 
 - (void)webView:(WKWebView *)web navigationResponse:(WKNavigationResponse *)response
@@ -732,6 +744,7 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     [self invalidateFind];
+    _retry = 0;
     _downloadNavigation = nil;
     if (!navigation || navigation != _navigation) _directRequest = nil;
     _navigation = navigation;
@@ -775,6 +788,8 @@ static NSArray<NSString *> *observations(void) {
     }
     [self invalidateFind];
     if (!navigation || !canReloadFailedRequest(_directRequest, error)) _directRequest = nil;
+    static uint64_t nextTicket;
+    _retry = _directRequest ? ++nextTicket : 0;
     _navigation = nil;
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
         if (webURL(_web.URL) && !_error) _requested = nil;
@@ -1261,6 +1276,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         [page.web goBack];
     } else if ([action isEqualToString:@"forward"]) {
         [page.web goForward];
+    } else if ([action isEqualToString:@"retry"] && tab == _selected) {
+        [page retry:value];
     } else if ([action isEqualToString:@"reload"]) {
         [page reload];
     } else if ([action isEqualToString:@"reloadBypass"] && tab == _selected) {

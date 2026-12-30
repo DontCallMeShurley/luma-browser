@@ -458,6 +458,12 @@ impl Tab {
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
     }
+    fn retry_token(&self) -> Option<u64> {
+        if self.home || self.busy {
+            return None;
+        }
+        self.view.as_ref()?.retry_token(&self.url)
+    }
     fn idle_candidate(&self, active: u64) -> bool {
         self.id != active && !self.pinned && !self.home && !self.busy && !self.url.is_empty()
     }
@@ -1083,6 +1089,7 @@ impl Browser {
         let full = self.frame.full();
         self.tell(crate::tab_state::State {
             payload: self.tab_revision.payload(mode, &self.tabs),
+            retry: t.retry_token(),
             active: self.active,
             home: t.home,
             back: !t.home,
@@ -1322,9 +1329,7 @@ impl Browser {
         let tab = &mut self.tabs[idx];
         let attached = tab.view.is_some();
         let init = !attached && !tab.busy;
-        if !tab.begin_navigation(s, |view, address| {
-            view.is_none_or(|v| v.web.Navigate(&HSTRING::from(address)).is_ok())
-        }) {
+        if !tab.begin_navigation(s, |view, address| view.is_none_or(|v| v.navigate(address))) {
             self.sync();
             self.notify("Address unavailable");
             return Ok(());
@@ -2160,6 +2165,17 @@ impl Browser {
                 self.tabs[i].home = false;
                 self.choose_with(self.active, true, SyncMode::Update(i));
             }
+            "retry" if self.ready => {
+                let tab = &self.tabs[i];
+                if crate::tab_state::retry_requested(&m, tab.id, tab.retry_token()) {
+                    let view = tab.view.as_ref().unwrap();
+                    if read_str(|s| view.web.Source(s)) == tab.url
+                        && tab.retry_token() == m["token"].as_u64()
+                    {
+                        self.navigate(tab.url.clone())?;
+                    }
+                }
+            }
             "back" | "forward" | "reload" | "reloadBypass" | "stop" | "zoom" | "devtools"
                 if !self.active().home =>
             {
@@ -2677,7 +2693,7 @@ impl Browser {
                 if self.memory_test && self.typing.is_none() && i > 0 {
                     startup::mark_tab(id, "navigate");
                 }
-                let submitted = v.web.Navigate(&HSTRING::from(url)).is_ok();
+                let submitted = v.navigate(&url);
                 if !submitted {
                     v.navigation_error(id)
                 }

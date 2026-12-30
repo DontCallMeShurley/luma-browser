@@ -282,6 +282,19 @@ pub struct State<'a, T> {
     pub recovery: usize,
     pub zoom: i32,
     pub reopen: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<u64>,
+}
+
+/// A retry has no destination in the command. The controller holds the GET.
+pub fn retry_requested(message: &serde_json::Value, active: u64, token: Option<u64>) -> bool {
+    token.is_some_and(|value| {
+        (1..(1u64 << 53)).contains(&value)
+            && message.as_object().is_some_and(|obj| obj.len() == 3)
+            && message["cmd"] == "retry"
+            && message["id"].as_u64() == Some(active)
+            && message["token"].as_u64() == Some(value)
+    })
 }
 
 #[cfg(test)]
@@ -394,6 +407,7 @@ mod tests {
     fn encode<T: Describe>(payload: Payload<'_, T>) -> String {
         serde_json::to_string(&State {
             payload,
+            retry: None,
             active: 1,
             home: false,
             back: true,
@@ -405,6 +419,22 @@ mod tests {
             reopen: true,
         })
         .unwrap()
+    }
+
+    #[test]
+    fn retry_requires_the_original_tab_and_fresh_failure_without_a_url() {
+        let request = json!({"cmd":"retry","id":2,"token":9});
+        assert!(retry_requested(&request, 2, Some(9)));
+        assert!(!retry_requested(&request, 3, Some(9)));
+        assert!(!retry_requested(&request, 2, Some(10)));
+        assert!(!retry_requested(&request, 2, None));
+        for malformed in [
+            json!({"cmd":"retry","token":9}),
+            json!({"cmd":"retry","id":2,"token":"9"}),
+            json!({"cmd":"retry","id":2,"token":9,"url":"https://other.invalid/"}),
+        ] {
+            assert!(!retry_requested(&malformed, 2, Some(9)));
+        }
     }
 
     #[test]
