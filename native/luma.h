@@ -1,6 +1,9 @@
 #pragma once
 #include <stdint.h>
 
+// Test-only socket owned by the loopback fixture. No UI or page access.
+int luma_smoke_reset(int fd);
+
 // Rust and the platform adapter communicate only on the application UI thread.
 // Input strings are UTF-8 and borrowed for the duration of the call.
 int luma_run(const char *html, const char *locale, int test);

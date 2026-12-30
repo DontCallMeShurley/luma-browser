@@ -11,17 +11,11 @@ use std::{
 #[derive(Default)]
 struct Probes {
     cache: AtomicUsize,
-    #[cfg(windows)]
     direct: AtomicUsize,
-    #[cfg(windows)]
     armed: AtomicUsize,
-    #[cfg(windows)]
     redirects: AtomicUsize,
-    #[cfg(windows)]
     accepted: AtomicUsize,
-    #[cfg(windows)]
     posts: AtomicUsize,
-    #[cfg(windows)]
     unexpected: AtomicUsize,
 }
 
@@ -40,7 +34,19 @@ fn reset(stream: TcpStream) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
+#[cfg(unix)]
+fn reset(stream: TcpStream) -> std::io::Result<()> {
+    use std::os::fd::AsRawFd;
+    extern "C" {
+        fn luma_smoke_reset(fd: i32) -> i32;
+    }
+    // The stream owns this accepted socket until the function returns.
+    if unsafe { luma_smoke_reset(stream.as_raw_fd()) } != 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 fn retry_probe(mut stream: TcpStream, request: &[u8], probes: &Probes) -> std::io::Result<()> {
     let body = if request.starts_with(b"GET /retry-direct HTTP/") {
         let hits = probes.direct.fetch_add(1, Ordering::SeqCst) + 1;
@@ -115,7 +121,6 @@ fn respond(mut stream: TcpStream, probes: &Probes) -> std::io::Result<()> {
             break;
         }
     }
-    #[cfg(windows)]
     if request[..used].starts_with(b"GET /retry-") || request[..used].starts_with(b"POST /retry-") {
         return retry_probe(stream, &request[..used], probes);
     }

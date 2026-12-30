@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 
 typedef struct {
     uint64_t id;
@@ -1165,6 +1166,12 @@ int luma_history_go(uint64_t id, int offset, const char *current, const char *ta
         return 0;
     webkit_web_view_go_to_back_forward_list_item(app.selected->view, item);
     return 1;
+}
+
+int luma_smoke_reset(int fd)
+{
+    struct linger mode = {1, 0};
+    return setsockopt(fd, SOL_SOCKET, SO_LINGER, &mode, sizeof(mode));
 }
 
 int luma_retry(uint64_t id, uint64_t ticket)

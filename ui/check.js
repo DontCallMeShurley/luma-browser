@@ -1019,6 +1019,12 @@ async function checkRetry(wait, url) {
   send("retry", {id, token});
   await wait("retry original address once", () => state.active === id && current().url === direct &&
     !current().busy && !state.retry && current().title === "Direct " + hits && db.history[0]?.url === direct);
+  if (!isWindows) {
+    send("select", {id:original});
+    send("close", {id});
+    await wait("close WebKit retry probe", () => state.active === original && state.tabs.length === count);
+    return;
+  }
   go(url + "retry-redirect");
   await wait("no retry on redirected failure", () => state.active === id && current().url === target &&
     !current().busy && !state.retry && $("#reload").dataset.action === "reload");
@@ -1166,6 +1172,7 @@ async function checkDesktop(url) {
     send("close");
     await wait("close tab", () => state.home && state.tabs.length === 1);
     await checkBackgroundLink(wait, url);
+      await checkRetry(wait, url);
     send("finishCheck", { ok: true });
   } catch (e) {
     send("finishCheck", { ok: false, error: String(e) });

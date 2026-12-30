@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/socket.h>
 #include <sys/stdio.h>
 #include <unistd.h>
 #include "luma.h"
@@ -1330,6 +1331,11 @@ int luma_choose_bookmarks(int saving, char **path) {
 
 void luma_free_path(char *path) {
     free(path);
+}
+
+int luma_smoke_reset(int fd) {
+    struct linger mode = {1, 0};
+    return setsockopt(fd, SOL_SOCKET, SO_LINGER, &mode, sizeof(mode));
 }
 
 int luma_retry(uint64_t tab, uint64_t ticket) {
