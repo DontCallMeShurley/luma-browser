@@ -121,6 +121,11 @@ class SnapshotTest(unittest.TestCase):
 class MemoryTest(unittest.TestCase):
     def setUp(self):
         self.seq = Sequence("luma")
+        # Synthetic events can finish within one clock tick on a Windows VM.
+        # Sequence tests use a deterministic clock. Timing tests override it.
+        clock = patch.object(memory.time, "perf_counter_ns", side_effect=range(0, 8000000, 1000000))
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def load(self, i):
         html = self.seq.page(PATHS[i])
@@ -168,7 +173,7 @@ class MemoryTest(unittest.TestCase):
             gate.set()
             return True
 
-        with patch.object(gate, "wait", release), patch.object(memory.time, "monotonic_ns", return_value=123):
+        with patch.object(gate, "wait", release), patch.object(memory.time, "perf_counter_ns", return_value=123):
             handler.do_POST()
         handler.reply.assert_called_once_with()
         with self.assertRaisesRegex(RuntimeError, "one-tab release"):
@@ -180,7 +185,7 @@ class MemoryTest(unittest.TestCase):
         for browser, switches in [("chrome", False), ("luma", False), ("luma", True)]:
             self.seq = seq = Sequence(browser, switch_test=switches)
             with self.subTest(browser=browser, switches=switches), \
-                    patch.object(memory.time, "monotonic_ns", side_effect=ticks), \
+                    patch.object(memory.time, "perf_counter_ns", side_effect=ticks), \
                     patch.object(memory, "snapshots", return_value={}) as snapshots, \
                     patch.object(seq, "checkpoint", return_value=True), \
                     patch.object(Path, "read_bytes", return_value=json.dumps([4] * 14).encode()):
@@ -202,7 +207,7 @@ class MemoryTest(unittest.TestCase):
         self.load(0)
         with self.assertRaises(RuntimeError):
             self.seq.start_opening()
-        with patch.object(memory.time, "monotonic_ns", return_value=100):
+        with patch.object(memory.time, "perf_counter_ns", return_value=100):
             self.stage("one", 0)
             self.seq.page(PATHS[1])
             with self.assertRaisesRegex(RuntimeError, "layout"):

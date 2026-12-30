@@ -68,7 +68,7 @@ class Sequence:
         self.ids = []
 
     def start_opening(self):
-        start = time.monotonic_ns()
+        start = time.perf_counter_ns()
         with self.lock:
             require(not self.open_ticks and self.release["one"].is_set() and self.complete("one"),
                     "Unexpected one-tab release")
@@ -103,7 +103,7 @@ class Sequence:
         if path == "loaded":
             require(self.requested == len(self.loaded) + 1 and i == len(self.loaded) % 8, "Load order")
             if i:  # Exclude the initial layout and Luma's separate restoration of index zero.
-                tick = time.monotonic_ns()
+                tick = time.perf_counter_ns()
                 require(len(self.open_ticks) == i and tick > self.open_ticks[-1], "Invalid tab timing")
                 self.open_ticks.append(tick)
             self.loaded.append(i)
