@@ -336,6 +336,34 @@ def reading(page):
     assert commands(page) == [dict(cmd="go", url=second["url"])]
     assert page.evaluate("db.reading") == [second], "Opening a reading result changed its read status"
 
+    publish(7, journals)
+    compact_picker(page)
+
+
+def compact_picker(page):
+    page.set_viewport_size({"width": 560, "height": 375})
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+    for selector in ("#query", "#address"):
+        field = page.locator(selector)
+        field.fill("@")
+        box = page.locator("#scopeBox")
+        expect(box.get_by_role("listbox")).to_have_accessible_name("Search in Luma")
+        assert box.evaluate("""el => el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth &&
+            [...el.querySelectorAll('span,kbd')].every(t => t.scrollWidth <= t.clientWidth) &&
+            [...el.querySelectorAll('[role=option]')].every(row => {
+                const r = row.getBoundingClientRect();
+                return row.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+            })"""), "Compact picker hides an option or clips its label"
+        page.keyboard.press("ArrowUp")
+        page.keyboard.press("Enter")
+        expect(field).to_have_value("@reading ")
+        page.keyboard.press("ArrowUp")
+        expect(page.locator("#scopeMore")).to_have_attribute("aria-selected", "true")
+        expect(page.locator("#scopeMore")).to_be_in_viewport(ratio=0.99)
+        assert page.locator("#panel").evaluate("el => el.scrollHeight <= el.clientHeight"), "Nested scrolling"
+        page.keyboard.press("Escape")
+    assert not commands(page)
+
 
 def main():
     if os.name == "nt":

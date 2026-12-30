@@ -974,6 +974,8 @@ nav .icon svg {
   font-variant-numeric: tabular-nums;
   font-size: 12px;
 }
+/* The input already limits the list height. Only the list should scroll. */
+#panel:has(> #scopeBox) { max-height: calc(100vh - 16px); }
 #scopeBox {
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -984,6 +986,22 @@ nav .icon svg {
   padding: 4px 17px 6px;
   font-size: 13px;
   font-weight: 600;
+}
+.compactPicker #scopeLabel { padding: 0 10px; line-height: 16px; }
+.compactPicker #scopeResults {
+  display: grid;
+  /* Down and Up follow the same order as the single-column list. */
+  grid-auto-flow: column;
+  grid-template: repeat(2, auto) / repeat(2, minmax(0, 1fr));
+}
+#panel .compactPicker .row {
+  min-height: 28px;
+  padding: 4px 10px;
+  gap: 7px;
+  font-size: 13px;
+}
+@media (max-width: 540px) {
+  .compactPicker .row > svg { display: none; }
 }
 #panel .row.chosen, #scopeMore.chosen {
   background: var(--hover2);

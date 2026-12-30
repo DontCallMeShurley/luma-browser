@@ -17,7 +17,7 @@ from bookmarks import ROOT, shell
 from downloads import commands
 
 
-BASELINE = "5490aa5f3d59d774971001833617fcbfc9bbecbf"
+BASELINE = "6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42"
 SIZES = (64, 5000)
 PREFIX = "@tabs "
 KEYS = [*"finances", "Backspace", "Backspace", *"ial"]

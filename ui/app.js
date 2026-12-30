@@ -3222,7 +3222,8 @@ function showScope(input, {kind, term}, previous = null) {
   }).join("");
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   const space = Math.max(72, innerHeight - r.bottom - 30);
-  show("scope", `<div id="scopeBox" style="max-height:${space}px"><div id="scopeLabel">${esc(label)}</div>` +
+  const compact = picker && input === query && space < 172 && r.width >= 380;
+  show("scope", `<div id="scopeBox"${compact ? ' class="compactPicker"' : ""} style="max-height:${space}px"><div id="scopeLabel">${esc(label)}</div>` +
     `<div id="scopeResults" role="listbox" aria-labelledby="scopeLabel" data-scope="${kind}">${rows}` +
     (more ? `<button class="moreBookmarks" role="option" tabindex="-1" aria-selected="false" id="scopeMore">${esc(tr("Show all matches"))}</button>` : "") +
     "</div>" + (items.length ? "" : `<p id="scopeEmpty" role="status">${esc(empty)}</p>`) + "</div>",
