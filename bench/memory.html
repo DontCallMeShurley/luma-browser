@@ -1,0 +1,83 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Building local page</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 14px/20px Arial, sans-serif; }
+  main { width: 800px; }
+  div { display: grid; grid-template-columns: 1fr 1fr; height: 20px; }
+</style>
+<main></main>
+<script>
+"use strict";
+const { index, token, chromeTest, restored } = /*CONFIG*/;
+const pages = new BroadcastChannel(token);
+const table = document.querySelector("main");
+
+async function post(path) {
+  const response = await fetch("/" + token + "/" + path, {
+    method: "POST",
+    body: JSON.stringify({ index, rows: table.childElementCount, height: table.offsetHeight,
+      cell: table.lastElementChild.lastElementChild.offsetWidth, visibility: document.visibilityState })
+  });
+  if (!response.ok) throw Error("Invalid memory test stage");
+}
+
+pages.onmessage = ({data}) => {
+  if (data === "close" && chromeTest) window.close();
+  else if (data === "eight" || data === "finish") post("verify/" + data);
+};
+
+async function checkpoint(stage) {
+  pages.postMessage(stage);
+  await post("verify/" + stage);
+  await post("hold/" + stage);
+}
+
+addEventListener("load", async () => {
+  await document.fonts.ready;
+  if (window.opener) throw Error("Expected an independent tab");
+  for (let i = 0; i < 1500; ++i) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    const value = document.createElement("span");
+    label.textContent = "Row " + i;
+    value.textContent = String(i * 127);
+    row.append(label, value);
+    table.append(row);
+  }
+  await post("loaded");
+  if (restored) {
+    document.title = "Restored first";
+    return;
+  }
+  if (!index) {
+    document.title = "Measure one";
+    await checkpoint("one");
+  }
+  if (index < 7) {
+    document.title = "Next " + (index + 1);
+    if (chromeTest) {
+      const link = document.createElement("a");
+      link.target = "_blank";
+      link.rel = "noopener";
+      link.href = "/page/" + (index + 1);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
+    return;
+  }
+  document.title = "Measure eight";
+  await checkpoint("eight");
+  if (!chromeTest) document.title = "Unload seven";
+  await post("hold/after");
+  await checkpoint("finish");
+  if (chromeTest) {
+    pages.postMessage("close");
+    window.close();
+  } else {
+    document.title = "Restore first";
+  }
+});
+</script>

@@ -18,16 +18,80 @@ impl Visibility {
 
 // Only the controller owner holds a strong reference. Queued callbacks keep
 // their original source even when the same tab wakes with a new controller.
-pub(super) type ViewSource = Weak<Cell<Option<u64>>>;
+pub(super) type ViewSource = Weak<Cell<Navigation>>;
 
-fn sender(navigation: &Rc<Cell<Option<u64>>>) -> impl Fn(Event) + 'static {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Navigation {
+    Initial,
+    Pending(u64),
+    Succeeded(u64),
+    Failed(u64),
+}
+
+// The browser reads the controller's live Source when handling an event. Check
+// the ID both in the callback and again after any time spent in the UI queue.
+#[derive(Clone)]
+pub(super) struct NavigationToken {
+    view: ViewSource,
+    id: u64,
+}
+
+impl NavigationToken {
+    fn new(view: &ViewSource, id: u64) -> Self {
+        Self {
+            view: view.clone(),
+            id,
+        }
+    }
+
+    fn start(self, tab: u64, redirect: bool) {
+        let Some(view) = self.view.upgrade() else {
+            return;
+        };
+        // Redirects repeat the original navigation ID. A late redirect cannot
+        // make its superseded navigation current again.
+        if redirect && view.get() != Navigation::Pending(self.id) {
+            return;
+        }
+        view.set(Navigation::Pending(self.id));
+        post(Event::Loading(tab, true, self));
+    }
+
+    fn finish(self, tab: u64, success: bool) {
+        let Some(view) = self.view.upgrade() else {
+            return;
+        };
+        if view.get() != Navigation::Pending(self.id) {
+            return;
+        }
+        if success {
+            view.set(Navigation::Succeeded(self.id));
+            post(Event::Loading(tab, false, self.clone()));
+            post(Event::Visit(tab, self));
+        } else {
+            view.set(Navigation::Failed(self.id));
+            post(Event::Loading(tab, false, self));
+        }
+    }
+
+    pub(super) fn current(&self) -> bool {
+        self.view.upgrade().is_some_and(|view| match view.get() {
+            Navigation::Initial => false,
+            Navigation::Pending(id) | Navigation::Succeeded(id) | Navigation::Failed(id) => {
+                id == self.id
+            }
+        })
+    }
+}
+
+fn sender(navigation: &Rc<Cell<Navigation>>) -> impl Fn(Event) + 'static {
     let source = Rc::downgrade(navigation);
     move |event| post_from(event, Some(source.clone()))
 }
 
 pub struct View {
     visibility: Visibility,
-    navigation: Rc<Cell<Option<u64>>>,
+    navigation: Rc<Cell<Navigation>>,
     pub ctl: ICoreWebView2Controller,
     pub web: ICoreWebView2,
 }
@@ -181,7 +245,7 @@ impl View {
         }
         let mut token = 0;
         // Unloading is safe only after the latest navigation has succeeded.
-        let navigation = Rc::new(Cell::new(Some(0)));
+        let navigation = Rc::new(Cell::new(Navigation::Initial));
         let send = sender(&navigation);
         ctl.add_AcceleratorKeyPressed(
             &AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
@@ -223,7 +287,6 @@ impl View {
         )?;
         let initial = std::cell::Cell::new(true);
         let starting = Rc::downgrade(&navigation);
-        let send = sender(&navigation);
         web.add_NavigationStarting(
             &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                 if let Some(a) = args {
@@ -239,12 +302,10 @@ impl View {
                     } else if safe_url(&url).is_none() && url != "about:blank" {
                         a.SetCancel(true)?;
                     } else {
-                        if let Some(state) = starting.upgrade() {
-                            let mut nav = 0;
-                            let _ = a.NavigationId(&mut nav);
-                            state.set(Some(nav));
-                        }
-                        send(Event::Loading(id, true));
+                        let mut nav = 0;
+                        a.NavigationId(&mut nav)?;
+                        NavigationToken::new(&starting, nav)
+                            .start(id, read_bit(|b| a.IsRedirected(b)));
                     }
                 }
                 Ok(())
@@ -340,18 +401,13 @@ impl View {
                 &mut token,
             )?;
             let finished = Rc::downgrade(&navigation);
-            let send = sender(&navigation);
             web.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
-                    send(Event::Loading(id, false));
-                    if let Some(a) = args.filter(|a| read_bit(|b| a.IsSuccess(b))) {
-                        if let Some(state) = finished.upgrade() {
-                            let mut nav = 0;
-                            if a.NavigationId(&mut nav).is_ok() && state.get() == Some(nav) {
-                                state.set(None);
-                            }
-                        }
-                        send(Event::Visit(id));
+                    if let Some(a) = args {
+                        let mut nav = 0;
+                        a.NavigationId(&mut nav)?;
+                        NavigationToken::new(&finished, nav)
+                            .finish(id, read_bit(|b| a.IsSuccess(b)));
                     }
                     Ok(())
                 })),
@@ -397,7 +453,8 @@ impl View {
         })
     }
     pub unsafe fn can_unload(&self, url: &str) -> bool {
-        self.navigation.get().is_none() && read_str(|s| self.web.Source(s)) == url
+        matches!(self.navigation.get(), Navigation::Succeeded(_))
+            && read_str(|s| self.web.Source(s)) == url
     }
     pub fn navigation_error(&self, id: u64) {
         sender(&self.navigation)(Event::Error(id, "Address unavailable".into()));
@@ -458,22 +515,86 @@ impl View {
 }
 #[cfg(test)]
 mod test {
+    use super::*;
+
+    fn token(view: &Rc<Cell<Navigation>>, id: u64) -> NavigationToken {
+        NavigationToken::new(&Rc::downgrade(view), id)
+    }
+
     #[test]
     fn queued_events_belong_to_the_original_view_even_if_its_tab_id_is_reused() {
-        let old = Rc::new(Cell::new(None));
+        let old = Rc::new(Cell::new(Navigation::Initial));
         let late = sender(&old);
+        let old_nav = token(&old, 1);
+        old_nav.clone().start(2, false);
+        old_nav.clone().finish(2, true);
         late(Event::Error(2, "old".into()));
         late(Event::Command(json!({"cmd":"close","id":2})));
         post(Event::Resize);
         drop(old);
-        let new = Rc::new(Cell::new(None));
-        let current = sender(&new);
-        late(Event::Visit(2));
-        current(Event::Loading(2, true));
-        late(Event::Loading(2, false));
+        let new = Rc::new(Cell::new(Navigation::Initial));
+        token(&new, 1).start(2, false);
+        old_nav.finish(2, false);
         late(Event::IconData(2, "old".into()));
         assert!(matches!(next_event(), Some(Event::Resize)));
-        assert!(matches!(next_event(), Some(Event::Loading(2, true))));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(next_event().is_none());
+    }
+
+    #[test]
+    fn superseded_redirect_and_completions_cannot_end_a_new_navigation() {
+        let view = Rc::new(Cell::new(Navigation::Initial));
+        token(&view, 10).start(2, false);
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        token(&view, 11).start(2, false);
+        token(&view, 10).start(2, true);
+        token(&view, 10).finish(2, false);
+        token(&view, 10).finish(2, true);
+        assert!(matches!(view.get(), Navigation::Pending(11)));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(next_event().is_none());
+
+        token(&view, 11).start(2, true);
+        token(&view, 11).finish(2, true);
+        token(&view, 11).finish(2, true);
+        assert!(matches!(view.get(), Navigation::Succeeded(11)));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
+        assert!(matches!(next_event(), Some(Event::Visit(2, _))));
+        assert!(next_event().is_none());
+    }
+
+    #[test]
+    fn queued_completion_expires_and_current_failure_only_clears_busy() {
+        let view = Rc::new(Cell::new(Navigation::Initial));
+        token(&view, 20).start(2, false);
+        token(&view, 20).finish(2, true);
+        token(&view, 21).start(2, false);
+        token(&view, 21).finish(2, false);
+        token(&view, 21).finish(2, true);
+        assert!(matches!(view.get(), Navigation::Failed(21)));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
+        assert!(next_event().is_none());
+    }
+
+    #[test]
+    fn deferred_startup_visit_expires_while_same_document_updates_still_flow() {
+        let view = Rc::new(Cell::new(Navigation::Initial));
+        token(&view, 30).start(2, false);
+        token(&view, 30).finish(2, true);
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
+        let deferred = next_event().unwrap();
+        assert!(matches!(deferred, Event::Visit(2, _)));
+        token(&view, 31).start(2, false);
+        post(deferred);
+        token(&view, 31).finish(2, true);
+        sender(&view)(Event::Update(2));
+        assert!(matches!(next_event(), Some(Event::Loading(2, true, _))));
+        assert!(matches!(next_event(), Some(Event::Loading(2, false, _))));
+        assert!(matches!(next_event(), Some(Event::Visit(2, _))));
+        assert!(matches!(next_event(), Some(Event::Update(2))));
         assert!(next_event().is_none());
     }
 
@@ -498,7 +619,6 @@ mod test {
         assert_eq!(requests, [false, true, true, false]);
     }
 
-    use super::*;
     #[test]
     fn reload_shortcuts_keep_normal_and_bypass_distinct() {
         let normal = json!({"cmd":"reload"});

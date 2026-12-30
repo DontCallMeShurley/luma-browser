@@ -25,6 +25,10 @@ jobs:
           python -m pip install psutil==7.2.2
           python -B bench/test_compare.py
           if ($LASTEXITCODE) { throw "Benchmark tests failed" }
+          python -B bench/test_memory.py
+          if ($LASTEXITCODE) { throw "Memory harness tests failed" }
+          node --check bench/memory-shell.js
+          if ($LASTEXITCODE) { throw "Memory driver is invalid" }
           ./build.ps1 -Package -MeasureBackups -MeasureTabState -MeasureProfile
       - name: Measure twelve alternating pairs
         shell: pwsh
@@ -54,6 +58,9 @@ jobs:
       - name: Follow eight links in each browser for six paired launches
         shell: pwsh
         run: python -B bench/navigation.py --luma dist/Luma.exe --pairs 6 --output navigation.json
+      - name: Compare one and eight live tabs and verify the unload and restore cycle
+        shell: pwsh
+        run: python -B bench/memory.py --luma dist/Luma.exe --pairs 6 --output memory.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -65,6 +72,7 @@ jobs:
             relaunch.json
             profile-load.json
             navigation.json
+            memory.json
             backup.json
             tab-state.json
 

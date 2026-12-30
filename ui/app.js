@@ -580,7 +580,7 @@ function bounds() {
 new ResizeObserver(bounds).observe(pop);
 function hide() {
   if (panel === "confirmUnload") {
-    tabNodes.get(+$("#confirmUnload").dataset.unload)?.focus({ preventScroll: true });
+    tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
   if (panel === "find") {
     clearTimeout(findTimer);
@@ -1255,6 +1255,45 @@ function confirmUnload(id) {
     if (canUnload(current) && current.url === url) send("unloadTab", { id, url });
   };
 }
+function backgroundTargets(id) {
+  const targets = [], encoder = new TextEncoder();
+  // Include the envelope, commas and JSON escaping, stopping at the bridge limit.
+  let bytes = encoder.encode(JSON.stringify({ cmd: "unloadBackground", id, targets })).length;
+  for (const tab of state.tabs) {
+    if (!canUnload(tab)) continue;
+    const target = { id: tab.id, url: tab.url };
+    bytes += (targets.length ? 1 : 0) + encoder.encode(JSON.stringify(target)).length;
+    if (bytes >= 32768) return null;
+    targets.push(target);
+  }
+  return targets;
+}
+function confirmUnloadBackground(id) {
+  if (state.active !== id) return;
+  const url = current().url, targets = backgroundTargets(id);
+  if (!targets) {
+    tabNodes.get(id)?.focus({ preventScroll: true });
+    return notify(tr("Too many tab addresses. Unload tabs one at a time."));
+  }
+  if (!targets.length) return;
+  show("confirmUnload",
+    `<div role="alertdialog" aria-labelledby="unloadTitle" aria-describedby="unloadSummary unloadWarning">
+      <h3 id="unloadTitle">${esc(tr("Unload background tabs?"))}</h3>
+      <p id="unloadSummary">${esc(tr("Tabs to unload"))} <strong id="unloadBackgroundCount">${targets.length}</strong></p>
+      <p id="unloadWarning">${esc(tr("Active and pinned tabs stay open. Unloaded tabs reload when selected. Playback stops. Unsaved changes and each unloaded tab’s back and forward history are lost."))}</p>
+      <div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>
+      <button id="confirmUnloadBackground" data-unload="${id}" class="primary">${esc(tr("Unload tabs"))}</button></div>
+    </div>`, { width: 408, top: 45 });
+  $("#panel .actions [data-action=hide]").focus();
+  $("#confirmUnloadBackground").onclick = () => {
+    hide();
+    const now = state.active === id && current().url === url && backgroundTargets(id);
+    if (!now || now.length !== targets.length ||
+        now.some((t, i) => t.id !== targets[i].id || t.url !== targets[i].url))
+      return notify(tr("Tabs changed. No tabs were unloaded."));
+    send("unloadBackground", { id, targets });
+  };
+}
 function confirmTabClose(cmd, id) {
   const targets = tabTargets(cmd, id);
   if (!targets.length) return;
@@ -1504,6 +1543,9 @@ function action(cmd, id) {
     case "unloadTab":
       confirmUnload(id);
       break;
+    case "unloadBackground":
+      confirmUnloadBackground(id);
+      break;
     case "closeOthers":
     case "closeRight":
       confirmTabClose(cmd, id);
@@ -1716,6 +1758,9 @@ tablist.ondragend = () => {
 function tabContext(el, left, top) {
   const index = state.tabs.findIndex(t => t.id === +el.dataset.tab), t = state.tabs[index];
   if (!t) return;
+  // A prior warning must not cover commands when the user tries again.
+  clearTimeout(toastTimer);
+  toast.hidden = true;
   const active = t.id === state.active;
   const canMove = step => {
     const neighbor = state.tabs[index + step];
@@ -1735,7 +1780,9 @@ function tabContext(el, left, top) {
       (t.url && !isMac
         ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
         : "") +
-      (canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
+      (active && state.tabs.some(canUnload)
+        ? entry("sleep", tr("Unload background tabs"), "unloadBackground")
+        : canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
       (canMove(-1) ? entry("back", tr("Move tab left"), "moveLeft", hints ? "Ctrl+Shift+PageUp" : "") : "") +
       (canMove(1) ? entry("forward", tr("Move tab right"), "moveRight", hints ? "Ctrl+Shift+PageDown" : "") : "") +
       "<hr>" +
@@ -2046,6 +2093,40 @@ async function checkTabGroups(wait) {
   send("togglePinned", { id: keep });
   await wait("return to original tab", () => !current().pinned);
 }
+async function checkUnloadBackground(wait, url) {
+  const original = state.active, before = state.tabs.map(t => t.id), opened = [];
+  const tab = id => state.tabs.find(t => t.id === id);
+  // Two matching addresses must keep their separate identities. Pin a third copy.
+  for (let i = 1; i <= 3; i++) {
+    send("open", { url });
+    await wait("open background test page " + i, () => state.tabs.length === before.length + i &&
+      current().url === url && current().title === "Luma First" && !current().busy);
+    opened.push(state.active);
+  }
+  const [first, second, pinned] = opened;
+  send("togglePinned", { id: pinned });
+  await wait("pin background test page", () => tab(pinned)?.pinned);
+  send("select", { id: original });
+  await wait("select original before unloading", () => state.active === original &&
+    canUnload(tab(first)) && canUnload(tab(second)));
+  const order = state.tabs.map(t => t.id);
+  tabNodes.get(original).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+  $('#tabContext [data-action="unloadBackground"]').click();
+  if ($("#unloadBackgroundCount").textContent !== "2" ||
+      document.activeElement !== $("#panel .actions [data-action=hide]")) throw Error("Background unload prompt");
+  $("#confirmUnloadBackground").click();
+  await wait("unload both copies and protect selected and pinned tabs", () =>
+    state.tabs.length === order.length && state.tabs.every((t, i) => t.id === order[i]) &&
+    state.active === original && !current().sleeping && tab(pinned).pinned && !tab(pinned).sleeping &&
+    [first, second].every(id => tab(id).sleeping && tab(id).url === url));
+  send("select", { id: first });
+  await wait("reload only the selected copy", () => state.active === first && !current().sleeping &&
+    !current().busy && current().title === "Luma First" && current().url === url && tab(second).sleeping);
+  send("select", { id: original });
+  for (const id of opened) send("close", { id });
+  await wait("restore tabs after background unload", () => state.active === original &&
+    state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
+}
 async function checkUnloadTab(wait, url) {
   const original = state.active, count = state.tabs.length;
   send("open", { url });
@@ -2154,6 +2235,7 @@ async function checkDesktop(url) {
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
+    await checkUnloadBackground(wait, url);
     send("back");
     await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
     go(url + "download");
@@ -2247,6 +2329,7 @@ async function check(url, online) {
     await checkHistoryFilters(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
+    await checkUnloadBackground(wait, url);
     $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();

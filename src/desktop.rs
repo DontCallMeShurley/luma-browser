@@ -380,15 +380,11 @@ impl App {
             return false;
         };
         let tab = &mut self.tabs[i];
-        if id == self.active
-            || tab.home
-            || tab.pinned
-            || tab.busy
-            || !tab.loaded
-            || tab.url != url
-            || safe_url(url).is_none()
-            || !release_page(id, url)
-        {
+        crate::unload::eligible(tab, self.active, url) && Self::release_view(tab, url)
+    }
+    fn release_view(tab: &mut Tab, url: &str) -> bool {
+        let id = tab.id;
+        if !tab.loaded || !release_page(id, url) {
             return false;
         }
         tab.loaded = false;
@@ -579,6 +575,13 @@ impl App {
             "unloadTab" => {
                 if !m["id"].as_u64().is_some_and(|id| self.unload(id, url)) {
                     return;
+                }
+            }
+            "unloadBackground" => {
+                if let Err(msg) =
+                    crate::unload::background(&mut self.tabs, self.active, &m, Self::release_view)
+                {
+                    notice(msg);
                 }
             }
             "mute" => {
@@ -956,6 +959,163 @@ mod tests {
 
     fn order(app: &App) -> Vec<(u64, bool)> {
         app.tabs.iter().map(|t| (t.id, t.pinned)).collect()
+    }
+
+    fn background_tabs() -> App {
+        let mut app = App::new(PathBuf::new(), Library::default(), true);
+        app.tabs = (1..=5)
+            .map(|id| Tab {
+                loaded: true,
+                home: false,
+                pinned: id == 1,
+                title: format!("Page {id}"),
+                url: format!("https://example.org/{}", id % 2),
+                muted: id == 2,
+                resumable: true,
+                back: true,
+                forward: true,
+                zoom: 1.25,
+                ..Tab::new(id)
+            })
+            .collect();
+        app.active = 3;
+        app.seq = 5;
+        app
+    }
+
+    fn unload_request(app: &App, ids: &[u64]) -> Value {
+        let targets: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":id,"url":app.tabs[app.index(*id).unwrap()].url}))
+            .collect();
+        json!({"cmd":"unloadBackground","id":app.active,"targets":targets})
+    }
+
+    #[test]
+    fn unload_background_rejects_the_whole_stale_plan_before_release() {
+        let mut app = background_tabs();
+        let request = unload_request(&app, &[2, 4]);
+        let mut invalid = vec![
+            unload_request(&app, &[]),
+            unload_request(&app, &[2, 1]), // pinned
+            unload_request(&app, &[2, 3]), // active
+            unload_request(&app, &[2, 2]), // duplicate
+        ];
+        for bad in [json!(null), json!("3"), json!(5), json!(-1)] {
+            let mut changed = request.clone();
+            changed["id"] = bad;
+            invalid.push(changed);
+        }
+        for bad in [
+            json!({"id":99,"url":"https://example.org/0"}),
+            json!({"id":4}),
+            json!({"id":4,"url":"https://example.org/changed"}),
+            json!({"id":"4","url":"https://example.org/0"}),
+        ] {
+            let mut changed = request.clone();
+            changed["targets"][1] = bad;
+            invalid.push(changed);
+        }
+        for msg in invalid {
+            let result = crate::unload::background(&mut app.tabs, app.active, &msg, |_, _| {
+                panic!("Native release before validating the complete request")
+            });
+            assert!(result.is_err());
+        }
+        app.tabs[3].busy = true;
+        app.command(request.clone());
+        app.tabs[3].busy = false;
+        app.tabs[3].home = true;
+        app.command(request.clone());
+        app.tabs[3].home = false;
+        app.tabs[3].loaded = false;
+        app.command(request);
+        app.tabs[3].loaded = true;
+        for url in [
+            "file:///private",
+            "https://user@example.org/",
+            "https://ex\nample.org/",
+        ] {
+            app.tabs[3].url = url.into();
+            app.command(unload_request(&app, &[2, 4]));
+        }
+        assert!(app.tabs.iter().all(|t| t.loaded));
+        assert_eq!(app.active, 3);
+    }
+
+    #[test]
+    fn unload_background_stops_in_confirmed_order_on_native_refusal() {
+        let mut app = background_tabs();
+        let request = unload_request(&app, &[4, 2, 5]);
+        let mut calls = Vec::new();
+        let result = crate::unload::background(&mut app.tabs, app.active, &request, |tab, url| {
+            calls.push(tab.id);
+            tab.id != 2 && App::release_view(tab, url)
+        });
+        assert_eq!(calls, [4, 2]);
+        assert_eq!(result, Err("Some tabs could not be unloaded."));
+        assert!(app.tabs.iter().all(|t| t.loaded == (t.id != 4)));
+        assert_eq!(app.active, 3);
+    }
+
+    #[test]
+    fn unload_background_preserves_tabs_and_purges_only_released_views() {
+        let mut app = background_tabs();
+        let initial = order(&app);
+        let request = unload_request(&app, &[4, 2]); // Distinct tabs at the same address.
+        QUEUE.with(|q| {
+            let mut q = q.borrow_mut();
+            q.push_back(Event::Command(json!({"cmd":"select","id":4})));
+            for id in [4, 2, 5] {
+                q.push_back(Event::Page(
+                    id,
+                    String::new(),
+                    "Old".into(),
+                    true,
+                    true,
+                    true,
+                    false,
+                ));
+                q.push_back(Event::Command(json!({"cmd":"findResult","id":id})));
+            }
+        });
+        app.command(request);
+        assert_eq!(order(&app), initial);
+        assert_eq!(app.active, 3);
+        assert!(app.closed.is_empty());
+        for id in [2, 4] {
+            app.page(
+                id,
+                "https://late.invalid/".into(),
+                "Late".into(),
+                true,
+                true,
+                true,
+                false,
+            );
+            let tab = &app.tabs[app.index(id).unwrap()];
+            assert!(!tab.loaded && !tab.busy && !tab.back && !tab.forward);
+            assert!(tab.resumable && !tab.home);
+            assert_eq!(tab.muted, id == 2);
+            assert_eq!(tab.url, "https://example.org/0");
+            assert_eq!(tab.title, format!("Page {id}"));
+            assert_eq!(tab.resume_zoom, Some(1.25));
+        }
+        for id in [1, 3, 5] {
+            let tab = &app.tabs[app.index(id).unwrap()];
+            assert!(tab.loaded && tab.back && tab.forward && tab.resume_zoom.is_none());
+        }
+        let mut queued = QUEUE.with(|q| q.take());
+        let Some(Event::Command(select)) = queued.pop_front() else {
+            panic!("Pending selection was lost")
+        };
+        assert!(matches!(queued.pop_front(), Some(Event::Page(5, ..))));
+        assert!(matches!(queued.pop_front(), Some(Event::Command(m)) if m["id"] == 5));
+        assert!(queued.is_empty());
+        app.command(select);
+        assert_eq!(app.active, 4);
+        assert!(app.current().loaded && app.current().busy);
+        assert!(!app.tabs[1].loaded);
     }
 
     #[test]

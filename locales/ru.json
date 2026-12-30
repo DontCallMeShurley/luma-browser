@@ -1,5 +1,13 @@
 {
   "Unload tab": "Выгрузить вкладку",
+  "Unload background tabs": "Выгрузить фоновые вкладки",
+  "Unload background tabs?": "Выгрузить фоновые вкладки?",
+  "Tabs to unload": "Вкладок для выгрузки",
+  "Active and pinned tabs stay open. Unloaded tabs reload when selected. Playback stops. Unsaved changes and each unloaded tab’s back and forward history are lost.": "Активная и закреплённые вкладки останутся открытыми. Выгруженные вкладки загрузятся заново при выборе. Воспроизведение остановится. Несохранённые изменения и история переходов в этих вкладках будут потеряны.",
+  "Unload tabs": "Выгрузить вкладки",
+  "Too many tab addresses. Unload tabs one at a time.": "Слишком много адресов. Выгружайте вкладки по одной.",
+  "Tabs changed. No tabs were unloaded.": "Список вкладок изменился. Ни одна вкладка не выгружена.",
+  "Some tabs could not be unloaded.": "Не удалось выгрузить некоторые вкладки.",
   "Unload this tab?": "Выгрузить эту вкладку?",
   "The page will reload when you select it. Unsaved changes, playback and this tab’s back and forward history will be lost.": "Страница загрузится заново, когда вы откроете вкладку. Несохранённые изменения и история переходов вкладки будут потеряны, воспроизведение остановится.",
   "Find in page": "Найти на странице",

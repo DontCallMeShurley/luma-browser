@@ -1,6 +1,7 @@
 """Offline Luma tab strip checks. Run at the repository root. Python 3.11+, Playwright."""
+import json
 import re
-from bookmarks import shell
+from bookmarks import ROOT, shell
 from playwright.sync_api import sync_playwright
 
 
@@ -110,6 +111,10 @@ def exercise(page, count, host):
             check("unloadTab" not in items, f"unload offered for {reason} tab")
         elif command == "unloadTab":
             check(items.get(command, {}).get("id") == target["id"], "missing or mistargeted unload action")
+        if not active or blocked:
+            check("unloadBackground" not in items, "group unload offered for an ineligible menu")
+        elif command == "unloadBackground":
+            check(items.get(command, {}).get("id") == target["id"], "missing or mistargeted group action")
         check(items.keys() & {"moveLeft", "moveRight"} == moves, f"move boundary for tab {target['id']}")
         for cmd in {"newRight", *moves}:
             check(items.get(cmd, {}).get("id") == target["id"], f"{cmd} menu target")
@@ -127,9 +132,15 @@ def exercise(page, count, host):
                 focused = page.evaluate("document.activeElement.dataset.action")
                 check(focused == list(items)[index], f"menu focus after {key}")
         if command and command in items:
-            check(not active, "command target must be a background tab")
-            menu.locator(f'[data-action="{command}"]').click()
-            if command != "unloadTab":
+            check(active == (command == "unloadBackground"), f"wrong selection for {command}")
+            if keyboard and command == "unloadBackground":
+                page.keyboard.press("Home")
+                for _ in range(list(items).index(command)):
+                    page.keyboard.press("ArrowDown")
+                page.keyboard.press("Enter")
+            else:
+                menu.locator(f'[data-action="{command}"]').click()
+            if command not in ("unloadTab", "unloadBackground"):
                 sent(command, target)
         else:
             page.keyboard.press("Escape")
@@ -259,6 +270,102 @@ def exercise(page, count, host):
         check(not panel.is_visible(), f"unload panel stayed open ({case})")
         check(commands() == expected, f"wrong unload payload or stale command ({case})")
         target.update(original)
+
+    # Keep the selected tab between two eligible tabs with the same URL.
+    active = tabs[3]
+    moves = {"moveLeft", "moveRight"}
+    for tab in tabs[4:]:
+        tab.update(sleeping=True)
+    tabs[4].update(sleeping=False, busy=True)
+    tabs[5].update(sleeping=False, url="")
+    tabs[6].update(sleeping=False, url="about:blank")
+    tabs[7].update(sleeping=False, url="https://user@tab.invalid/")
+    tabs[2].update(sleeping=True)
+    state(active)
+    context(active, moves, blocked="no eligible background tabs")
+    tabs[2].update(sleeping=False)
+    tabs[-1].update(sleeping=False, url=tabs[2]["url"])
+    confirm_group = panel.locator("#confirmUnloadBackground")
+    count_label = panel.locator("#unloadBackgroundCount")
+    toast = page.locator("#toast")
+
+    def group_message(targets):
+        return dict(cmd="unloadBackground", id=active["id"],
+                    targets=[dict(id=t["id"], url=t["url"]) for t in targets])
+
+    def ask_group(size, keyboard=False):
+        state(active)
+        context(active, moves, "unloadBackground", keyboard=keyboard)
+        check(not commands(), "group dispatched before confirmation")
+        check(panel.evaluate(MENU)["fits"], "clipped group unload confirmation")
+        check(count_label.inner_text() == str(size), "wrong number of eligible tabs")
+        check(cancel.evaluate("el => el === document.activeElement"), "group Cancel focus")
+
+    for case in ("cancel", "escape", "confirm"):
+        ask_group(2, keyboard=case == "escape")
+        dialog = panel.get_by_role("alertdialog", name="Unload background tabs?")
+        check(dialog.is_visible(), "missing accessible unload dialog")
+        check(dialog.get_attribute("aria-describedby") == "unloadSummary unloadWarning", "group description")
+        expected = []
+        if case == "confirm":
+            state(active)  # Same contents with fresh objects must still match.
+            confirm_group.click()
+            expected = [group_message([tabs[2], tabs[-1]])]
+        else:
+            if case == "escape":
+                page.keyboard.press("Escape")
+            else:
+                cancel.click()
+            check(strip.locator(selector(active)).evaluate("el => el === document.activeElement"),
+                  f"group {case} focus")
+        check(commands() == expected and not panel.is_visible(), f"group {case} result")
+
+    # Reject the entire request on a stale snapshot, including a newly eligible page.
+    for change in ("select", "navigate", "pin", "busy", "sleep", "add", "reorder", "replace"):
+        ask_group(2)
+        before = [t.copy() for t in tabs]
+        if change == "reorder":
+            tabs[2], tabs[-1] = tabs[-1], tabs[2]
+        elif change == "add":
+            tabs[4]["busy"] = False
+        elif change == "replace":
+            tabs[-1]["id"] = 77777
+        elif change != "select":
+            tabs[2].update({"navigate": dict(url="https://changed.invalid/"), "pin": dict(pinned=True),
+                            "busy": dict(busy=True), "sleep": dict(sleeping=True)}[change])
+        state(tabs[0] if change == "select" else active)
+        confirm_group.click()
+        check(not commands() and not panel.is_visible(), f"stale group dispatched after {change}")
+        check(toast.is_visible() and toast.inner_text() == "Tabs changed. No tabs were unloaded.",
+              f"missing stale warning after {change}")
+        tabs[:] = before
+        active = tabs[3]
+
+    # Localized warnings and buttons must fit without scrolling at 480 x 360.
+    tabs[-1]["sleeping"] = True
+    for code in ("es", "ru", "en"):
+        labels = json.loads((ROOT / "locales" / f"{code}.json").read_text(encoding="utf-8")) if code != "en" else {}
+        page.evaluate("m => deliver(m)", dict(kind="locale", locale=code, labels=labels))
+        ask_group(1)
+        check(confirm_group.inner_text() == labels.get("Unload tabs", "Unload tabs"), f"{code} group label")
+        cancel.click()
+        check(not commands(), f"{code} group cancel")
+
+    # The bridge accepts at most 32,767 encoded bytes, including the envelope.
+    batch = tabs[4:9]
+    tabs[2]["sleeping"] = True
+    for tab in batch:
+        tab.update(busy=False, sleeping=False, url="https://tab.invalid/" + "\u00e9" * 3200)
+    encoded = json.dumps(group_message(batch), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    batch[-1]["url"] += "x" * (32767 - len(encoded))
+    ask_group(len(batch))
+    confirm_group.click()
+    check(commands() == [group_message(batch)], "valid maximum-size group rejected")
+    batch[-1]["url"] += "x"
+    state(active)
+    context(active, moves, "unloadBackground")
+    check(not commands() and not panel.is_visible() and toast.is_visible() and
+          toast.inner_text() == "Too many tab addresses. Unload tabs one at a time.", "oversized group")
     return failures
 
 

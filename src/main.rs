@@ -8,6 +8,7 @@ mod shell;
 mod smoke;
 mod tab_order;
 mod tab_state;
+mod unload;
 #[cfg(any(windows, test))]
 mod visit_check;
 

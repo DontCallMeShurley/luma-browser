@@ -32,8 +32,8 @@ enum Event {
     Captured(bool),
     FindReady(u64, bool, bool),
     Command(Value),
-    Loading(u64, bool),
-    Visit(u64),
+    Loading(u64, bool, NavigationToken),
+    Visit(u64, NavigationToken),
     Update(u64),
     Video(u64, bool),
     FocusPage(u64),
@@ -58,9 +58,16 @@ fn post_from(e: Event, source: Option<ViewSource>) {
 fn next_event() -> Option<Event> {
     while let Some((event, source)) = QUEUE.with(|q| q.borrow_mut().pop_front()) {
         // A tab can be reselected and get a different controller under the same ID.
-        if !source.is_some_and(|s| s.strong_count() == 0) {
-            return Some(event);
+        if source.is_some_and(|s| s.strong_count() == 0) {
+            continue;
         }
+        // A visit can also be deferred and re-posted while the shell starts.
+        if let Event::Loading(_, _, token) | Event::Visit(_, token) = &event {
+            if !token.current() {
+                continue;
+            }
+        }
+        return Some(event);
     }
     None
 }

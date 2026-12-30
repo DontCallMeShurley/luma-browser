@@ -1,5 +1,13 @@
 {
   "Unload tab": "Descargar pestaña de la memoria",
+  "Unload background tabs": "Suspender pestañas inactivas",
+  "Unload background tabs?": "¿Suspender las pestañas inactivas?",
+  "Tabs to unload": "Pestañas que se suspenderán",
+  "Active and pinned tabs stay open. Unloaded tabs reload when selected. Playback stops. Unsaved changes and each unloaded tab’s back and forward history are lost.": "La pestaña activa y las fijas seguirán abiertas. Las suspendidas se recargarán al seleccionarlas. Se detendrá la reproducción y se perderán los cambios sin guardar y el historial de navegación de cada pestaña suspendida.",
+  "Unload tabs": "Suspender pestañas",
+  "Too many tab addresses. Unload tabs one at a time.": "Hay demasiadas direcciones. Suspende las pestañas una a una.",
+  "Tabs changed. No tabs were unloaded.": "Las pestañas han cambiado. No se suspendió ninguna.",
+  "Some tabs could not be unloaded.": "No se pudieron suspender algunas pestañas.",
   "Unload this tab?": "¿Descargar esta pestaña de la memoria?",
   "The page will reload when you select it. Unsaved changes, playback and this tab’s back and forward history will be lost.": "La página se volverá a cargar cuando la selecciones. Se perderán los cambios sin guardar, la reproducción y el historial de navegación de esta pestaña.",
   "Find in page": "Buscar en la página",

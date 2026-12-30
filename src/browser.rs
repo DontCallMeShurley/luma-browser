@@ -155,6 +155,7 @@ pub struct Browser {
     session_write_failed: bool,
     test_origin: Option<String>,
     benchmark_url: Option<String>,
+    memory_test: bool,
     visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
     // Only one restored page can load before the first native UI snapshot.
@@ -195,6 +196,7 @@ impl Browser {
             test_origin: None,
             visits: (testing && std::env::args_os().any(|a| a == "--benchmark-visits"))
                 .then(crate::visit_check::Visits::default),
+            memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
             benchmark_url: if testing {
                 startup::port().map(|port| format!("http://127.0.0.1:{port}/"))
             } else {
@@ -211,9 +213,19 @@ impl Browser {
         if app.visits.is_some() && app.benchmark_url.is_none() {
             return Err("The navigation test requires a loopback benchmark port".into());
         }
+        if app.memory_test && (app.benchmark_url.is_none() || app.visits.is_some()) {
+            return Err("Memory checks need a dedicated loopback benchmark".into());
+        }
         app.prepare_startup();
-        // Convert the static HTML while the controllers are starting on WebView2's side.
-        app.shell_html = Some(HSTRING::from(interface_html()));
+        // Only the isolated memory test includes the extra shell driver.
+        app.shell_html = Some(if app.memory_test {
+            let script = include_str!("../bench/memory-shell.js");
+            let shell =
+                interface_html().replacen("</script>", &format!("\n{script}\n</script>"), 1);
+            HSTRING::from(shell.as_str())
+        } else {
+            HSTRING::from(interface_html())
+        });
         Ok(app)
     }
     // Defer controller creation for restored background tabs until selection.
@@ -500,22 +512,22 @@ impl Browser {
     unsafe fn unload(&mut self, id: u64, url: &str) {
         let Some(i) = self.index(id) else { return };
         let tab = &mut self.tabs[i];
-        if id == self.active
-            || tab.home
-            || tab.pinned
-            || tab.busy
-            || tab.url != url
-            || safe_url(url).is_none()
-            || !tab.view.as_ref().is_some_and(|v| v.can_unload(url))
+        if crate::unload::eligible(tab, self.active, url)
+            && Self::release_view(tab, &mut self.find, url)
         {
-            return;
+            self.sync();
         }
-        self.find.end(id);
+    }
+    unsafe fn release_view(tab: &mut Tab, find: &mut find::PageFind, url: &str) -> bool {
+        if !tab.view.as_ref().is_some_and(|v| v.can_unload(url)) {
+            return false;
+        }
+        find.end(tab.id);
         tab.view = None;
         tab.back = false;
         tab.forward = false;
         tab.resume_zoom = Some(tab.zoom);
-        self.sync();
+        true
     }
     unsafe fn close(&mut self, id: u64) {
         let Some(i) = self.index(id) else { return };
@@ -566,6 +578,45 @@ impl Browser {
             self.notify("Could not open Google Chrome")
         }
     }
+    // The harness needs native view counts as well as document layout checks.
+    fn memory_checkpoint(&self, stage: &str) -> Outcome<bool> {
+        let origin = self
+            .benchmark_url
+            .as_deref()
+            .ok_or("Missing benchmark origin")?;
+        let (total, selected) = match stage {
+            "one" => (1, 0),
+            "eight" | "released" => (8, 7),
+            "restored" => (8, 0),
+            _ => return Err("Unexpected memory checkpoint".into()),
+        };
+        if self.tabs.len() != total || self.tabs[selected].id != self.active {
+            return Err("Memory test selected the wrong tab".into());
+        }
+        for (i, tab) in self.tabs.iter().enumerate() {
+            let expected = if i == 0 {
+                origin.to_owned()
+            } else {
+                format!("{origin}page/{i}")
+            };
+            let asleep = i < 7 && (stage == "released" || (stage == "restored" && i > 0));
+            if tab.url != expected
+                || tab.home
+                || tab.busy
+                || tab.pinned
+                || tab.suspended() != asleep
+                || tab.view.is_some() == asleep
+            {
+                return Err("Incorrect memory test tab state".into());
+            }
+        }
+        let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
+        let path = self.dir.join(format!("benchmark-memory-{stage}"));
+        let temp = path.with_extension("tmp");
+        fs::write(&temp, serde_json::to_vec(&ids)?)?;
+        fs::rename(temp, path)?;
+        Ok(stage != "restored")
+    }
     unsafe fn command(&mut self, m: Value) -> Outcome<bool> {
         let name = m["cmd"].as_str().unwrap_or("");
         let id = m["id"].as_u64().unwrap_or(self.active);
@@ -593,6 +644,9 @@ impl Browser {
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
+            }
+            "benchmarkMemory" if self.memory_test && self.ready => {
+                return self.memory_checkpoint(m["stage"].as_str().unwrap_or(""));
             }
             "visitReady" if self.testing && self.ready => {
                 if let (Some(visits), Some(base)) = (&mut self.visits, &self.benchmark_url) {
@@ -885,6 +939,17 @@ impl Browser {
                     self.unload(id, url);
                 }
             }
+            "unloadBackground" => {
+                let find = &mut self.find;
+                if let Err(msg) =
+                    crate::unload::background(&mut self.tabs, self.active, &m, |t, url| {
+                        Self::release_view(t, find, url)
+                    })
+                {
+                    self.notify(msg);
+                }
+                self.sync();
+            }
             "duplicate" => {
                 if let Some(t) = self.index(id).map(|j| &self.tabs[j]) {
                     self.open(if t.home { None } else { Some(t.url.clone()) })?
@@ -1161,13 +1226,13 @@ impl Browser {
             match &e {
                 Event::Created(0, _) => startup::mark("shell_controller"),
                 Event::Created(_, _) => startup::mark("page_controller"),
-                Event::Visit(_) => startup::mark("page_complete"),
+                Event::Visit(..) => startup::mark("page_complete"),
                 _ => (),
             }
         }
         let changed = matches!(
             &e,
-            Event::Command(_) | Event::Visit(_) | Event::Update(_) | Event::Error(_, _)
+            Event::Command(_) | Event::Visit(..) | Event::Update(_) | Event::Error(_, _)
         );
         let running = self.handle(e)?;
         if !running || changed {
@@ -1217,7 +1282,7 @@ impl Browser {
             Event::Created(1.., _) if self.ui.is_none() => {
                 self.startup_event = Some(e);
             }
-            Event::Visit(_) | Event::Error(1.., _) if !self.ready => {
+            Event::Visit(..) | Event::Error(1.., _) if !self.ready => {
                 self.startup_event = Some(e);
             }
             Event::Created(id, c) => {
@@ -1258,17 +1323,17 @@ impl Browser {
                     self.notify(&msg)
                 }
             }
-            Event::Update(id) | Event::Loading(id, _) | Event::Visit(id) => {
-                if matches!(e, Event::Loading(_, true)) {
+            Event::Update(id) | Event::Loading(id, ..) | Event::Visit(id, ..) => {
+                if matches!(e, Event::Loading(_, true, ..)) {
                     self.find.end(id);
                 }
                 if let Some(i) = self.index(id) {
                     let t = &mut self.tabs[i];
-                    if let Event::Loading(_, busy) = e {
+                    if let Event::Loading(_, busy, ..) = e {
                         t.busy = busy
                     }
                     let valid_page = t.update();
-                    if valid_page && matches!(e, Event::Visit(_)) {
+                    if valid_page && matches!(e, Event::Visit(..)) {
                         let visit = if let Some(origin) = &self.benchmark_url {
                             if let Some(visits) = &mut self.visits {
                                 if self.active != id {
@@ -1278,6 +1343,9 @@ impl Browser {
                                     None => return Ok(false),
                                     Some(step) => Some((step, t.url.clone())),
                                 }
+                            } else if self.memory_test {
+                                // Keep the ordinary history update for the multi-tab workload.
+                                None
                             } else {
                                 return Ok(t.url != format!("{origin}finish"));
                             }
