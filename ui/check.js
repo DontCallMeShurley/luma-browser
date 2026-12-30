@@ -607,6 +607,21 @@ async function checkSiteSearch(wait) {
   await wait("save search shortcut", () => db.site_search?.length === 1 &&
     db.site_search[0].template === template && $("#siteSearchRows [data-edit-site]"));
   hide();
+  action("settings");
+  const chooseEngine = name => {
+    const select = $("#engine");
+    select.value = name;
+    select.dispatchEvent(new Event("change"));
+  };
+  chooseEngine("@books");
+  await wait("choose a saved shortcut as the default", () => db.engine === "@books" &&
+    db.default_site?.template === template && $("#engineDestination")?.textContent.includes("library.invalid") &&
+    $("#engine").value === "@books" && addr.placeholder.includes("library.invalid") &&
+    $("#logo").textContent.includes("@books") && state.home);
+  chooseEngine("Google");
+  await wait("restore the original provider", () => db.engine === "Google" && !db.default_site &&
+    $("#engine").value === "Google" && addr.placeholder.includes("Google") && state.home);
+  hide();
   addr.focus();
   addr.value = "@books A & B";
   addr.dispatchEvent(new Event("input", {bubbles:true}));

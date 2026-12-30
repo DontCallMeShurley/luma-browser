@@ -129,6 +129,13 @@ pub(crate) fn load<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<Site>, D::
     Ok(sites)
 }
 
+pub(crate) fn load_default<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Site>, D::Error> {
+    let row = Value::deserialize(input)?;
+    Ok(Site::deserialize(&row)
+        .ok()
+        .filter(|site| validate(std::slice::from_ref(site)).is_ok()))
+}
+
 pub(crate) fn replacement(current: &[Site], message: &Value) -> Result<Vec<Site>, &'static str> {
     if message["cmd"] != "saveSiteSearch"
         || message.as_object().is_none_or(|m| m.len() != 3)
@@ -145,16 +152,24 @@ pub fn resolve(sites: &[Site], message: &Value) -> Option<String> {
     if message["cmd"] != "siteSearch" || !message["other"].is_boolean() {
         return None;
     }
-    let key = message["keyword"].as_str()?;
-    let query = message["query"].as_str()?;
+    resolve_saved(
+        sites,
+        message["keyword"].as_str()?,
+        message["template"].as_str()?,
+        message["query"].as_str()?,
+    )
+}
+
+pub(crate) fn confirmed<'a>(sites: &'a [Site], key: &str, raw: &str) -> Option<&'a Site> {
+    validate(sites).ok()?;
+    sites.iter().find(|s| s.keyword == key && s.template == raw)
+}
+
+pub(crate) fn resolve_saved(sites: &[Site], key: &str, raw: &str, query: &str) -> Option<String> {
     if query.len() > MAX_QUERY || query.trim().is_empty() || query.contains(char::is_control) {
         return None;
     }
-    validate(sites).ok()?;
-    let saved = sites.iter().find(|site| site.keyword == key)?;
-    if saved.template != message["template"].as_str()? {
-        return None;
-    }
+    let saved = confirmed(sites, key, raw)?;
     let mut url = template(&saved.template)?;
     let encoded: String = form_urlencoded::byte_serialize(query.as_bytes()).collect();
     // Set only the query. Keep fixed parameters, flags, ordering and escapes.
@@ -236,6 +251,7 @@ mod tests {
             };
             let entries = std::slice::from_ref(&item);
             assert_eq!(validate(entries), Err(TEMPLATE), "{raw}");
+            assert!(load_default(&json!(item)).unwrap().is_none(), "{raw}");
             assert!(resolve(entries, &search(&item, "ok")).is_none(), "{raw}");
         }
     }

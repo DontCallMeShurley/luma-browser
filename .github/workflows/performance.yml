@@ -156,6 +156,7 @@ jobs:
           python -B bench/scoped_search.py
           python -B bench/background_links.py
           python -B bench/site_search.py
+          python -B bench/default_search.py
           python -B bench/page_history.py
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py

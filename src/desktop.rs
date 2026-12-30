@@ -842,7 +842,7 @@ impl App {
                 return self.sync_with(SyncMode::Insert(n));
             }
             "go" | "open" => {
-                if let Some(s) = resolve(url, &self.db.engine) {
+                if let Some(s) = self.db.resolve_input(url) {
                     if cmd == "open" {
                         return self.open(Some(s));
                     }
@@ -1097,7 +1097,7 @@ impl App {
                 self.save();
             }
             "pin" => {
-                if let Some(s) = resolve(url, &self.db.engine) {
+                if let Some(s) = self.db.resolve_input(url) {
                     let entry = Link::new(m["title"].as_str().unwrap_or(""), &s);
                     let old = m["old"].as_str().unwrap_or("");
                     if let Some(j) = self.db.pins.iter().position(|p| p.url == old || p.url == s) {
@@ -1132,9 +1132,14 @@ impl App {
                 self.db.theme = val.into();
                 self.save()
             }
-            "engine" if matches!(val, "Google" | "DuckDuckGo" | "Yandex") => {
-                self.db.engine = val.into();
-                self.save()
+            "engine" if self.ready => {
+                let result = crate::profile::save_engine(&self.dir, &mut self.db, &m);
+                self.library();
+                match result {
+                    Ok(true) => (),
+                    Ok(false) => notice("Could not update the settings backup"),
+                    Err(message) => notice(message),
+                }
             }
             "language" if matches!(val, "en" | "ru" | "es") => {
                 self.db.locale = serde_json::from_value(m["value"].clone()).unwrap_or_default();

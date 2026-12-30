@@ -207,6 +207,18 @@ pub fn checkpoint<'a>(
     cached: Option<&Snapshot>,
     retry: bool,
 ) -> Checkpoint {
+    plan_checkpoint::<true>(mode, clean, pages, previous, cached, retry)
+}
+
+// The test build instantiates the previous full scan for a paired comparison.
+fn plan_checkpoint<'a, const BOUNDED: bool>(
+    mode: Startup,
+    clean: bool,
+    pages: impl Iterator<Item = (bool, bool, &'a str)>,
+    previous: Option<&Snapshot>,
+    cached: Option<&Snapshot>,
+    retry: bool,
+) -> Checkpoint {
     // Keep an outstanding recovery offer only until new browsing takes over
     // or a clean exit discards it. Compare it before cloning it.
     let empty = || {
@@ -233,6 +245,11 @@ pub fn checkpoint<'a>(
     let mut active = None;
     for (current, pin, url) in pages {
         if len == MAX_TABS {
+            // Once full, only the window's unique selected page can still
+            // affect the result. Keep this check off the small-window path.
+            if BOUNDED && active.is_some() {
+                break;
+            }
             if !current {
                 continue;
             }
@@ -417,6 +434,11 @@ mod tests {
             (0, 0, 0),
             (3, 8, 1), // The selected tab is Home or otherwise omitted.
             (64, 63, 64),
+            (100, 0, 0),
+            (100, 20, 64),
+            (100, 63, 99),
+            (100, 64, 25),
+            (100, 101, 10),
             (100, 90, 64),
             (100, 99, 100),
         ] {
@@ -455,6 +477,39 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn recovery_stops_only_when_the_single_active_page_cannot_change_the_list() {
+        for (active, expected) in [
+            (0, 65),
+            (63, 65),
+            (64, 66),
+            (500, 502),
+            (999, 1000),
+            (1000, 1000),
+        ] {
+            let mut inspected = 0;
+            let tabs = (0..1000).map(|i| {
+                inspected += 1;
+                (i == active, i < 70, "https://example.org/")
+            });
+            let Checkpoint::Write(Some(saved)) =
+                checkpoint(Startup::Continue, false, tabs, None, None, false)
+            else {
+                panic!("Missing recovery plan")
+            };
+            assert_eq!(inspected, expected);
+            assert_eq!(saved.urls.len(), MAX_TABS);
+            assert_eq!(
+                saved.active,
+                (active < 1000).then_some(active.min(MAX_TABS - 1))
+            );
+            assert_eq!(
+                saved.pinned,
+                if (70..1000).contains(&active) { 63 } else { 64 }
+            );
         }
     }
 
@@ -686,23 +741,29 @@ mod tests {
     fn measure_session_checkpoint() {
         use serde_json::json;
         use std::{hint::black_box, time::Instant};
-        fn rows(urls: &[String]) -> impl Iterator<Item = (bool, bool, &str)> {
+        fn rows(urls: &[String], selected: usize) -> impl Iterator<Item = (bool, bool, &str)> {
             urls.iter()
                 .enumerate()
-                .map(move |(i, s)| (i + 1 == urls.len(), i < urls.len() / 8, s.as_str()))
+                .map(move |(i, s)| (i == selected, i < urls.len() / 8, s.as_str()))
         }
         let mut cases = Vec::new();
-        for (name, count) in [
-            ("unchanged", 8),
-            ("unchanged", 64),
-            ("active_beyond_cap", 96),
-            ("pending_recovery", 64),
-            ("selection_changed", 64),
+        for (name, count, selected) in [
+            ("unchanged", 8, 7),
+            ("unchanged", 64, 63),
+            ("active_beyond_cap", 96, 95),
+            ("pending_recovery", 64, 63),
+            ("selection_changed", 64, 63),
+            ("first", 1000, 0),
+            ("first", 5000, 0),
+            ("middle", 5000, 2499),
+            ("last", 5000, 4999),
+            ("omitted", 5000, 5000),
         ] {
             let urls: Vec<_> = (0..count)
                 .map(|i| format!("https://docs.example.org/guide/chapter-{i}/examples.html"))
                 .collect();
-            let mut cached = Snapshot::capture_tabs(Startup::Continue, false, rows(&urls)).unwrap();
+            let mut cached =
+                Snapshot::capture_tabs(Startup::Continue, false, rows(&urls, selected)).unwrap();
             if name == "selection_changed" {
                 cached.active = Some(0);
             }
@@ -713,11 +774,18 @@ mod tests {
                 &urls[..]
             };
             let run = |old: bool| {
-                let pages = rows(black_box(live));
+                let pages = rows(black_box(live), black_box(selected));
                 let previous = black_box(pending.as_ref());
                 let cache = black_box(Some(&cached));
                 if old {
-                    previous_checkpoint(Startup::Continue, false, pages, previous, cache, false)
+                    plan_checkpoint::<false>(
+                        Startup::Continue,
+                        false,
+                        pages,
+                        previous,
+                        cache,
+                        false,
+                    )
                 } else {
                     checkpoint(Startup::Continue, false, pages, previous, cache, false)
                 }
@@ -737,12 +805,14 @@ mod tests {
                     }
                 }
             }
-            cases.push(json!({"name":name, "tabs":count, "iterations":iterations,
+            cases.push(json!({"name":name, "tabs":count, "selected":(selected < count).then_some(selected), "iterations":iterations,
                 "previous":samples[0], "current":samples[1]}));
         }
         println!(
             "\nCHECKPOINT_MEASUREMENT {}",
-            json!({"unit":"ns_per_batch", "warmup_pairs":2, "pairs":20, "cases":cases})
+            json!({"unit":"ns_per_batch", "warmup_pairs":2, "pairs":20, "cases":cases,
+                "limit":MAX_TABS, "previous":"scan every eligible tab", "current":"stop at the next eligible tab once full and active included",
+                "method":"Rust recovery planning with synthetic URLs. One eighth pinned. Alternating order. No browser launch, page work, recovery serialization or disk I/O."})
         );
     }
 }

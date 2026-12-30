@@ -90,14 +90,14 @@ CHECK_ORDER = """({initial, home}) => {
   const logo = $("#logo img");
   check(logo && $("#pins").hidden && empty(), "Disabled shortcuts built");
   window.deliver(restored);
-  library.data.engine = "Bing";
+  library.data.engine = "DuckDuckGo";
   library.data.show_pins = true;
   library.data.pins = [library.data.pins[3], {title: "A < B", url: "https://pin.invalid/"}];
   publish();
   window.deliver({kind:"locale", locale:"es", labels:{Maps:"Mapas"}});
   check(empty() && $("#logo img") === logo, "Hidden Home was rebuilt");
   window.deliver(visible);
-  const matches = () => $("#logo").textContent === "Bing" && !$("#pins").hidden &&
+  const matches = () => $("#logo").textContent === "DuckDuckGo" && !$("#pins").hidden &&
     JSON.stringify(window.layoutQA.snapshot().pins) ===
     JSON.stringify([["https://www.google.com/maps", "Mapas"], ["https://pin.invalid/", "A < B"]]);
   check(matches(), "Changes while away were lost");

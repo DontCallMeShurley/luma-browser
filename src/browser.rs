@@ -1402,7 +1402,7 @@ impl Browser {
                 }
             }
             "open" | "go" => {
-                if let Some(s) = resolve(url, &self.db.engine) {
+                if let Some(s) = self.db.resolve_input(url) {
                     if name == "open" {
                         self.open(Some(s))?
                     } else {
@@ -1696,7 +1696,7 @@ impl Browser {
                 self.sync()
             }
             "pin" => {
-                if let Some(s) = resolve(url, &self.db.engine) {
+                if let Some(s) = self.db.resolve_input(url) {
                     let title = m["title"].as_str().unwrap_or("");
                     let key = m["old"].as_str().unwrap_or("");
                     let j = self.db.pins.iter().position(|t| t.url == key || t.url == s);
@@ -1746,20 +1746,24 @@ impl Browser {
                 self.save();
                 self.resize();
             }
-            "theme" | "engine" => {
+            "theme" => {
                 let val = m["value"].as_str().unwrap_or("");
-                if name == "theme"
-                    && matches!(
-                        val,
-                        "system" | "light" | "dark" | "blue" | "green" | "violet"
-                    )
-                {
-                    self.db.theme = val.into()
+                if matches!(
+                    val,
+                    "system" | "light" | "dark" | "blue" | "green" | "violet"
+                ) {
+                    self.db.theme = val.into();
+                    self.save();
                 }
-                if name == "engine" && matches!(val, "Google" | "Yandex" | "DuckDuckGo") {
-                    self.db.engine = val.into()
+            }
+            "engine" if self.ready => {
+                let result = crate::profile::save_engine(&self.dir, &mut self.db, &m);
+                self.library();
+                match result {
+                    Ok(true) => (),
+                    Ok(false) => self.notify("Could not update the settings backup"),
+                    Err(message) => self.notify(message),
                 }
-                self.save();
             }
             _ => (),
         }

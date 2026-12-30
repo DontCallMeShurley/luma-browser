@@ -176,6 +176,7 @@ let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" }
   dragging = 0,
   toastTimer,
   homeDirty = false,
+  searchEngine = {value:"Google", label:"Google"},
   lastEngine = null,
   lastPins = "",
   priorAddress = "",
@@ -502,9 +503,15 @@ function library() {
   const hideHome = db.show_home !== true;
   if (homeButton.hidden !== hideHome) homeButton.disabled = homeButton.hidden = hideHome;
   renderBar();
-  const q = tr("Search {engine} or type a URL", { engine: tr(db.engine) });
+  searchEngine = readEngine();
+  const {value, label, host} = searchEngine;
+  const q = value ? tr("Search {engine} or type a URL", {engine:label}) : label;
   addr.placeholder = q;
   query.placeholder = q;
+  const destination = host || !value ? " · " + label : "";
+  addr.setAttribute("aria-label", tr("Address bar") + destination);
+  query.setAttribute("aria-label", tr("Search the web") + destination);
+  if (panel === "settings") syncEngine();
   homeDirty = true;
   if (db.show_pins === false && $("#pins").firstChild) {
     $("#pins").replaceChildren();
@@ -520,9 +527,16 @@ function library() {
 // Build the logo and shortcuts synchronously on the first visible Home state.
 function renderHome() {
   homeDirty = false;
-  if (lastEngine !== db.engine) {
-    lastEngine = db.engine;
-    $("#logo").innerHTML = db.engine === "Google" ? img("google") : esc(db.engine);
+  const {value, label, host} = searchEngine;
+  const identity = host ? value + " · " + host : label;
+  const logo = $("#logo");
+  logo.setAttribute("role", "img");
+  logo.setAttribute("aria-label", tr("Search engine") + " · " + identity);
+  if (lastEngine !== identity) {
+    lastEngine = identity;
+    logo.classList.toggle("customEngine", !!host || !value);
+    logo.innerHTML = host ? '<bdi>' + esc(value) + '</bdi><small dir="ltr">' + esc(host) + '</small>' :
+      value === "Google" ? img("google") : esc(label);
   }
   if (db.show_pins === false) return;
   const key = JSON.stringify(db.pins);
@@ -964,7 +978,7 @@ function refreshToolbar() {
   if (reload.dataset.action !== command) reload.dataset.action = command;
   toolbarIcon(reload, t.busy ? "cross" : "reload");
   toolbarLabel(reload, t.busy ? tr("Stop") : tr("Reload (Ctrl+R)"));
-  toolbarIcon($("#site"), state.home ? (db.engine === "Google" ? "google" : "search") : "sliders");
+  toolbarIcon($("#site"), state.home ? (searchEngine.value === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
   if (!editing || priorAddress !== state.active) {
     resetSearchField(addr, t.url || "");
@@ -2593,6 +2607,65 @@ function validSiteKey(keyword) {
   return typeof keyword === "string" && /^[a-z][a-z0-9_-]{0,23}$/.test(keyword) &&
     !scopeChoices.some(choice => choice.id === keyword);
 }
+const builtInEngines = ["Google", "Yandex", "DuckDuckGo"];
+const defaultSiteWarning = "Choose another default search engine first.";
+// Bind the display and the selection message to the same exact saved template.
+// A keyword alone must never silently authorize a replacement destination.
+function savedHost(site) {
+  if (!validSiteKey(site?.keyword)) return "";
+  const matches = siteEntries().filter(entry => entry?.keyword === site.keyword);
+  return matches.length === 1 && matches[0].template === site.template ? siteHost(site.template) : "";
+}
+function readEngine() {
+  const {engine:value, default_site:site} = db;
+  if (site == null && builtInEngines.includes(value)) return {value, label:tr(value)};
+  const host = site && savedHost(site);
+  if (host && value === "@" + site.keyword) return {value, label:host, host};
+  return {value:"", label:tr("Search engine unavailable")};
+}
+function syncEngine() {
+  const select = $("#engine"), destination = $("#engineDestination");
+  const choices = new Map();
+  function describe(host) {
+    destination.textContent = host || "";
+    destination.hidden = !host;
+    select.title = host || "";
+  }
+  const group = document.createElement("optgroup");
+  group.label = tr("Site search");
+  for (const site of siteEntries()) {
+    const host = savedHost(site);
+    if (!host) continue;
+    const value = "@" + site.keyword;
+    choices.set(value, {keyword:site.keyword, template:site.template});
+    group.append(new Option(value + " · " + host, value));
+  }
+  select.replaceChildren(...builtInEngines.map(name => new Option(tr(name), name)));
+  if (choices.size) select.append(group);
+  if (!searchEngine.value) {
+    const unavailable = new Option(searchEngine.label, "");
+    unavailable.disabled = true;
+    select.prepend(unavailable);
+  }
+  select.value = searchEngine.value;
+  describe(searchEngine.host);
+  select.onchange = () => {
+    if (!select.isConnected) return;
+    const value = select.value;
+    if (builtInEngines.includes(value)) {
+      describe("");
+      send("engine", {value});
+    } else {
+      const site = choices.get(value), host = savedHost(site);
+      if (!host) return syncEngine();
+      describe(host);
+      send("engine", {value, template:site.template});
+    }
+  };
+}
+function isDefaultSite(site) {
+  return !!searchEngine.host && site?.keyword === searchEngine.value.slice(1);
+}
 function siteDialog(body, cancel) {
   const title = tr("Site search");
   show("siteSearch", '<div id="siteSearch" role="dialog" aria-label="' + esc(title) + '">' +
@@ -2617,15 +2690,18 @@ function siteDialog(body, cancel) {
 }
 function showSiteSearch(index = -1) {
   const sites = siteEntries(), full = sites.length >= 32;
+  const locked = sites.findIndex(isDefaultSite);
   const back = () => { prefs(); $("#panel [data-action=siteSearch]").focus(); };
   const rows = sites.map((site, i) => {
     const key = "@" + (typeof site?.keyword === "string" ? site.keyword : "");
     const host = siteHost(site?.template) || tr("Address unavailable");
-    return '<div role="listitem"><button class="row" data-edit-site="' + i + '" aria-label="' +
+    const guard = i === locked ? ' disabled aria-describedby="defaultSiteNote"' : "";
+    return '<div role="listitem"><button class="row"' + guard + ' data-edit-site="' + i + '" aria-label="' +
       esc(tr("Edit shortcut") + " · " + key + " · " + host) + '"><span class="ellipsis" dir="ltr">' +
       esc(key) + '<small>' + esc(host) + '</small></span>' + icon("edit") + '</button>' +
-      '<button class="icon" data-remove-site="' + i + '" aria-label="' + esc(tr("Remove") + " · " + key) +
-      '" title="' + esc(tr("Remove")) + '">' + icon("bin") + '</button></div>';
+      '<button class="icon"' + guard + ' data-remove-site="' + i + '" aria-label="' + esc(tr("Remove") + " · " + key) +
+      '" title="' + esc(tr("Remove")) + '">' + icon("bin") + '</button>' +
+      (guard ? '<p class="note" id="defaultSiteNote">' + esc(tr(defaultSiteWarning)) + '</p>' : "") + '</div>';
   }).join("");
   const dialog = siteDialog('<p class="note">' +
     esc(tr("Type @keyword followed by a search term in the address bar or on a new tab.")) + '</p>' +
@@ -2644,13 +2720,12 @@ function showSiteSearch(index = -1) {
     const {editSite, removeSite} = button.dataset;
     editSiteSearch(sites, Number(editSite ?? removeSite), removeSite != null);
   };
-  dialog.sync = () => { if (!sameSites(sites)) showSiteSearch(); };
-  const edit = list.querySelector('[data-edit-site="' + Math.min(index, sites.length - 1) + '"]');
-  if (pendingSiteSearch) $("#siteSearchBack").focus();
-  else (edit || (full ? list.querySelector("[data-edit-site]") : add)).focus();
+  dialog.sync = () => { if (!sameSites(sites) || sites.findIndex(isDefaultSite) !== locked) showSiteSearch(); };
+  const edit = list.querySelector('[data-edit-site="' + Math.min(index, sites.length - 1) + '"]:enabled');
+  (edit || (add.disabled ? list.querySelector("[data-edit-site]:enabled") : add) || $("#siteSearchBack")).focus();
 }
 function editSiteSearch(previous, index, remove = false) {
-  if (pendingSiteSearch || !sameSites(previous)) return;
+  if (pendingSiteSearch || !sameSites(previous) || isDefaultSite(previous[index])) return;
   const site = previous[index], cancel = () => showSiteSearch(index);
   const key = typeof site?.keyword === "string" ? site.keyword : "";
   const template = typeof site?.template === "string" ? site.template : "";
@@ -2682,22 +2757,22 @@ function editSiteSearch(previous, index, remove = false) {
     error.scrollIntoView({block:"nearest"});
   }
   dialog.sync = () => {
-    if (!sameSites(previous)) {
+    if (!sameSites(previous) || isDefaultSite(site)) {
       button.disabled = true;
-      fail(siteChanged);
+      fail(isDefaultSite(site) ? defaultSiteWarning : siteChanged);
     }
   };
   dialog.finish = message => {
     for (const control of form.elements) control.disabled = false;
     dialog.removeAttribute("aria-busy");
-    if (sameSites(previous)) fail(message, remove ? stop : keyword);
+    if (sameSites(previous) && !isDefaultSite(site)) fail(message, remove ? stop : keyword);
     else dialog.sync();
   };
   form.oninput = () => { if (!button.disabled) error.hidden = true; };
   form.onsubmit = e => {
     e.preventDefault();
     if (!dialog.isConnected || button.disabled || pendingSiteSearch) return;
-    if (!sameSites(previous)) return dialog.sync();
+    if (!sameSites(previous) || isDefaultSite(site)) return dialog.sync();
     const sites = previous.slice();
     if (remove) sites.splice(index, 1);
     else {
@@ -2751,11 +2826,10 @@ function prefs() {
             `<button title="${n}" aria-label="${n}" data-themeid="${k}" style="background:${c}" class="${k === db.theme ? "on" : ""}"></button>`,
         )
         .join("") +
-      `</div><label for="engine">${esc(tr("Search engine"))}</label><select id="engine">` +
-      ["Google", "Yandex", "DuckDuckGo"]
-        .map((e) => `<option value="${e}" ${db.engine === e ? "selected" : ""}>${esc(tr(e))}</option>`)
-        .join("") +
-      '</select>' + item("search", tr("Site search"), "siteSearch", "", 'aria-haspopup="dialog"') +
+      `</div><label for="engine">${esc(tr("Search engine"))}</label>` +
+      '<select id="engine" aria-describedby="engineDestination" dir="ltr"></select>' +
+      '<p class="note" id="engineDestination" dir="ltr" role="status" hidden></p>' +
+      item("search", tr("Site search"), "siteSearch", "", 'aria-haspopup="dialog"') +
       `<label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
       `<option value="new">${esc(tr("New tab"))}</option>` +
       `<option value="recover">${esc(tr("Offer to restore tabs after a crash"))}</option>` +
@@ -2807,7 +2881,7 @@ function prefs() {
   $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
-  $("#engine").onchange = (e) => send("engine", { value: e.target.value });
+  syncEngine();
   setupStartup(previous);
   setupHome(previousHome);
 }
@@ -3954,18 +4028,21 @@ function suggestions(input) {
   }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   // The single-line query can change without touching the six result rows.
-  if (prior && prior.input === input && prior.width === r.width && prior.left === r.left &&
+  if (prior && prior.engine === searchEngine && prior.input === input && prior.width === r.width && prior.left === r.left &&
       prior.bottom === r.bottom && prior.height === innerHeight && prior.rows.length === rows.length &&
       rows.every((link, i) => link === prior.rows[i])) {
     first.dataset.go = input.value;
-    first.lastElementChild.textContent = input.value + " — " + db.engine;
+    first.querySelector("bdi").textContent = input.value;
     pop.querySelector(".chosen")?.classList.remove("chosen");
     pop.scrollTop = 0;
     return;
   }
+  const destination = searchEngine.host || !searchEngine.value
+    ? '<small dir="ltr">' + esc(searchEngine.label) + '</small>'
+    : " — " + esc(searchEngine.label);
   show(
     "suggest",
-    `<button class="row" data-query data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis">${esc(input.value)} — ${db.engine}</span></button>` +
+    `<button class="row" data-query data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis"><bdi>${esc(input.value)}</bdi>${destination}</span></button>` +
       rows
         .map(
           (l) =>
@@ -3975,7 +4052,7 @@ function suggestions(input) {
     { left: r.left, width: r.width, top: r.bottom + 3 },
   );
   pop.firstElementChild.suggestionState = {
-    input, rows, index, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
+    input, rows, index, engine:searchEngine, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
   };
 }
 let preparation = null;
@@ -4541,10 +4618,10 @@ function receive(m) {
     historyRevision = m.historyRevision;
     db = m.data;
     if (db.prepare_new_tabs !== true) cancelPreparation();
-    if (panel === "siteSearch" && !pendingSiteSearch) $("#siteSearch").sync();
     syncStartupMode();
     $("#homeEditor")?.sync();
     library();
+    if (panel === "siteSearch" && !pendingSiteSearch) $("#siteSearch").sync();
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,
       toggleMemory: db.reduce_background_memory === true,

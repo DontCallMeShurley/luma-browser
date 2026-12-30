@@ -53,7 +53,14 @@ pub struct Library {
     )]
     pub site_search: Vec<crate::site_search::Site>,
     pub theme: String,
+    #[serde(deserialize_with = "optional_setting")]
     pub engine: String,
+    #[serde(
+        default,
+        deserialize_with = "crate::site_search::load_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub default_site: Option<crate::site_search::Site>,
     pub show_bar: bool,
     pub show_pins: bool,
     #[serde(
@@ -99,6 +106,7 @@ impl Default for Library {
             site_search: vec![],
             theme: "system".into(),
             engine: "Google".into(),
+            default_site: None,
             show_bar: false,
             show_pins: true,
             show_home: false,
@@ -286,39 +294,81 @@ pub fn background_url(message: &serde_json::Value, active: u64) -> Option<String
     safe_url(raw).filter(|url| url.len() <= 8192)
 }
 
-pub fn resolve(text: &str, engine: &str) -> Option<String> {
-    let s = text.trim();
-    if s.is_empty() || s.len() > 8192 || s.contains('\0') {
-        return None;
+fn builtin_engine(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "Google" => Some(("https://www.google.com/search", "q")),
+        "Yandex" => Some(("https://yandex.com/search/", "text")),
+        "DuckDuckGo" => Some(("https://duckduckgo.com/", "q")),
+        _ => None,
     }
-    let lower = s.to_ascii_lowercase();
-    if lower.starts_with("https:") || lower.starts_with("http:") {
-        return safe_url(s);
-    }
-    let host = s.split(['/', '?', '#']).next()?;
-    let local = host.split(':').next() == Some("localhost")
-        || host.starts_with("127.")
-        || host.starts_with("[::1]");
-    if !host.contains(char::is_whitespace) && (local || host.contains('.') || host.starts_with('['))
-    {
-        let proto = if local { "http" } else { "https" };
-        if let Some(url) = safe_url(&format!("{proto}://{s}")) {
-            return Some(url);
+}
+
+impl Library {
+    pub fn set_engine(&mut self, message: &serde_json::Value) -> bool {
+        let (Some(fields), Some(value)) = (message.as_object(), message["value"].as_str()) else {
+            return false;
+        };
+        if message["cmd"] != "engine" {
+            return false;
         }
+        let site = if let Some(key) = value.strip_prefix('@') {
+            let Some(raw) = message["template"].as_str().filter(|_| fields.len() == 3) else {
+                return false;
+            };
+            let Some(saved) = crate::site_search::confirmed(&self.site_search, key, raw) else {
+                return false;
+            };
+            Some(saved.clone())
+        } else if fields.len() == 2 && builtin_engine(value).is_some() {
+            None
+        } else {
+            return false;
+        };
+        self.engine = value.to_owned();
+        self.default_site = site;
+        true
     }
-    if lower.starts_with("javascript:")
-        || lower.starts_with("data:")
-        || lower.starts_with("file:")
-        || lower.contains("://") && !s.contains(' ')
-    {
-        return None;
+
+    pub fn resolve_input(&self, text: &str) -> Option<String> {
+        let s = text.trim();
+        if s.is_empty() || s.len() > 8192 || s.contains('\0') {
+            return None;
+        }
+        let lower = s.to_ascii_lowercase();
+        if lower.starts_with("https:") || lower.starts_with("http:") {
+            return safe_url(s);
+        }
+        let host = s.split(['/', '?', '#']).next()?;
+        let local = host.split(':').next() == Some("localhost")
+            || host.starts_with("127.")
+            || host.starts_with("[::1]");
+        if !host.contains(char::is_whitespace)
+            && (local || host.contains('.') || host.starts_with('['))
+        {
+            let proto = if local { "http" } else { "https" };
+            if let Some(url) = safe_url(&format!("{proto}://{s}")) {
+                return Some(url);
+            }
+        }
+        if lower.starts_with("javascript:")
+            || lower.starts_with("data:")
+            || lower.starts_with("file:")
+            || lower.contains("://") && !s.contains(' ')
+        {
+            return None;
+        }
+        // A missing or changed shortcut must never redirect a query to another
+        // destination. Direct addresses above remain usable until the user repairs it.
+        if let Some(site) = &self.default_site {
+            let key = self.engine.strip_prefix('@')?;
+            if site.keyword != key {
+                return None;
+            }
+            return crate::site_search::resolve_saved(&self.site_search, key, &site.template, s);
+        }
+        let (base, k) = builtin_engine(&self.engine)?;
+        Some(Url::parse_with_params(base, [(k, s)]).ok()?.into())
     }
-    let (base, k) = match engine {
-        "Yandex" => ("https://yandex.com/search/", "text"),
-        "DuckDuckGo" => ("https://duckduckgo.com/", "q"),
-        _ => ("https://www.google.com/search", "q"),
-    };
-    Some(Url::parse_with_params(base, [(k, s)]).ok()?.into())
 }
 
 #[cfg(test)]
@@ -326,24 +376,29 @@ mod tests {
     use super::*;
     #[test]
     fn addresses() {
+        let mut db = Library::default();
         assert_eq!(
-            resolve(" example.org/p?x=1 ", "Google").as_deref(),
+            db.resolve_input(" example.org/p?x=1 ").as_deref(),
             Some("https://example.org/p?x=1")
         );
         assert_eq!(
-            resolve("localhost:8080", "Google").as_deref(),
+            db.resolve_input("localhost:8080").as_deref(),
             Some("http://localhost:8080/")
         );
-        assert!(resolve("münchen.de", "Google").unwrap().contains("xn--"));
-        assert!(resolve("rust & web", "Google")
+        assert!(db.resolve_input("münchen.de").unwrap().contains("xn--"));
+        assert!(db
+            .resolve_input("rust & web")
             .unwrap()
             .ends_with("q=rust+%26+web"));
-        assert!(resolve("example search", "Yandex")
+        db.engine = "Yandex".into();
+        assert!(db
+            .resolve_input("example search")
             .unwrap()
             .starts_with("https://yandex.com/search/?text="));
     }
     #[test]
     fn unsafe_schemes() {
+        let db = Library::default();
         for s in [
             "file:///c:/test",
             "javascript:alert(1)",
@@ -352,7 +407,7 @@ mod tests {
             "chrome://settings",
             "",
         ] {
-            assert_eq!(resolve(s, "Google"), None)
+            assert_eq!(db.resolve_input(s), None)
         }
     }
     #[test]
@@ -403,6 +458,8 @@ mod tests {
         let old = Library::from_profile(&data.to_string()).unwrap();
         assert!(old.site_search.is_empty());
         assert!(json!(old).get("site_search").is_none());
+        assert_eq!(old.engine, "Google");
+        assert!(json!(old).get("default_site").is_none());
 
         let good = json!({"keyword":"wiki","template":"https://wiki.invalid/café?q=%s"});
         data["site_search"] = json!([
@@ -423,6 +480,106 @@ mod tests {
         let damaged = Library::from_profile(&data.to_string()).unwrap();
         assert!(damaged.site_search.is_empty());
         assert_eq!(damaged.stars.len(), 1);
+    }
+
+    #[test]
+    fn default_shortcut_requires_explicit_selection_and_encodes_one_query_value() {
+        use serde_json::json;
+        let raw = "https://docs.invalid/search?lang=en&q=%s&keep=%2F";
+        let mut db: Library = serde_json::from_value(json!({
+            "site_search":[{"keyword":"docs","template":raw}]
+        }))
+        .unwrap();
+        assert_eq!(
+            db.resolve_input("text").as_deref(),
+            Some("https://www.google.com/search?q=text")
+        );
+        assert!(db.set_engine(&json!({"cmd":"engine","value":"@docs","template":raw})));
+        let mut db = Library::from_profile(&serde_json::to_string(&db).unwrap()).unwrap();
+        assert_eq!(db.engine, "@docs");
+        assert_eq!(db.default_site.as_ref(), db.site_search.first());
+        let query = "C++ &lang=fr #tag %s 🦀";
+        let result = db.resolve_input(query).unwrap();
+        let url = Url::parse(&result).unwrap();
+        assert!(result.starts_with("https://docs.invalid/search?lang=en&q="));
+        assert!(result.ends_with("&keep=%2F"));
+        assert_eq!(url.query_pairs().count(), 3);
+        assert_eq!(url.query_pairs().nth(1).unwrap().1, query);
+        for invalid in ["a\nb", "file:///secret", "https://user:pw@host.invalid"] {
+            assert!(db.resolve_input(invalid).is_none());
+        }
+        assert!(db.set_engine(&json!({"cmd":"engine","value":"DuckDuckGo"})));
+        assert!(json!(db).get("default_site").is_none());
+        assert_eq!(
+            db.resolve_input("text").as_deref(),
+            Some("https://duckduckgo.com/?q=text")
+        );
+    }
+
+    #[test]
+    fn malformed_or_stale_engine_commands_do_not_change_the_selected_destination() {
+        use serde_json::json;
+        let raw = "https://docs.invalid/?q=%s";
+        let mut db: Library = serde_json::from_value(json!({
+            "site_search":[{"keyword":"docs","template":raw}]
+        }))
+        .unwrap();
+        let select = json!({"cmd":"engine","value":"@docs","template":raw});
+        assert!(db.set_engine(&select));
+        for bad in [
+            json!(null),
+            json!({"cmd":"go","value":"Google"}),
+            json!({"cmd":"engine","value":"Unknown"}),
+            json!({"cmd":"engine","value":"Google","template":raw}),
+            json!({"cmd":"engine","value":"@docs"}),
+            json!({"cmd":"engine","value":"@DOCS","template":raw}),
+            json!({"cmd":"engine","value":"@docs","template":"https://docs.invalid?q=%s"}),
+            json!({"cmd":"engine","value":"@docs","template":raw,"extra":true}),
+        ] {
+            assert!(!db.set_engine(&bad), "{bad}");
+            assert_eq!(db.engine, "@docs");
+            assert_eq!(db.default_site.as_ref(), db.site_search.first());
+        }
+        db.site_search.push(db.site_search[0].clone());
+        assert!(!db.set_engine(&select));
+        assert!(db.resolve_input("private query").is_none());
+    }
+
+    #[test]
+    fn damaged_defaults_block_search_until_repaired_but_keep_history_and_navigation() {
+        use serde_json::json;
+        let site = json!({"keyword":"docs","template":"https://docs.invalid/?q=%s"});
+        let other = json!({"keyword":"docs","template":"https://changed.invalid/?q=%s"});
+        let original = json!({"history":[{"title":"Keep"}],"stars":[],"pins":[],
+            "engine":"@docs","default_site":site,"site_search":[site]});
+        for (field, value) in [
+            ("engine", json!("Google")),
+            ("engine", json!("docs")),
+            ("engine", json!("@other")),
+            ("engine", json!(42)),
+            ("default_site", json!(null)),
+            ("default_site", json!({"keyword":"docs","template":false})),
+            ("default_site", other.clone()),
+            ("site_search", json!([])),
+            ("site_search", json!([other])),
+            ("site_search", json!([site, other])),
+        ] {
+            let mut data = original.clone();
+            data[field] = value;
+            let mut db = Library::from_profile(&data.to_string()).unwrap();
+            assert_eq!(db.history[0].title, "Keep");
+            assert!(db.resolve_input("private query").is_none(), "{data}");
+            assert_eq!(
+                db.resolve_input("example.org").as_deref(),
+                Some("https://example.org/")
+            );
+            assert!(db.set_engine(&json!({"cmd":"engine","value":"Google"})));
+            assert!(db.default_site.is_none());
+            assert_eq!(
+                db.resolve_input("text").as_deref(),
+                Some("https://www.google.com/search?q=text")
+            );
+        }
     }
 
     #[test]

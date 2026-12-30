@@ -165,6 +165,8 @@
   "Customize Luma": "Personalizar Luma",
   "Theme": "Tema",
   "Search engine": "Buscador",
+  "Search engine unavailable": "Buscador no disponible",
+  "Choose another default search engine first.": "Primero elige otro buscador predeterminado.",
   "Site search": "Búsqueda en sitios",
   "Type @keyword followed by a search term in the address bar or on a new tab.": "En la barra de direcciones o en una pestaña nueva, escribe @keyword y luego lo que buscas.",
   "Remove @{keyword}?": "¿Quitar @{keyword}?",

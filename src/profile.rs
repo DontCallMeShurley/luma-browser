@@ -357,12 +357,37 @@ pub fn save_home(
     Ok(snapshot(dir, library, &bytes).is_ok())
 }
 
+pub fn save_engine(
+    dir: &Path,
+    library: &mut Library,
+    message: &serde_json::Value,
+) -> Result<bool, &'static str> {
+    let prior = (library.engine.clone(), library.default_site.clone());
+    if !library.set_engine(message) {
+        return Err("Check the search shortcut and try again.");
+    }
+    let Ok(bytes) = write_primary(dir, library) else {
+        (library.engine, library.default_site) = prior;
+        return Err("Could not save the profile or update its backup");
+    };
+    Ok(snapshot(dir, library, &bytes).is_ok())
+}
+
 pub fn save_site_search(
     dir: &Path,
     library: &mut Library,
     message: &serde_json::Value,
 ) -> Result<bool, &'static str> {
     let sites = crate::site_search::replacement(&library.site_search, message)?;
+    // A shortcut edit must never redirect ordinary searches. Require an
+    // explicit change of default before deleting or modifying its template.
+    if let Some(key) = library.engine.strip_prefix('@') {
+        let prior = library.site_search.iter().find(|site| site.keyword == key);
+        let next = sites.iter().find(|site| site.keyword == key);
+        if prior != next {
+            return Err("Choose another default search engine first.");
+        }
+    }
     let prior = std::mem::replace(&mut library.site_search, sites);
     let Ok(bytes) = write_primary(dir, library) else {
         library.site_search = prior;
@@ -639,6 +664,65 @@ pub(crate) mod tests {
             let stored = load(&file).unwrap();
             assert!(stored.show_home && stored.home_url.is_empty());
         }
+    }
+
+    #[test]
+    fn default_engine_changes_are_explicit_atomic_and_recoverable() {
+        let dir = Temp::new();
+        let mut db = LiveLibrary::from(Library::default());
+        let primary = dir.0.join(PRIMARY);
+        let backup = dir.0.join(BACKUP);
+        let url = "https://books.invalid/search?q=%s";
+        let site = json!({"keyword":"books","template":url});
+        let other = json!({"keyword":"other","template":"https://other.invalid/?q=%s"});
+        let add = json!({"cmd":"saveSiteSearch","previous":[],"sites":[site]});
+        let choose = json!({"cmd":"engine","value":"@books","template":url});
+        let clear = json!({"cmd":"engine","value":"DuckDuckGo"});
+        let remove = json!({"cmd":"saveSiteSearch","previous":[site],"sites":[]});
+        assert_eq!(save_site_search(&dir.0, &mut db, &add), Ok(true));
+        let before = fs::read(&primary).unwrap();
+        let mut stale = choose.clone();
+        stale["template"] = json!("https://other.invalid/?q=%s");
+        assert!(save_engine(&dir.0, &mut db, &stale).is_err());
+        assert!(save_engine(&primary, &mut db, &choose).is_err());
+        assert_eq!(db.engine, "Google");
+        assert!(db.default_site.is_none());
+        assert_eq!(fs::read(&primary).unwrap(), before);
+        assert_eq!(save_engine(&dir.0, &mut db, &choose), Ok(true));
+        check_visit(
+            &dir.0,
+            &mut db,
+            Link::new("Local", "https://visit.invalid/"),
+        );
+        let selected = fs::read(&primary).unwrap();
+        let mut retarget = remove.clone();
+        retarget["sites"] = json!([{"keyword":"books","template":other["template"]}]);
+        assert!(save_site_search(&dir.0, &mut db, &remove).is_err());
+        assert!(save_site_search(&dir.0, &mut db, &retarget).is_err());
+        assert!(save_engine(&primary, &mut db, &clear).is_err());
+        assert_eq!(db.engine, "@books");
+        assert_eq!(json!(db.default_site), site);
+        assert_eq!(fs::read(&primary).unwrap(), selected);
+        let update = json!({"cmd":"saveSiteSearch","previous":[site],"sites":[other,site]});
+        assert_eq!(save_site_search(&dir.0, &mut db, &update), Ok(true));
+        for file in [&primary, &backup] {
+            let saved = load(file).unwrap();
+            assert_eq!(saved.engine, "@books");
+            assert_eq!(json!(saved.default_site), site);
+            assert_eq!(
+                saved.resolve_input("rust").as_deref(),
+                Some("https://books.invalid/search?q=rust")
+            );
+        }
+        fs::remove_file(&backup).unwrap();
+        fs::create_dir(&backup).unwrap();
+        assert_eq!(save_engine(&dir.0, &mut db, &clear), Ok(false));
+        assert!(db.default_site.is_none());
+        assert_eq!(load(&primary).unwrap().engine, "DuckDuckGo");
+        fs::remove_dir(&backup).unwrap();
+        let drop_all = json!({"cmd":"saveSiteSearch","previous":[other,site],"sites":[]});
+        assert_eq!(save_site_search(&dir.0, &mut db, &drop_all), Ok(true));
+        assert_recovery(&dir.0, &db);
     }
 
     #[test]

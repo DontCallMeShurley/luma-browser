@@ -165,6 +165,8 @@
   "Customize Luma": "Настроить Luma",
   "Theme": "Тема",
   "Search engine": "Поисковая система",
+  "Search engine unavailable": "Поисковая система недоступна",
+  "Choose another default search engine first.": "Сначала выберите другую поисковую систему по умолчанию.",
   "Site search": "Поиск по сайтам",
   "Type @keyword followed by a search term in the address bar or on a new tab.": "В адресной строке или на новой вкладке введите @keyword и поисковый запрос через пробел.",
   "Remove @{keyword}?": "Удалить @{keyword}?",
