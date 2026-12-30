@@ -349,6 +349,7 @@ def check_launch_pair(report):
             "0.22.0": "df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3",
             "0.23.0": "345032404e58c8b1cf34dd1cbe48a5099d5a2a4dea8dd9bd48bd2141547a754a",
             "0.24.0": "23e829ca7d1bcb465e0d81b6a8df953017566725a9fbd43a9e3089aca1792984",
+            "0.25.0": "f8f53a9887e32e2e430efd025a5a353d53a3a22e39255faa6bcd690c133cf085",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -573,6 +574,44 @@ def check_search_claims(message, section):
                 "search gain")
 
 
+def check_tab_updates(report):
+    data = report["tab_updates"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "db5851c7aeeca8c528fd617ea243f2bc05c54ae0"
+            and (data["pairs"], data["warmup_pairs"], data["updates_per_batch"]) == (6, 1, 18),
+            "tab update source and workload")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "tab update platform")
+        for size in (64, 5000):
+            scenario = data["scenarios"][str(size)]
+            require(scenario == dict(tabs=size, pinned=2, sleeping=0, initial_index=2,
+                    update_indices=[3, 2, size - 1] * 3 + [1, size // 2, 2] * 3),
+                    "active and background updates")
+            section = engine["scenarios"][str(size)]
+            validate_pairs(section, ("batch_ms", "bytes"))
+            initial, before, after = {64: (9224, 167077, 5824), 5000: (727936, 13103893, 5860)}[size]
+            for row in section["warmup"] + section["samples"]:
+                require(row["initial_bytes"] == initial and 0 < row["peak_rendered"] <= 128
+                        and row["bytes"] == (before if row["variant"] == "baseline" else after),
+                        "initial state and update sizes")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_tab_update_claims(message, scenarios):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.24.0", "Chromium", "5,000", "64", "18", "updates")),
+            "tab update scope")
+    for size in ("64", "5000"):
+        section = scenarios[size]["summary"]
+        before, after = (section[v]["batch_ms"] for v in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "tab update time")
+        if size == "5000" and "× faster" in intro:
+            require(before["min"] > after["max"] and f"**{a / b:.2f}× faster**" in intro,
+                    "tab update gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -589,7 +628,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -611,7 +650,11 @@ def main():
         check_launch_pair(report)
         check_navigation_pair(report)
         search = check_folder_search(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0"):
+    if version == "0.25.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        tab_updates = check_tab_updates(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -697,6 +740,8 @@ def main():
             check_push_claims(message, updates)
         if version == "0.24.0":
             check_search_claims(message, search)
+        if version == "0.25.0":
+            check_tab_update_claims(message, tab_updates)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
