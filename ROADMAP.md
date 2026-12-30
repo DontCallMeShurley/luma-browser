@@ -1,22 +1,20 @@
 # Luma roadmap
 
-## Available in 0.4.0
+## Available in 0.5.0
 
-- Tabs, bookmark folders, history, site zoom, themes and new tab shortcuts.
-- A separate local profile with an optional password import from a user-selected CSV.
-- Atomic library updates and a single writer per profile. Recovery restores bookmarks and preferences without copying the browsing history.
-- Optional recovery for up to 64 eligible HTTPS tabs. After an interruption, Luma asks before opening pages. On a normal restart, it can open the active page and load other tabs on demand.
+- English by default, with optional Spanish and Russian translations.
+- A shared shell, bookmark folders, browsing history, search, shortcuts and themes.
+- Windows with WebView2, macOS with WKWebView and Linux with WebKitGTK.
+- Single-writer profiles, atomic library updates and automatic bookmark recovery.
+- Optional recovery of up to 64 eligible HTTPS tabs. Background pages load on selection.
+- Four desktop builds in CI and [reproducible Windows performance measurements](docs/benchmarks.md).
 
 ## Next
 
-- [ ] Add pinned tabs and keep the active tab visible in narrow windows. Test reordering, search and restore with a crowded tab strip.
-- [ ] Show a useful error page and retry action when a site fails to load.
-- [ ] Search and edit bookmarks, manage folders and delete individual history items.
-- [ ] Check interrupted downloads, cancellation, printing and find-in-page.
-- [ ] Review keyboard focus, contrast, both themes and high DPI. Keep a single title bar.
-- [ ] Add an English interface while keeping Russian as the default.
-- [ ] Measure idle work and memory use with a repeatable local workload.
-
-## Release checks
-
-Build from a clean checkout using the lockfile. Run Rust and WebView2 tests with synthetic data, verify upgrades and recovery, and compare the published archive against its checksum. Document any gaps. Luma still needs an independent security review and broader compatibility testing.
+- [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
+- [ ] Add pinned tabs and keep the active tab visible in narrow windows.
+- [ ] Add a retry action to failed navigations.
+- [ ] Improve bookmark editing, folder management and history filters.
+- [ ] Extend download handling, find-in-page and printing across platforms.
+- [ ] Verify keyboard navigation, high DPI, screen readers, contrast and fullscreen behavior on physical desktops.
+- [ ] Expand compatibility tests and arrange an independent security review before recommending Luma for sensitive accounts.

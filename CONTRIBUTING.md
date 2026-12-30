@@ -1,26 +1,51 @@
 # Building Luma
 
-Use Windows x64, PowerShell 7, current stable Rust for MSVC, Visual Studio C++ Build Tools, the Windows SDK and the [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+Install stable Rust with rustfmt, Git and the toolchain for your platform. From a clean checkout use `cargo fmt --all -- --check` to check formatting. Node.js can check the shared shell with `node --check ui/app.js`.
+
+## Windows x64
+
+Use PowerShell 7, the Rust MSVC toolchain, Visual Studio C++ Build Tools, Windows SDK and [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 ~~~powershell
-git clone https://github.com/DontCallMeShurley/luma-browser.git
-cd luma-browser
-cargo fmt --all -- --check
 .\build.ps1 -Test
+.\build.ps1 -Package -Online
 ~~~
 
-The script builds with `Cargo.lock`, runs Rust tests and exercises WebView2 in a temporary profile against a local server. Close any running copy of `Luma.exe` before replacing it. To include an HTTPS check against example.com, run `.\build.ps1 -Online`.
+The first command runs Rust tests and the hidden browser scenario against a loopback server. It replaces `Luma.exe` in the project folder, so close any running copy first. The second command adds a live HTTPS check and produces a ZIP with its SHA-256 checksum under `dist`. It leaves the existing executable in place.
 
-Run `.\Luma.exe` to open a normal window. This uses the profile in `%LOCALAPPDATA%\LumaBrowser`. Keep a backup before trying development builds.
+A normal launch uses the real Luma profile. For a test launch use `--self-test`. Never use real logins, browser profiles or password exports in a test. See [Windows benchmarks](docs/benchmarks.md) for the separate performance harness.
 
-## Packaging
+## macOS
 
-Run `.\build.ps1 -Package -Online` from a clean checkout to create a tested x64 ZIP and SHA-256 checksum in `dist`. The packaging step verifies the archive contents and leaves the local executable in place.
+Use Xcode Command Line Tools. Apple Silicon and Intel builds use Cocoa and WKWebView. Run the following commands from the project root.
 
-## Reporting a problem
+~~~sh
+cargo test --locked --release
+cargo build --locked --release
+bash scripts/package-webkit.sh
+~~~
 
-Include your Windows build, Luma version, display scale and the shortest steps that reproduce the issue on a public page. Use synthetic data. Keep profiles, private URLs, sign-in details, password exports and unedited logs out of public issues.
+The script creates the app bundle, applies an ad hoc signature, exercises the shell against a local page and archives the app. Distribution builds still need a verified signing identity and notarization.
 
-## Sending a change
+## Linux
 
-Keep each pull request focused on one change. Describe how to test it and add a regression test when fixing a bug. For UI changes, include a screenshot from a clean test profile. Check keyboard navigation and both themes.
+On Ubuntu 24.04 install the native dependencies, then use the same Cargo and packaging commands as macOS. The packaging script uses Xvfb to run the test browser without opening a visible window.
+
+~~~sh
+sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+~~~
+
+## How the project fits together
+
+- `src/library.rs`, `src/profile.rs` and `src/session.rs` implement address handling, profile persistence and recovery.
+- `src/shell.rs` embeds `ui` in the app. Only this trusted local view receives a command bridge. Keep web content in separate views.
+- `src/windows.rs`, `src/browser.rs` and `src/engine.rs` handle Win32 and WebView2. The WebKit ports share `src/desktop.rs` and use `native/luma.h` to call the platform adapters.
+- Write user-facing strings in English. Include translations under `locales` and preserve named placeholders. The shell uses `tr` for labels, not for website titles or personal data.
+
+## Releases
+
+[Desktop CI](.github/workflows/desktop.yml) tests pushes and pull requests on Windows x64, Ubuntu x64, macOS arm64 and macOS x64. Only a push to `main` can publish. Set a new numeric version in `Cargo.toml` and `Cargo.lock` and write brief English notes under `.github/releases/vX.Y.Z.md`. Once the matrix passes, CI verifies the packages and creates a release with checksums. Existing releases are skipped.
+
+## Contributions
+
+Keep each pull request focused on one change. Add regression tests for bugs and check both themes and keyboard navigation for UI changes. Reports should include the operating system and version, Luma version, display scale and short reproduction steps using public pages. Remove private URLs, logins, password exports and raw profiles from issues, logs and screenshots.

@@ -132,6 +132,8 @@ pub struct Browser {
     session_write_failed: bool,
     test_origin: Option<String>,
     benchmark_url: Option<String>,
+    startup_notice: Option<&'static str>,
+    page_controller: Option<Event>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -142,7 +144,9 @@ impl Browser {
         loaded: profile::Opened,
     ) -> Outcome<Self> {
         create(&env, frame.bar, 0)?;
-        Ok(Self {
+        let mut app = Self {
+            startup_notice: None,
+            page_controller: None,
             frame,
             env,
             ui: None,
@@ -162,16 +166,27 @@ impl Browser {
             session_write_failed: false,
             test_origin: None,
             benchmark_url: if testing {
-                std::env::args_os().filter_map(|a| a.to_str()?.strip_prefix("--benchmark-port=")?.parse::<u16>().ok())
-                    .find(|port| *port>=1024).map(|port|format!("http://127.0.0.1:{port}/"))
-            } else { None },
+                std::env::args_os()
+                    .filter_map(|a| {
+                        a.to_str()?
+                            .strip_prefix("--benchmark-port=")?
+                            .parse::<u16>()
+                            .ok()
+                    })
+                    .find(|port| *port >= 1024)
+                    .map(|port| format!("http://127.0.0.1:{port}/"))
+            } else {
+                None
+            },
             db: loaded.library,
             dir: dir.to_path_buf(),
             rect: None,
             ready: false,
             testing,
             video: false,
-        })
+        };
+        app.prepare_startup();
+        Ok(app)
     }
     // Defer controller creation for restored background tabs until selection.
     unsafe fn restore_pages(&mut self, pages: session::Snapshot) {
@@ -194,10 +209,19 @@ impl Browser {
         }
         self.choose(target, true);
     }
-    unsafe fn startup(&mut self) {
+    unsafe fn prepare_startup(&mut self) {
         self.last_session = None;
         self.pending = None;
-        match session::Snapshot::load(&self.dir, self.db.startup, self.test_origin.as_deref()) {
+        let initial = if let Some(url) = &self.benchmark_url {
+            Ok(Some(session::Snapshot {
+                clean: true,
+                active: Some(0),
+                urls: vec![url.clone()],
+            }))
+        } else {
+            session::Snapshot::load(&self.dir, self.db.startup, self.test_origin.as_deref())
+        };
+        match initial {
             Ok(Some(s)) => {
                 self.last_session = Some(s.clone());
                 if s.clean {
@@ -208,13 +232,22 @@ impl Browser {
             }
             Ok(None) => {}
             Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                self.notify("The tab list is damaged. Opened a new tab.");
+                self.startup_notice = Some("The tab list is damaged. Opened a new tab.");
                 self.session_write_failed = session::store(&self.dir, None).is_err();
             }
             Err(_) => {
-                self.notify("Could not open the tab file");
+                self.startup_notice = Some("Could not open the tab file");
                 self.session_write_failed = true;
             }
+        }
+    }
+    unsafe fn startup(&mut self) {
+        if let Some(notice) = self.startup_notice.take() {
+            self.notify(notice);
+        }
+        // The controller may be ready early, but start navigation only when the UI is ready.
+        if let Some(event) = self.page_controller.take() {
+            post(event);
         }
         self.resize();
         self.sync();
@@ -261,7 +294,7 @@ impl Browser {
     fn active(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]
     }
-    fn tell(&self, msg: Value) {
+    fn tell(&self, msg: impl serde::Serialize) {
         if let Some(ui) = &self.ui {
             unsafe { ui.tell(msg) }
         }
@@ -274,7 +307,16 @@ impl Browser {
         self.tell(json!({"kind":"locale","locale":locale,"labels":locale.labels()}));
     }
     fn library(&self) {
-        self.tell(json!({"kind":"library","data":self.db}))
+        // Serialize the borrowed library directly on every visit.
+        #[derive(serde::Serialize)]
+        struct LibraryMessage<'a> {
+            kind: &'static str,
+            data: &'a Library,
+        }
+        self.tell(LibraryMessage {
+            kind: "library",
+            data: &self.db,
+        })
     }
     fn save(&self) {
         if self.db.save(&self.dir).is_err() {
@@ -463,23 +505,18 @@ impl Browser {
             "ready" if !self.ready => {
                 self.ready = true;
                 self.send_locale();
-                if let Some(url) = self.benchmark_url.clone() {
-                    self.library();
-                    self.navigate(url)?;
-                    return Ok(true);
-                }
                 self.resize();
                 if let Some(message) = self.profile_notice.take() {
                     self.notify(message)
                 }
                 self.library();
-                if self.testing {
+                if self.testing && self.benchmark_url.is_none() {
                     self.test_origin = Some(smoke::server()?);
-                } else {
+                } else if !self.testing {
                     let _ = ShowWindow(self.frame.hwnd, SW_SHOW);
                 }
                 self.startup();
-                if self.testing {
+                if self.testing && self.benchmark_url.is_none() {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
                 }
             }
@@ -493,6 +530,7 @@ impl Browser {
                 self.closed.clear();
                 self.db = profile::open(&self.dir)?.library;
                 self.library();
+                self.prepare_startup();
                 self.startup();
             }
             "testSession" if self.testing => {
@@ -924,6 +962,9 @@ impl Browser {
                     .web
                     .NavigateToString(&HSTRING::from(html))?;
             }
+            Event::Created(1.., _) | Event::Error(1.., _) if !self.ready => {
+                self.page_controller = Some(e);
+            }
             Event::Created(id, c) => {
                 let Some(i) = self.index(id) else {
                     let _ = c.Close();
@@ -966,8 +1007,8 @@ impl Browser {
                     }
                     let valid_page = t.update();
                     if valid_page && matches!(e, Event::Visit(_)) {
-                        if let Some(origin)=&self.benchmark_url {
-                            return Ok(t.url!=format!("{origin}finish"));
+                        if let Some(origin) = &self.benchmark_url {
+                            return Ok(t.url != format!("{origin}finish"));
                         }
                         t.resumable = session::eligible(&t.url, self.test_origin.as_deref());
                         let target = self.db.zoom(&t.url);

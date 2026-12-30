@@ -332,8 +332,10 @@ impl View {
             .ctl
             .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC);
     }
-    pub unsafe fn tell(&self, v: Value) {
-        let _ = self.web.PostWebMessageAsJson(&HSTRING::from(v.to_string()));
+    pub unsafe fn tell(&self, message: impl serde::Serialize) {
+        if let Ok(json) = serde_json::to_string(&message) {
+            let _ = self.web.PostWebMessageAsJson(&HSTRING::from(json));
+        }
     }
     pub unsafe fn icon(&self, id: u64) {
         if let Ok(w) = self.web.cast::<ICoreWebView2_15>() {

@@ -1,0 +1,47 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local browser benchmark</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; overflow: hidden; font: 14px/20px Arial, sans-serif; }
+  main { width: 800px; }
+  div { display: grid; grid-template-columns: 1fr 1fr; height: 20px; }
+</style>
+<main></main>
+<script>
+"use strict";
+addEventListener("load", async () => {
+  await fetch("/ready", { method: "POST" });
+
+  const start = performance.now();
+  let state = 17;
+  for (let i = 0; i < 4_000_000; ++i) {
+    state = (Math.imul(state ^ i, 1664525) + 1013904223) >>> 0;
+  }
+  const scriptMs = performance.now() - start;
+
+  const table = document.querySelector("main");
+  const domStart = performance.now();
+  for (let i = 0; i < 1500; ++i) {
+    const row = document.createElement("div");
+    const label = document.createElement("span");
+    const value = document.createElement("span");
+    label.textContent = "Row " + i;
+    value.textContent = String(state ^ i);
+    row.append(label, value);
+    table.append(row);
+  }
+  // Reading geometry forces each change through layout, even in a hidden tab.
+  let geometry = table.offsetHeight;
+  for (const width of [640, 800, 640, 800]) {
+    table.style.width = width + "px";
+    geometry += table.lastElementChild.lastElementChild.offsetWidth;
+  }
+  const domMs = performance.now() - domStart;
+  await fetch("/result", {
+    method: "POST",
+    body: JSON.stringify({ state, geometry, scriptMs, domMs })
+  });
+  location.replace("/finish");
+});
+</script>

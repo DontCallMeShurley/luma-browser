@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a reproducible problem in Luma for Windows.
+description: Report a reproducible problem in Luma.
 body:
   - type: markdown
     attributes:
@@ -7,8 +7,8 @@ body:
   - type: input
     id: environment
     attributes:
-      label: Luma version, Windows build and display scale
-      placeholder: Luma 0.3.1, Windows 11, 125%
+      label: Luma version, operating system version and display scale
+      placeholder: Luma 0.5.0, Windows 11, 125%
     validations:
       required: true
   - type: textarea

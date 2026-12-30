@@ -1,0 +1,65 @@
+# Using Luma
+
+[Download the latest release](https://github.com/DontCallMeShurley/luma-browser/releases/latest) and choose the package for your computer. Compare its SHA-256 digest with `SHA256SUMS.txt` from the same release. Back up your profile before upgrading.
+
+## Install
+
+| Platform | Package | How to run |
+| --- | --- | --- |
+| Windows x64 | `Luma-windows-x64.zip` | Extract the ZIP and run `Luma.exe`. Install the [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. |
+| macOS | `Luma-macos-arm64.zip` for Apple Silicon or `Luma-macos-x64.zip` for Intel | Extract `Luma.app` and move it to Applications. The app uses system WebKit. |
+| Linux x64 | `Luma-linux-x64.tar.gz` | On Ubuntu 24.04 install `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. Extract with `tar -xzf Luma-linux-x64.tar.gz` and run `./luma/luma`. |
+
+Luma is experimental. Windows and Linux builds are unsigned. The macOS app has an ad hoc signature and has not been notarized. Your OS may block the binary. You can [build from source](../CONTRIBUTING.md). Use test accounts during evaluation. There is no automatic updater or independent security audit.
+
+## Language and appearance
+
+English is the default even if your Windows, macOS or Linux account uses a different language. Choose **Menu → Settings → Language** for Spanish or Russian. The shell changes immediately. Restart Luma for WebView2 menus and web content. Native system dialogs and websites may choose their own language. Personal bookmark names and site titles stay as entered.
+
+**Customize Luma** also controls themes, search engines, the bookmarks bar and shortcuts.
+
+## Everyday controls
+
+| Action | Windows and Linux | macOS |
+| --- | --- | --- |
+| Focus address bar | Ctrl+L | ⌘L |
+| New tab / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
+| Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
+| Reload | Ctrl+R | ⌘R |
+| Toggle bookmark | Ctrl+D | ⌘D |
+| Open bookmarks | Ctrl+Shift+O | ⇧⌘O |
+| History | Ctrl+H | ⌘Y |
+
+Use the arrow at the left of the tab strip to search tabs. Right-click a tab for more actions.
+
+## Restore tabs
+
+Under **Settings → On startup**, choose a behavior.
+
+- **New tab** is the default. No recovery list is kept.
+- **Offer to restore tabs after a crash** deletes the recovery list on normal exit.
+- **Continue where you left off** reopens the active page after a normal exit. Other pages wait until selected. An excluded active URL leaves the new tab page visible.
+
+Both recovery modes ask before opening anything after an interruption. Dismiss the prompt to decide later under **Menu → Restore tabs**, or choose **Discard**. Close the window to keep tabs for the next launch. Closing the last tab explicitly excludes it.
+
+The plain-text `tabs.json` file holds up to 64 eligible HTTPS addresses, an active position and an exit flag. Queries, fragments, nonstandard ports, common login and payment paths, and many opaque identifiers are excluded. The filter cannot identify every sensitive address. The snapshot excludes form contents, titles and passwords. Clearing history or choosing **New tab** removes the list.
+
+## Local data
+
+The profile lives under `%LOCALAPPDATA%\LumaBrowser` on Windows, `~/Library/Application Support/LumaBrowser` on macOS, or `$XDG_DATA_HOME/luma-browser` on Linux (normally `~/.local/share/luma-browser`).
+
+`library.json` stores settings, shortcuts, bookmarks and up to 400 recent page addresses in plain text. `library.recovery.json` backs up preferences and bookmarks without browsing history. A damaged original can be retained as a `.damaged` file, which may still contain history. Close all Luma windows and back up the directory before attempting manual recovery.
+
+Clearing Luma history does not remove cookies, site storage or passwords held by the browser engine. Luma uses its own browser profile. Chrome sync, Chrome sign-in transfer and the Chrome extension store are unavailable.
+
+## Windows features
+
+The WebView2 download dialog, password prompts, local CSV import and **Open in Chrome** are specific to Windows. The WebKit ports support core browsing, bookmarks, history, settings and tab recovery. Download management, password import and some media controls are still limited on these ports.
+
+You can select a Google Password Manager CSV under **Passwords and import → Import from Chrome**. Luma asks before adding records to its local Windows-protected vault. Files must be local, up to 16 MB and 10,000 rows, with `url`, `username` and `password` columns. Existing logins for the same site are preserved. Delete the plain-text CSV after checking the result and keep it out of synced folders.
+
+Imported entries are separate from WebView2 autofill. On a matching HTTPS site, use the key icon to copy one field. Other apps can read the clipboard. Luma attempts to clear its copy after 30 seconds if unchanged.
+
+## Optional support
+
+**Menu → About Luma → Support Luma** shows the project's public TRON address. Copying it or opening its explorer page does not initiate a transfer.
