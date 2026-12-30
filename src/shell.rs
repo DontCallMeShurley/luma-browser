@@ -3,6 +3,25 @@ pub fn interface_html() -> &'static str {
     include_str!(concat!(env!("OUT_DIR"), "/shell.html"))
 }
 
+/// Keep a single embedded shell. Only native smoke runs assemble a larger
+/// script, with the message handler and its state ready before send("ready").
+pub fn smoke_html() -> String {
+    let (head, rest) = interface_html()
+        .split_once("/*SMOKE_MESSAGES*/")
+        .expect("Missing smoke message insertion point");
+    let (middle, tail) = rest
+        .split_once("/*SMOKE_DRIVER*/")
+        .expect("Missing smoke driver insertion point");
+    [
+        head,
+        "receiveCheck(m);",
+        middle,
+        include_str!("../ui/check.js"),
+        tail,
+    ]
+    .concat()
+}
+
 /// Borrow large collections for both native hosts. The revision identifies
 /// the exact bookmark snapshot used to build a folder confirmation.
 #[derive(serde::Serialize)]
@@ -52,6 +71,35 @@ mod tests {
             "Generated shell differs from source bytes"
         );
         assert!(!html.contains('\0'), "WebKit expects a C string");
+    }
+
+    #[test]
+    fn only_the_smoke_shell_loads_the_native_checks() {
+        let ordinary = interface_html();
+        let smoke = smoke_html();
+        let driver = include_str!("../ui/check.js");
+        assert!(!driver.to_ascii_lowercase().contains("</script"));
+        assert!(!smoke.contains('\0'));
+        assert!(!smoke.contains("/*SMOKE_"));
+        for marker in [
+            "receiveCheck(m);",
+            "function checkLargeLibrary()",
+            "async function checkDesktop(url)",
+            "async function check(url, online)",
+            r#"m.kind === "desktopTest""#,
+            r#"m.kind === "check""#,
+        ] {
+            assert!(!ordinary.contains(marker), "Leaked smoke code: {marker}");
+            assert_eq!(smoke.matches(marker).count(), 1, "Smoke code: {marker}");
+        }
+        let (before, after) = smoke.split_once(driver).expect("Unmodified smoke driver");
+        assert!(before.contains("receiveCheck(m);"));
+        assert!(after.contains("bridge?.addEventListener"));
+        assert!(after.contains(r#"send("ready");"#));
+        for marker in ["benchmarkShellReady", "visitReady"] {
+            assert!(ordinary.contains(marker) && smoke.contains(marker));
+        }
+        assert!(!ordinary.contains("benchmarkMemory") && !smoke.contains("benchmarkMemory"));
     }
 
     #[test]

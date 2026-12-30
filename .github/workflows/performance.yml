@@ -98,11 +98,14 @@ jobs:
           python -B bench/tabs.py
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
+          python -B bench/scoped_search.py
           python -B bench/bookmark_edit.py
           python -B bench/downloads.py
           python -B bench/history_filters.py
       - name: Compare the first new tab layout with 0.13.0
         run: python -B bench/first_layout.py --pairs 6 --output first-layout.json
+      - name: Measure address suggestions with 5,000 bookmarks
+        run: python -B bench/omnibox.py --pairs 6 --output omnibox.json
       - name: Check folder actions and compare the popup with 0.11.0
         run: python -B bench/bookmark_folder.py --pairs 6 --output folder-list.json
       - name: Compare a 1,000-tab strip with 0.12.0
@@ -123,4 +126,5 @@ jobs:
             tab-switch.json
             large-tabs.json
             first-layout.json
+            omnibox.json
             folder-list.json

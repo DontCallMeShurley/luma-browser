@@ -217,12 +217,14 @@ impl Browser {
             return Err("Memory checks need a dedicated loopback benchmark".into());
         }
         app.prepare_startup();
-        // Only the isolated memory test includes the extra shell driver.
+        // Benchmark launches skip the interactive smoke checks.
         app.shell_html = Some(if app.memory_test {
             let script = include_str!("../bench/memory-shell.js");
             let shell =
                 interface_html().replacen("</script>", &format!("\n{script}\n</script>"), 1);
             HSTRING::from(shell.as_str())
+        } else if app.testing && app.benchmark_url.is_none() {
+            HSTRING::from(crate::shell::smoke_html().as_str())
         } else {
             HSTRING::from(interface_html())
         });

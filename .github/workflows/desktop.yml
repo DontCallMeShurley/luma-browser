@@ -35,6 +35,7 @@ jobs:
           cargo fmt --all -- --check
           rustfmt --edition 2021 --check src/windows.rs
           node --check ui/app.js
+          node --check ui/check.js
           node --check bench/bookmarks.js
       - name: Check desktop command coverage and README measurements
         if: runner.os == 'Linux'

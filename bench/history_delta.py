@@ -80,7 +80,9 @@ FIXTURE = """async ({delta, visits, host, validate}) => {
     for (let i = 0; i < 2; i++) addr.dispatchEvent(new KeyboardEvent("keydown", {key: "ArrowDown"}));
     const choice = $("#panel .chosen");
     apply([visit(500), ...recent.slice(0, 399)]);
-    check(choice && choice === $("#panel .chosen") && selected(addr, "Visit"), "Edited address disturbed");
+    check(choice && choice.dataset.go === $("#panel .chosen")?.dataset.go && selected(addr, "Visit"),
+          "Edited address disturbed");
+    check($$("#panel [data-go]")[1]?.dataset.go === visit(500).url, "Missing new history suggestion");
     type(addr, "Visit 500");
     check($$("#panel [data-go]")[1]?.dataset.go === visit(500).url, "Stale suggestions");
     hide();

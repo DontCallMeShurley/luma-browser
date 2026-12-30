@@ -579,6 +579,7 @@ function bounds() {
 }
 new ResizeObserver(bounds).observe(pop);
 function hide() {
+  clearScope();
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
@@ -604,6 +605,7 @@ function notify(s) {
   }, 1900);
 }
 function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
+  clearScope();
   if (panel === "find" && type !== "find") hide();
   panel = type;
   pop.hidden = false;
@@ -1063,13 +1065,12 @@ function pinEditor(index) {
   $("#pname").focus();
 }
 function go(url, other = false) {
-  if (!url.trim()) return;
+  if (!url.trim() || localScope(url)) return;
   hide();
   editing = false;
   document.activeElement?.blur();
   send(other ? "open" : "go", { url });
 }
-let frameValid = false;
 function passwords(m) {
   const info = m.total
     ? `<div class="vaultlead">${icon("key")}<span>${esc(tr("Luma passwords"))}</span><strong>${m.total}</strong></div>`
@@ -1567,25 +1568,207 @@ function action(cmd, id) {
       send(cmd, { id });
   }
 }
+let scopeView = null, composingField = null;
+function localScope(value) {
+  const match = /^\s*@(tabs|bookmarks|history)(?=\s|$)/i.exec(value);
+  return match && { kind: match[1].toLowerCase(), term: value.slice(match[0].length).trim() };
+}
+function clearScope() {
+  if (!scopeView) return;
+  for (const name of ["role", "aria-controls", "aria-expanded", "aria-autocomplete", "aria-activedescendant"])
+    scopeView.input.removeAttribute(name);
+  scopeView = null;
+}
+function scopedLinks({kind, term}) {
+  const tabs = kind === "tabs", stars = kind === "bookmarks", q = term.toLowerCase();
+  const source = tabs ? state.tabs : stars ? db.stars : db.history;
+  const links = [];
+  for (const link of source) {
+    const path = stars ? pathOf(link) : "";
+    if (q && ![link.title, link.url, path].join(" ").toLowerCase().includes(q)) continue;
+    if (tabs) {
+      if (!Number.isSafeInteger(link.id) || link.id <= 0) continue;
+    } else {
+      // Never pass a malformed imported address to the native web-search fallback.
+      if (!/^https?:\/\//i.test(link.url) || /[\x00-\x1f\x7f]/.test(link.url)) continue;
+      try {
+        const url = new URL(link.url);
+        if (!url.hostname || url.username || url.password) continue;
+      } catch { continue; }
+    }
+    const title = (link.title || link.url || tr("New tab")) +
+      (tabs && link.sleeping ? tr(" · Loads when selected") : "");
+    links.push({ id: tabs ? link.id : null, url: link.url, title, path });
+    if (links.length === 7) break;
+  }
+  return links;
+}
+function markScope(index) {
+  const options = $$("#scopeResults [role=option]");
+  if (!options.length) return;
+  scopeView.index = (index + options.length) % options.length;
+  scopeView.lost = false;
+  options.forEach((row, i) => {
+    row.classList.toggle("chosen", i === scopeView.index);
+    row.setAttribute("aria-selected", i === scopeView.index);
+  });
+  const row = options[scopeView.index];
+  scopeView.input.setAttribute("aria-activedescendant", row.id);
+  row.scrollIntoView({block:"nearest"});
+}
+function sameDestination(a, b) {
+  return a.id === b.id && a.url === b.url && a.path === b.path;
+}
+function chooseScope(view, index, other) {
+  if (!view || view !== scopeView || view.input === composingField) return;
+  if (view.input.value !== view.raw || view.active !== state.active) return hide();
+  if (view.more && index === view.items.length) {
+    hide();
+    list(view.kind === "bookmarks" ? "stars" : view.kind);
+    const filter = $("#filter");
+    filter.value = view.term;
+    filter.oninput();
+    return;
+  }
+  const item = view.items[index];
+  if (!item) return;
+  if (!scopedLinks(view).some(current => sameDestination(current, item))) {
+    showScope(view.input, view, view);
+    return;
+  }
+  if (item.id == null) return go(item.url, other);
+  hide();
+  editing = false;
+  view.input.blur();
+  send("select", {id: item.id});
+}
+function showScope(input, {kind, term}, previous = null) {
+  const tabs = kind === "tabs", stars = kind === "bookmarks";
+  const items = scopedLinks({kind, term}), more = items.length > 6;
+  if (more) items.pop();
+  const view = { input, kind, term, items, more, raw: input.value, active: state.active,
+    index: -1, lost: previous?.lost || false };
+  const label = tabs ? tr("Search tabs") : stars ? tr("Bookmarks") : tr("History");
+  const empty = tabs ? tr("No matching tabs") : stars ? tr("No matching bookmarks") : tr("No matching history entries");
+  const rows = items.map((item, i) => {
+    const target = tabs ? `data-select="${item.id}"` : `data-go="${esc(item.url)}"`;
+    const detail = item.path ? item.path + " · " + item.url : item.url;
+    return `<button class="row" id="scopeItem${i}" role="option" aria-selected="false" tabindex="-1" ${target}>` +
+      icon(tabs ? "tabs" : stars ? "star" : "history") +
+      `<span class="ellipsis">${esc(item.title)}<small>${esc(detail)}</small></span></button>`;
+  }).join("");
+  const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
+  const space = Math.max(72, innerHeight - r.bottom - 30);
+  show("scope", `<div id="scopeBox" style="max-height:${space}px"><div id="scopeLabel">${esc(label)}</div>` +
+    `<div id="scopeResults" role="listbox" aria-labelledby="scopeLabel" data-scope="${kind}">${rows}` +
+    (more ? `<button class="moreBookmarks" role="option" tabindex="-1" aria-selected="false" id="scopeMore">${esc(tr("Show all matches"))}</button>` : "") +
+    "</div>" + (items.length ? "" : `<p id="scopeEmpty" role="status">${esc(empty)}</p>`) + "</div>",
+    {left:r.left, width:r.width, top:r.bottom + 3});
+  scopeView = view;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-expanded", "true");
+  input.setAttribute("aria-controls", "scopeResults");
+  const results = $("#scopeResults");
+  results.onmousedown = e => e.preventDefault();
+  results.oncontextmenu = e => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  results.onclick = results.onauxclick = e => {
+    e.stopPropagation();
+    const row = e.target.closest("[role=option]");
+    if (row && (e.button === 0 || e.button === 1))
+      chooseScope(view, [...results.children].indexOf(row), e.ctrlKey || e.metaKey || e.button === 1);
+  };
+  if (previous && previous.index >= 0) {
+    const chosen = previous.items[previous.index];
+    const index = chosen ? items.findIndex(link => sameDestination(link, chosen)) : more ? items.length : -1;
+    if (index >= 0) markScope(index);
+    else view.lost = true;
+  }
+}
+// Parse on every submission too. Escape can hide the popup without clearing the input.
+function scopeKey(input, key, other = false) {
+  const scope = localScope(input.value);
+  if (!scope) {
+    if (scopeView) hide();
+    return false;
+  }
+  if (!scopeView || scopeView.input !== input || scopeView.raw !== input.value) showScope(input, scope);
+  if (key === "Enter") {
+    if (!scopeView.lost) chooseScope(scopeView, Math.max(0, scopeView.index), other);
+  } else if (key === "ArrowDown") markScope(scopeView.index + 1);
+  else markScope(scopeView.index < 0 ? -1 : scopeView.index - 1);
+  return true;
+}
+function refreshSuggestions(change) {
+  if (scopeView) {
+    const view = scopeView;
+    if (view.input.value !== view.raw || view.active !== state.active) return hide();
+    if ((change === "state" && view.kind === "tabs") ||
+        (change === "library" && view.kind !== "tabs") || change === view.kind || change === "locale")
+      showScope(view.input, view, view);
+  } else if (panel === "suggest" && change !== "state") {
+    const input = pop.firstElementChild?.suggestionState?.input;
+    if (!input) return;
+    const prior = marked, url = pop.querySelector(".chosen")?.dataset.go;
+    suggestions(input);
+    if (prior < 0 || panel !== "suggest") return;
+    const rows = $$("#panel [data-go]");
+    marked = prior === 0 ? 0 : rows.findIndex((row, i) => i > 0 && row.dataset.go === url);
+    rows[marked]?.classList.add("chosen");
+  }
+}
 function suggestions(input) {
+  const scope = localScope(input.value);
+  if (scope) return showScope(input, scope);
   marked = -1;
   const q = input.value.trim().toLowerCase();
   if (!q) {
     hide();
     return;
   }
-  const seen = new Set();
-  const rows = [];
+  // Keep normalized text only as long as this suggestion popup lives. The
+  // host replaces entire arrays when bookmarks or history change.
+  const first = panel === "suggest" && pop.firstElementChild;
+  const prior = first?.suggestionState;
+  const index = prior?.index ?? { sources: new WeakMap(), remaining: 512 * 1024 };
+  const seen = new Set(), rows = [];
   for (const source of [db.stars, db.history]) {
-    for (const l of source) {
-      if (seen.has(l.url) || !(l.title + " " + l.url).toLowerCase().includes(q)) continue;
-      seen.add(l.url);
-      rows.push(l);
+    let keys = index.sources.get(source);
+    if (!keys) {
+      keys = [];
+      index.sources.set(source, keys);
+    }
+    for (let i = 0; i < source.length; ++i) {
+      const link = source[i];
+      let text = keys[i];
+      if (text === undefined) {
+        text = (link.title + " " + link.url).toLowerCase();
+        if (keys.length === i && i < 8192 && text.length <= index.remaining) {
+          keys.push(text);
+          index.remaining -= text.length;
+        }
+      }
+      if (!text.includes(q) || seen.has(link.url)) continue;
+      seen.add(link.url);
+      rows.push(link);
       if (rows.length === 6) break;
     }
     if (rows.length === 6) break;
   }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
+  // The single-line query can change without touching the six result rows.
+  if (prior && prior.input === input && prior.width === r.width && prior.left === r.left &&
+      prior.bottom === r.bottom && prior.height === innerHeight && prior.rows.length === rows.length &&
+      rows.every((link, i) => link === prior.rows[i])) {
+    first.dataset.go = input.value;
+    first.lastElementChild.textContent = input.value + " — " + db.engine;
+    pop.querySelector(".chosen")?.classList.remove("chosen");
+    pop.scrollTop = 0;
+    return;
+  }
   show(
     "suggest",
     `<button class="row" data-go="${esc(input.value)}">${icon("search")}<span class="ellipsis">${esc(input.value)} — ${db.engine}</span></button>` +
@@ -1597,16 +1780,32 @@ function suggestions(input) {
         .join(""),
     { left: r.left, width: r.width, top: r.bottom + 3 },
   );
+  pop.firstElementChild.suggestionState = {
+    input, rows, index, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
+  };
 }
 for (const field of [addr, query]) {
   field.onfocus = () => {
+    if ((scopeView && scopeView.input !== field) ||
+        (panel === "suggest" && pop.firstElementChild?.suggestionState?.input !== field)) hide();
     if (field === addr) editing = true;
   };
+  field.addEventListener("compositionstart", () => { composingField = field; });
+  field.addEventListener("compositionend", () => {
+    if (composingField === field) composingField = null;
+  });
   field.oninput = () => {
     $("#qclear").hidden = !query.value;
     suggestions(field);
   };
   field.onkeydown = (e) => {
+    if (e.isComposing || e.keyCode === 229 || composingField === field) return;
+    const arrow = (e.key === "ArrowDown" || e.key === "ArrowUp") &&
+      !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
+    if ((arrow || e.key === "Enter") && scopeKey(field, e.key, e.altKey)) {
+      e.preventDefault();
+      return;
+    }
     const rows = $$("#panel [data-go]");
     if (["ArrowDown", "ArrowUp"].includes(e.key) && panel === "suggest") {
       e.preventDefault();
@@ -1615,7 +1814,7 @@ for (const field of [addr, query]) {
       rows[marked]?.scrollIntoView({ block: "nearest" });
       return;
     }
-    if (e.key === "Enter" && !e.isComposing) {
+    if (e.key === "Enter") {
       e.preventDefault();
       go(marked >= 0 ? rows[marked]?.dataset.go || field.value : field.value, e.altKey);
     }
@@ -1631,7 +1830,9 @@ addr.onmouseup = () => {
 addr.onblur = () => {
   editing = false;
 };
-$("#qgo").onclick = () => go(query.value);
+$("#qgo").onclick = () => {
+  if (composingField !== query && !scopeKey(query, "Enter")) go(query.value);
+};
 $("#qclear").onclick = () => {
   query.value = "";
   $("#qclear").hidden = true;
@@ -1660,7 +1861,7 @@ $("#site").onclick = () => {
   };
 };
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !e.isComposing) {
+  if (e.key === "Escape" && !e.isComposing && composingField !== e.target) {
     if (panel === "find") closeFind();
     else if (panel) hide();
     else if (e.target === addr) {
@@ -1836,17 +2037,14 @@ tablist.onkeydown = (e) => {
     }
   }
 };
-let captured = false,
-  regionOK = false;
-let saveState = null,
-  sessionStatus = null;
 function receive(m) {
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
-  if (m.kind === "locale") setLocale(m);
-  if (m.kind === "sessionStatus") sessionStatus = m;
-  if (m.kind === "testFrame") frameValid = m.ok;
+  if (m.kind === "locale") {
+    setLocale(m);
+    refreshSuggestions("locale");
+  }
   if (m.kind === "licenses" && panel === "licenses") {
     $("#notices").textContent = m.text;
     $("#notices").focus();
@@ -1861,18 +2059,19 @@ function receive(m) {
     el.textContent = tr("Added {added}, skipped {skipped}, already saved {duplicate}. Check your entries and delete the CSV.", r);
     bounds();
   }
-  if (m.kind === "saveStatus") saveState = m.value;
-  if (m.kind === "captured") captured = m.ok;
   if (m.kind === "state") {
     if (panel === "find" && (m.active !== findTab || m.home ||
         m.tabs.some(t => t.id === findTab && t.busy && !current().busy))) hide();
+    if (panel === "suggest" && m.active !== state.active) hide();
     state = m;
     hasState = true;
     if (panel === "recovery" && !state.recovery) hide();
     refresh();
+    if (scopeView) refreshSuggestions("state");
   }
   if (m.kind === "historyUpdated") {
     db.history = m.history;
+    refreshSuggestions("history");
     if (panel === "history") refreshHistory();
     if (panel === "profile") $("#panel [data-action=history] kbd").textContent = String(db.history.length);
   }
@@ -1891,6 +2090,7 @@ function receive(m) {
       if (el) el.checked = !!v;
     }
     if (hasState) refresh();
+    refreshSuggestions("library");
   }
   if (m.kind === "dismiss") {
     editing = false;
@@ -1899,7 +2099,6 @@ function receive(m) {
   }
   if (m.kind === "notice") notify(m.text);
   if (m.kind === "action") action(m.cmd);
-  if (m.kind === "region") regionOK = m.ok;
   if (m.kind === "visitCheck") {
     const ok = !state.home && state.active === m.id && state.tabs.length === 1 &&
       current().url === m.url && !current().busy && addr.value === m.url &&
@@ -1919,566 +2118,9 @@ function receive(m) {
     if (document.readyState === "complete") report();
     else window.addEventListener("load", report, { once: true });
   }
-  if (m.kind === "check") check(m.url, m.online);
-  if (m.kind === "desktopTest") checkDesktop(m.url);
+  /*SMOKE_MESSAGES*/
 }
-// Use a temporary in-memory library in both native smoke tests.
-function checkLargeLibrary() {
-  const previous = db;
-  const text = query.value;
-  const stars = Array.from({ length: 256 }, (_, i) => ({
-    title: "Example " + i, url: "https://example.test/" + i,
-  }));
-  stars.push({ ...stars[0], folders: ["A & B"] }, { ...stars[1], folders: ["A & B", "Nested"] });
-  stars.push({ ...stars[2], group: "other" }, { ...stars[3], group: "synced" });
-  try {
-    db = { ...previous, stars, show_bar: true };
-    renderBar();
-    const rendered = $("#barlinks").childElementCount;
-    if (rendered > Math.ceil(innerWidth / 34) + 1 || !barLimit || $("#overflow").hidden)
-      throw Error("Bookmark bar layout");
-    $("#overflow").click();
-    if ($("#folderRows").childElementCount !== bookmarkBatch || $("#moreFolder").hidden)
-      throw Error("Initial overflow batch");
-    for (let i = 0; !$("#moreFolder").hidden && i < stars.length; i += bookmarkBatch) $("#moreFolder").click();
-    const rows = $$("#folderRows .row");
-    if (rows.length + barLimit !== 257 || rows[0].dataset.go !== stars[barLimit].url)
-      throw Error("Bookmark overflow order");
-    rows.at(-1).click();
-    const nested = $$("#panel [data-go]");
-    if (nested.length !== 2 || nested[1].dataset.go !== stars[1].url)
-      throw Error("Bookmark folder in overflow");
-    list("stars");
-    if ($$("#rows .row").length !== 80 || $("#moreBookmarks").hidden)
-      throw Error("Initial bookmark window");
-    $("#moreBookmarks").click();
-    if ($$("#rows .row").length !== 160) throw Error("Show more bookmarks");
-    $("#filter").value = "nested";
-    $("#filter").dispatchEvent(new Event("input"));
-    if ($$("#rows .row").length !== 1 || $("#rows [data-action=editBookmark]").dataset.onid !== "257")
-      throw Error("Original index after filtering");
-    query.value = "example";
-    suggestions(query);
-    const matches = $$("#panel [data-go]");
-    if (matches.length !== 7 || matches[6].dataset.go !== stars[5].url)
-      throw Error("Address suggestions");
-  } finally {
-    hide();
-    query.value = text;
-    db = previous;
-    renderBar();
-  }
-}
-async function checkHistoryFilters(wait, url) {
-  await wait("visit history reaches shell", () => db.history[0]?.url === url + "second" &&
-    db.history[1]?.url === url);
-  action("history");
-  const host = $("#historyHost"), range = $("#historyRange"), filter = $("#filter");
-  host.value = new URL(url).hostname;
-  host.dispatchEvent(new Event("change"));
-  range.value = "7";
-  range.dispatchEvent(new Event("change"));
-  filter.value = "second";
-  filter.dispatchEvent(new Event("input"));
-  await wait("combined history filters", () => host.value === "127.0.0.1" && range.value === "7" &&
-    $$("#rows [data-go]").length === 1 && $("#rows [data-go]").dataset.go === url + "second" &&
-    $("#historyTools [data-action=clear]").textContent.includes("Clear all history"));
-  hide();
-}
-async function checkBookmarkEdits(wait, url) {
-  action("stars");
-  $("#rows [data-action=editBookmark]").click();
-  $("#bookmarkTitle").value = "First page";
-  $("#bookmarkFolder").value = "new";
-  $("#bookmarkFolder").dispatchEvent(new Event("change"));
-  $("#newFolder").value = "Saved & edited";
-  $("#saveBookmark").click();
-  await wait("edit bookmark", () => !panel && db.stars[0]?.title === "First page" &&
-    db.stars[0].folders?.[0] === "Saved & edited" && db.stars[0].url === url);
-  send("bookmarkAll");
-  await wait("bookmark all dialog", () => !!$("#newFolder"));
-  $("#newFolder").value = "Saved & edited";
-  $("#saveBookmark").click();
-  await wait("duplicate folder stays open", () => $("#bookmarkError")?.textContent === "That folder already exists");
-  $("#newFolder").value = "Open pages";
-  $("#saveBookmark").click();
-  await wait("save tabs in order", () => !panel && db.stars.length === 2 &&
-    db.stars[0].url === url && db.stars[0].folders?.[0] === "Open pages" &&
-    db.stars[1].title === "First page");
-  action("stars");
-  $("#panel [data-action=addBookmark]").click();
-  $("#bookmarkTitle").value = "On the bar";
-  $("#bookmarkUrl").value = url;
-  $("#saveBookmark").click();
-  await wait("add a direct bookmark alongside folders", () => !panel && db.stars.length === 3 &&
-    db.stars[0].url === url && !db.stars[0].folders?.length &&
-    db.stars[1].folders?.[0] === "Open pages" && db.stars[2].folders?.[0] === "Saved & edited");
-
-  const original = state.active, before = state.tabs.length, path = pathOf(db.stars[1]);
-  const priorIds = state.tabs.map(tab => tab.id);
-  function choose(picker) {
-    const option = [...picker.options].find(o => o.textContent === path);
-    if (!option) throw Error("Missing saved folder");
-    picker.value = option.value;
-  }
-  action("addBookmark");
-  $("#bookmarkTitle").value = "Folder test";
-  $("#bookmarkUrl").value = url + "second";
-  choose($("#bookmarkFolder"));
-  $("#saveBookmark").click();
-  await wait("add another page to saved folder", () => !panel && db.stars[0]?.url === url + "second" &&
-    pathOf(db.stars[0]) === path);
-  action("stars");
-  $("#chooseFolder").click();
-  choose($("#folderChoice"));
-  $("#openFolder").click();
-  if ($("#folderCount").textContent !== "2" || document.activeElement !== $("#panel .actions [data-action=hide]"))
-    throw Error("Confirm opening the saved folder");
-  $("#confirmFolder").click();
-  await wait("open folder in order with the second page asleep", () => state.tabs.length === before + 2 &&
-    state.tabs[before].id === state.active && current().url === url + "second" &&
-    current().title === "Luma Second" && !current().busy &&
-    state.tabs[before + 1].url === url && state.tabs[before + 1].sleeping);
-  // Pinning and unpinning can leave the original page before another tab.
-  // Close only the appended pages and preserve every pre-existing tab.
-  send("select", { id: original });
-  await wait("return to the page that opened the folder", () =>
-    state.active === original && current().url === url && state.tabs[before + 1].sleeping);
-  action("closeRight", priorIds.at(-1));
-  $("#confirmTabs").click();
-  await wait("keep original tabs in order after closing folder", () => state.tabs.length === before &&
-    state.tabs.every((tab, i) => tab.id === priorIds[i]) &&
-    state.active === original && current().url === url);
-}
-async function checkTabGroups(wait) {
-  function choose(id, cmd, unavailable) {
-    const tab = tablist.querySelector(`[data-tab="${id}"]`);
-    tab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    for (const direction of unavailable) {
-      if ($(`#tabContext [data-action="${direction}"]:enabled`)) throw Error("Invalid tab move " + direction);
-    }
-    const entry = $(`#tabContext [data-action="${cmd}"]:enabled`);
-    if (!entry || +entry.dataset.onid !== id) throw Error("Wrong tab target for " + cmd);
-    entry.click();
-  }
-  const keep = state.active;
-  send("togglePinned", { id: keep });
-  await wait("pin first tab", () => current().pinned);
-  send("new");
-  await wait("add regular tab", () => state.tabs.length === 2);
-  const last = state.active;
-  choose(keep, "newRight", ["moveLeft", "moveRight"]);
-  await wait("new tab after pinned group", () => state.tabs.length === 3 && state.tabs[0].id === keep &&
-    state.tabs[1].id === state.active && !current().pinned && state.tabs[2].id === last);
-  const middle = state.active;
-  choose(last, "moveLeft", ["moveRight"]);
-  await wait("move background tab left", () => state.active === middle &&
-    state.tabs[1].id === last && state.tabs[2].id === middle);
-  choose(last, "moveRight", ["moveLeft"]);
-  await wait("move background tab right", () => state.active === middle &&
-    state.tabs[1].id === middle && state.tabs[2].id === last);
-  choose(middle, "newRight", ["moveLeft"]);
-  await wait("new tab between regular tabs", () => state.tabs.length === 4 && state.tabs[1].id === middle &&
-    state.tabs[2].id === state.active && !current().pinned && state.tabs[3].id === last);
-  action("closeOthers", middle);
-  $("#panel .actions [data-action=hide]").click();
-  if (panel || state.tabs.length !== 4) throw Error("Cancel group close");
-  action("closeRight", middle);
-  $("#confirmTabs").click();
-  await wait("close right and keep pinned tab", () =>
-    state.tabs.length === 2 && state.active === middle && state.tabs[0].pinned);
-  action("closeOthers", keep);
-  $("#confirmTabs").click();
-  await wait("close other tabs", () => state.tabs.length === 1 && state.active === keep);
-  send("togglePinned", { id: keep });
-  await wait("return to original tab", () => !current().pinned);
-}
-async function checkUnloadBackground(wait, url) {
-  const original = state.active, before = state.tabs.map(t => t.id), opened = [];
-  const tab = id => state.tabs.find(t => t.id === id);
-  // Two matching addresses must keep their separate identities. Pin a third copy.
-  for (let i = 1; i <= 3; i++) {
-    send("open", { url });
-    await wait("open background test page " + i, () => state.tabs.length === before.length + i &&
-      current().url === url && current().title === "Luma First" && !current().busy);
-    opened.push(state.active);
-  }
-  const [first, second, pinned] = opened;
-  send("togglePinned", { id: pinned });
-  await wait("pin background test page", () => tab(pinned)?.pinned);
-  send("select", { id: original });
-  await wait("select original before unloading", () => state.active === original &&
-    canUnload(tab(first)) && canUnload(tab(second)));
-  const order = state.tabs.map(t => t.id);
-  tabNodes.get(original).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-  $('#tabContext [data-action="unloadBackground"]').click();
-  if ($("#unloadBackgroundCount").textContent !== "2" ||
-      document.activeElement !== $("#panel .actions [data-action=hide]")) throw Error("Background unload prompt");
-  $("#confirmUnloadBackground").click();
-  await wait("unload both copies and protect selected and pinned tabs", () =>
-    state.tabs.length === order.length && state.tabs.every((t, i) => t.id === order[i]) &&
-    state.active === original && !current().sleeping && tab(pinned).pinned && !tab(pinned).sleeping &&
-    [first, second].every(id => tab(id).sleeping && tab(id).url === url));
-  send("select", { id: first });
-  await wait("reload only the selected copy", () => state.active === first && !current().sleeping &&
-    !current().busy && current().title === "Luma First" && current().url === url && tab(second).sleeping);
-  send("select", { id: original });
-  for (const id of opened) send("close", { id });
-  await wait("restore tabs after background unload", () => state.active === original &&
-    state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
-}
-async function checkUnloadTab(wait, url) {
-  const original = state.active, count = state.tabs.length;
-  send("open", { url });
-  await wait("open page to unload", () => state.tabs.length === count + 1 &&
-    current().url === url && !current().busy && current().title === "Luma First");
-  const id = state.active;
-  const target = () => state.tabs.find(t => t.id === id);
-  send("select", { id: original });
-  await wait("background tab can unload", () => state.active === original && canUnload(target()));
-  function ask() {
-    tabNodes.get(id).dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
-    $('#tabContext [data-action="unloadTab"]').click();
-    if (document.activeElement?.dataset.action !== "hide") throw Error("Unload cancel focus");
-  }
-  ask();
-  $("#panel .actions [data-action=hide]").click();
-  if (panel || target().sleeping) throw Error("Cancel unload");
-  ask();
-  $("#confirmUnload").click();
-  await wait("unload keeps the tab", () => state.active === original && target()?.sleeping &&
-    target().url === url && target().title === "Luma First" && state.tabs.at(-1).id === id);
-  send("select", { id });
-  await wait("reload discarded page", () => state.active === id && !current().sleeping &&
-    !current().busy && current().url === url && current().title === "Luma First");
-  send("select", { id: original });
-  send("close", { id });
-  await wait("close restored page", () => state.active === original && state.tabs.length === count && !target());
-}
-async function checkReloadBypass(wait, url) {
-  const probe = url + "reload-probe", original = state.active, count = state.tabs.length;
-  send("open", { url: probe });
-  await wait("initial cache probe", () => state.tabs.length === count + 1 &&
-    current().url === probe && !current().busy && current().title === "Luma cache 1");
-  const id = state.active;
-  // A second document must reuse the script before we can prove a cache bypass.
-  go(probe + "-warm");
-  await wait("normal navigation reuses cached script", () => state.active === id &&
-    current().url === probe + "-warm" && !current().busy && current().title === "Luma warm 1");
-  $("#reload").dispatchEvent(new MouseEvent("click", { shiftKey: true, bubbles: true }));
-  await wait("reload bypasses cached resource", () => state.active === id &&
-    current().url === probe + "-warm" && !current().busy && current().title === "Luma warm 2");
-  send("select", { id: original });
-  send("close", { id });
-  await wait("close cache probe", () => state.active === original && state.tabs.length === count &&
-    !state.tabs.some(t => t.id === id));
-}
-async function checkFind(wait) {
-  action("menu");
-  if ($("#panel [data-action=print]")?.disabled !== false) throw Error("Print action");
-  $("#panel [data-action=find]").click();
-  const field = $("#findTerm");
-  if (!field || document.activeElement !== field) throw Error("Find field focus");
-  field.value = "fIrSt";
-  field.dispatchEvent(new Event("input"));
-  await wait("case-insensitive find", () => $("#findStatus")?.dataset.result === "found");
-  $("#findPrev").click();
-  $("#findNext").click();
-  field.value = 'missing "λ" & <test>';
-  field.dispatchEvent(new Event("input"));
-  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  await wait("find missing text", () => $("#findStatus")?.dataset.result === "empty");
-  field.value = "";
-  field.dispatchEvent(new Event("input"));
-  if ($("#findStatus").textContent || !$("#findNext").disabled) throw Error("Clear find");
-  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  if (panel) throw Error("Close find");
-}
-async function checkDesktop(url) {
-  async function wait(label, condition) {
-    for (let i = 0; i < 160; i++) {
-      if (condition()) return;
-      await new Promise((resolve) => setTimeout(resolve, 40));
-    }
-    throw new Error(label + " timed out");
-  }
-  try {
-    await wait("English UI", () => state.home && current().title === "New tab" && $("#logo img")?.naturalWidth);
-    checkLargeLibrary();
-    await checkTabGroups(wait);
-    action("settings");
-    for (const code of ["es", "ru", "en"]) {
-      const field = $("#language");
-      field.value = code;
-      field.dispatchEvent(new Event("change"));
-      await wait("language " + code, () => locale === code && db.locale === code && current().title === tr("New tab"));
-    }
-    hide();
-    action("about");
-    $("#panel [data-action=support]").click();
-    if ($("#supportAddress").value !== supportAddress) throw new Error("support link");
-    hide();
-    $("#newtab").click();
-    await wait("open tab", () => state.tabs.length === 2);
-    go(url);
-    await wait("WebKit load", () => current().title === "Luma First" && !current().busy && db.history.length > 0);
-    await checkFind(wait);
-    send("togglePinned", { id: state.active });
-    await wait("pin tab", () => current().pinned && state.tabs[0].id === state.active);
-    send("togglePinned", { id: state.active });
-    await wait("unpin tab", () => !current().pinned);
-    $("#star").click();
-    await wait("bookmark", () => db.stars.length === 1);
-    await checkBookmarkEdits(wait, url);
-    go(url + "second");
-    await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
-    await checkHistoryFilters(wait, url);
-    await checkReloadBypass(wait, url);
-    await checkUnloadTab(wait, url);
-    await checkUnloadBackground(wait, url);
-    send("back");
-    await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
-    go(url + "download");
-    await wait("WebKit download", () => outcomes.length === 1);
-    const saved = transfers.get(outcomes[0]);
-    if (saved.state !== "done" || saved.name !== "luma-test.txt" || saved.received !== 19)
-      throw new Error("Unexpected download outcome");
-    action("downloads");
-    if (!$("#downloadsPanel [data-action=revealDownload]")) throw new Error("Missing download");
-    $("#downloadsPanel [data-action=clearDownloads]").click();
-    if (transfers.size) throw new Error("Download list was not cleared");
-    hide();
-    send("close");
-    await wait("close tab", () => state.home && state.tabs.length === 1);
-    send("finishCheck", { ok: true });
-  } catch (e) {
-    send("finishCheck", { ok: false, error: String(e) });
-  }
-}
-async function check(url, online) {
-  const passed = [];
-  try {
-    async function wait(label, fn) {
-      for (let j = 0; j < (label === "HTTPS" ? 335 : 120); j++) {
-        if (fn()) {
-          passed.push(label);
-          return;
-        }
-        await new Promise((r) => setTimeout(r, 35));
-      }
-      throw Error(label + " timed out");
-    }
-    await wait("English default", () => locale === "en" && document.documentElement.lang === "en" &&
-      current().title === "New tab" && addr.placeholder === "Search Google or type a URL" &&
-      $("#theme").textContent.includes("Customize Luma") && !/\p{Script=Cyrillic}/u.test(document.body.innerText));
-    await wait("new tab", () => state.home && $("#logo img").naturalWidth > 0 && $$(".pin").length > 1);
-    await new Promise((r) => setTimeout(r, 240));
-    send("capture");
-    await wait("preview", () => captured);
-    checkLargeLibrary();
-    passed.push("large bookmark library");
-    await checkTabGroups(wait);
-    action("about");
-    $("#panel [data-action=licenses]").click();
-    await wait("embedded licenses", () => $("#notices")?.textContent.includes("MIT License") &&
-      $("#notices").textContent.includes("Third-party notices"));
-    hide();
-    action("about");
-    $("#panel [data-action=support]").click();
-    await wait("support address", () => $("#supportAddress").value === supportAddress &&
-      supportAddress.length === 34 && supportUrl.endsWith("/" + supportAddress));
-    hide();
-    action("settings");
-    for (const code of ["ru", "es", "en"]) {
-      const select = $("#language");
-      select.value = code;
-      select.dispatchEvent(new Event("change"));
-      await wait("language " + code, () => locale === code && $("#language")?.value === code &&
-        document.documentElement.lang === code && db.locale === code &&
-        current().title === tr("New tab") && $("#newtab").title === tr("New tab (Ctrl+T)") &&
-        (code === "en" ? $("#back").title === "Back (Alt+Left)" : $("#back").title !== "Back (Alt+Left)"));
-    }
-    hide();
-    send("testFrame");
-    await wait(
-      "single Win32 title bar",
-      () => frameValid && document.querySelectorAll("#win").length === 1,
-    );
-    $("#keyBtn").click();
-    await wait("passwords menu", () => panel === "vault");
-    $("#panel [data-action=importGuide]").click();
-    await wait("CSV wizard", () => panel === "importGuide" && !!$("#panel [data-action=importCSV]"));
-    hide();
-    captured = false;
-    $("#newtab").click();
-    await wait("plus", () => state.tabs.length === 2);
-    const last = state.active;
-    addr.value = url;
-    addr.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" }));
-    await wait("page", () => current().title === "Luma First" && !current().busy);
-    send("testRegion");
-    await wait("native view region", () => regionOK);
-    send("capture", { page: true });
-    await wait("page rendered", () => captured);
-    await checkFind(wait);
-    $("#star").click();
-    await wait("bookmark", () => db.stars.some((v) => v.url === url));
-    await checkBookmarkEdits(wait, url);
-    go(url + "second");
-    await wait("second page", () => current().title === "Luma Second" && !current().busy);
-    await checkHistoryFilters(wait, url);
-    await checkReloadBypass(wait, url);
-    await checkUnloadTab(wait, url);
-    await checkUnloadBackground(wait, url);
-    $("#back").click();
-    await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
-    $("#forward").click();
-    await wait("forward", () => current().title === "Luma Second" && !current().busy);
-    $("#menu").click();
-    await wait("menu", () => !!$("#panel [data-action=history]"));
-    $("#panel [data-action=history]").click();
-    await wait("history", () => $$("#rows .row").length >= 2);
-    hide();
-    send("select", { id: 1 });
-    await wait("switch", () => state.home && state.active === 1);
-    send("close", { id: last });
-    await wait("close", () => state.tabs.length === 1 && state.reopen);
-    send("reopen");
-    await wait("reopen", () => current().title === "Luma Second" && !current().busy);
-    send("zoom", { value: 1.25 });
-    await wait("zoom", () => state.zoom === 125);
-    send("zoom", { value: 1 });
-    send("pin", { title: "Demo", url });
-    await wait("add shortcut", () => db.pins.some((v) => v.url === url));
-    send("unpin", { url });
-    await wait("remove shortcut", () => !db.pins.some((v) => v.url === url));
-    action("settings");
-    document.querySelector('[data-switch="toggleBar"]').click();
-    await wait(
-      "bookmark bar",
-      () => db.show_bar && !$("#bookmarkbar").hidden && $("#barlinks [data-go]") &&
-        $("#barlinks [data-folder]"),
-    );
-    $("#barlinks [data-go]").dispatchEvent(
-      new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 30, clientY: 115 }),
-    );
-    await wait("Chrome bookmark menu", () => !!$("#originalBrowser"));
-    hide();
-    action("settings");
-    document.querySelector('[data-switch="togglePins"]').click();
-    await wait("shortcut visibility", () => !db.show_pins && $("#pins").hidden);
-    document.querySelector('[data-switch="toggleSave"]').click();
-    await wait("save prompt setting", () => db.save_passwords);
-    send("testSave");
-    await wait("WebView2 save prompt enabled", () => saveState === true);
-    send("toggleSave");
-    await wait("save setting off", () => !db.save_passwords);
-    send("testSave");
-    await wait("WebView2 save prompt disabled", () => saveState === false);
-    hide();
-    send("theme", { value: "blue" });
-    await wait("theme", () => document.documentElement.dataset.theme === "blue");
-    async function checkSession(label, views, stored) {
-      sessionStatus = null;
-      send("testSession");
-      await wait(label, () => sessionStatus?.views === views && sessionStatus.stored === stored);
-    }
-    async function startupMode(mode) {
-      action("settings");
-      const field = $("#startup");
-      field.value = mode;
-      field.dispatchEvent(new Event("change"));
-      await wait("startup " + mode, () => db.startup === mode && field.value === mode);
-      hide();
-    }
-    await checkSession("default startup stores no tabs", 1, false);
-    await startupMode("continue");
-    send("open", { url });
-    await wait("two open pages", () => current().title === "Luma First" && db.history[0]?.url === url && !current().busy);
-    send("togglePinned", { id: state.active });
-    await wait("pin active page", () => current().pinned && state.tabs[0].id === state.active);
-    await checkSession("session saved", 2, true);
-    const beforeRestart = state.active;
-    send("testRestart", { clean: true });
-    await wait("resume active tab", () =>
-      state.active !== beforeRestart && state.tabs.length === 2 && current().title === "Luma First" &&
-      !current().busy && current().pinned && !!state.tabs[1].sleeping && !state.recovery);
-    await checkSession("no background controller", 1, true);
-    action("bookmarkAll");
-    $("#newFolder").value = "Session";
-    $("#saveBookmark").click();
-    await wait("bookmark a sleeping tab", () => !panel && state.tabs[1].sleeping &&
-      db.stars[1]?.url === state.tabs[1].url && db.stars[1].folders?.[0] === "Session");
-    await checkSession("bookmarks keep one controller", 1, true);
-    send("togglePinned", { id: state.active });
-    await wait("unpin after restore", () => !current().pinned && state.tabs[0].id === state.active);
-    send("move", { id: state.active, to: state.tabs[1].id });
-    await wait("reorder after unpin", () => state.tabs[0].sleeping && state.tabs[1].id === state.active);
-    send("select", { id: state.tabs[0].id });
-    await wait("wake tab on selection", () => current().title === "Luma Second" && !current().busy);
-    await checkSession("both controllers active", 2, true);
-    send("testRestart", { clean: false });
-    await wait("crash recovery prompt", () =>
-      state.home && panel === "recovery" && state.recovery === 2 && $("#panel h3").textContent.includes("2 tabs"));
-    await checkSession("no requests before approval", 0, true);
-    captured = false;
-    send("capture", { recovery: true });
-    await wait("recovery preview", () => captured);
-    hide();
-    $("#menu").click();
-    $("#panel [data-action=recovery]").click();
-    $("#panel [data-action=restoreTabs]").click();
-    await wait("recover from menu", () => current().title === "Luma Second" && !current().busy &&
-      state.tabs[1]?.sleeping && !state.recovery);
-    send("forget", { url: url + "second" });
-    await wait("forget recovered page", () => !db.history.some((v) => v.url === url + "second"));
-    send("testRestart", { clean: false });
-    await wait("forgotten page excluded", () =>
-      panel === "recovery" && state.recovery === 1 && $("#panel h3").textContent.includes("1 tab"));
-    $("#panel [data-action=discardTabs]").click();
-    await wait("decline recovery", () => state.home && !state.recovery && state.tabs.length === 1);
-    await checkSession("decline clears snapshot", 0, false);
-    await startupMode("recover");
-    go(url);
-    await wait("recovery enabled", () => current().title === "Luma First" && !current().busy);
-    await checkSession("recovery file exists", 1, true);
-    send("open", { url: url + "second?code=example" });
-    await wait("query page", () => current().title === "Luma Second" && !current().busy);
-    send("testRestart", { clean: false });
-    await wait("exclude query page", () => panel === "recovery" && state.recovery === 1);
-    $("#panel [data-action=restoreTabs]").click();
-    await wait("blank if selected URL was excluded", () =>
-      state.home && !state.recovery && state.tabs.length === 2 && state.tabs[1].sleeping);
-    await checkSession("no active page means no requests", 0, true);
-    send("testRestart", { clean: true });
-    await wait("clean exit in recovery mode", () => state.home && state.tabs.length === 1 && !state.recovery);
-    await checkSession("clean exit drops snapshot", 0, false);
-    go(url);
-    await wait("fresh page after recovery", () => current().title === "Luma First" && !current().busy);
-    await checkSession("fresh session", 1, true);
-    send("clearHistory");
-    await wait("history cleared", () => !db.history.length);
-    await checkSession("no stale tabs after clear", 1, false);
-    go(url + "second");
-    await wait("store again after subsequent visit", () => db.history[0]?.url === url + "second");
-    await checkSession("new address recorded", 1, true);
-    await startupMode("new");
-    await checkSession("disabling removes existing snapshot", 1, false);
-    if (online) {
-      go("https://example.com/");
-      await wait(
-        "HTTPS",
-        () =>
-          current().title.includes("Example Domain") &&
-          !current().busy &&
-          db.history.some((l) => l.url === "https://example.com/"),
-      );
-    }
-    send("finishCheck", { ok: true, passed });
-  } catch (e) {
-    send("finishCheck", { ok: false, error: e.message, passed, task: current().title });
-  }
-}
+/*SMOKE_DRIVER*/
 bridge?.addEventListener("message", (e) => receive(e.data));
 // The first native state draws the actual selected tab and toolbar.
 send("ready");

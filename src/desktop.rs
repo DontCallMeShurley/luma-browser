@@ -915,7 +915,11 @@ fn start() -> Result<i32, Box<dyn std::error::Error>> {
     let _lock = profile::acquire(&dir)?.ok_or("Luma is already running")?;
     let db = profile::open(&dir)?.library;
     let lang = CString::new(db.locale.web())?;
-    let html = CString::new(shell::interface_html())?;
+    let html = if test {
+        CString::new(shell::smoke_html())?
+    } else {
+        CString::new(shell::interface_html())?
+    };
     APP.with(|a| a.replace(Some(App::new(dir, db, test))));
     let status = unsafe { luma_run(html.as_ptr(), lang.as_ptr(), i32::from(test)) };
     APP.with(|a| {

@@ -828,6 +828,18 @@ nav .icon svg {
   vertical-align: -3px;
 }
 .moreBookmarks { margin: 4px 14px; }
+#scopeBox {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#scopeLabel {
+  color: var(--accent);
+  padding: 4px 17px 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+#scopeMore.chosen { background: var(--hover); }
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
 #bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
