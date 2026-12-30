@@ -3396,7 +3396,10 @@ function tabTargets(cmd, id) {
   return collapsedGroups.size && targets.some(hiddenMember) ? [] : targets;
 }
 function canUnload(tab) {
-  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping || hiddenMember(tab.id) ||
+  return tab && !hiddenMember(tab.id) && unloadablePage(tab);
+}
+function unloadablePage(tab) {
+  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping ||
       !/^https?:\/\/[^/\\\s]/i.test(tab.url) || tab.url.length > 8192) return false;
   try {
     const url = new URL(tab.url);
@@ -3425,12 +3428,16 @@ function confirmUnload(id) {
     if (canUnload(current) && current.url === url) send("unloadTab", { id, url });
   };
 }
-function backgroundTargets(id, markedOnly = false) {
+function backgroundTargets(id, markedOnly = false, group = null) {
+  if (group && tabGroups.get(group.id) !== group) return null;
   const targets = [], encoder = new TextEncoder();
   // Include the envelope, commas and JSON escaping, stopping at the bridge limit.
   let bytes = encoder.encode(JSON.stringify({ cmd: "unloadBackground", id, targets })).length;
   for (const tab of state.tabs) {
-    if ((markedOnly && !markedTabs.has(tab.id)) || !canUnload(tab)) continue;
+    // Only an explicit group request can include its collapsed members.
+    if (group) {
+      if (groupedTabs.get(tab.id) !== group || !unloadablePage(tab)) continue;
+    } else if ((markedOnly && !markedTabs.has(tab.id)) || !canUnload(tab)) continue;
     const target = { id: tab.id, url: tab.url };
     bytes += (targets.length ? 1 : 0) + encoder.encode(JSON.stringify(target)).length;
     if (bytes >= 32768) return null;
@@ -3438,29 +3445,34 @@ function backgroundTargets(id, markedOnly = false) {
   }
   return targets;
 }
-function confirmUnloadBackground(id, markedOnly = false) {
+function confirmUnloadBackground(id, markedOnly = false, group = null, origin = id) {
   if (state.active !== id) return;
-  const url = current().url, targets = backgroundTargets(id, markedOnly);
-  const prompt = markedOnly ? tr("Unload marked tabs?") : tr("Unload background tabs?");
+  const url = current().url, targets = backgroundTargets(id, markedOnly, group);
+  const groupName = group?.name;
+  const prompt = group ? tr("Unload tabs in this group?") :
+    markedOnly ? tr("Unload marked tabs?") : tr("Unload background tabs?");
+  const label = group ? `<bdi dir="auto" id="unloadGroupName">${esc(groupName)}</bdi> · ` : "";
   if (!targets) {
-    tabNodes.get(id)?.focus({ preventScroll: true });
+    tabNodes.get(origin)?.focus({ preventScroll: true });
     return notify(tr("Too many tab addresses. Unload tabs one at a time."));
   }
   if (!targets.length) return;
   show("confirmUnload",
     `<div role="alertdialog" aria-labelledby="unloadTitle" aria-describedby="unloadSummary unloadWarning">
       <h3 id="unloadTitle">${esc(prompt)}</h3>
-      <p id="unloadSummary">${esc(tr("Tabs to unload"))} <strong id="unloadBackgroundCount">${targets.length}</strong></p>
+      <p id="unloadSummary">${label}${esc(tr("Tabs to unload"))} <strong id="unloadBackgroundCount">${targets.length}</strong></p>
       <p id="unloadWarning">${esc(tr("Active and pinned tabs stay open. Unloaded tabs reload when selected. Playback stops. Unsaved changes and each unloaded tab’s back and forward history are lost."))}</p>
       <div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button>
-      <button id="confirmUnloadBackground" data-unload="${id}" class="primary">${esc(tr("Unload tabs"))}</button></div>
+      <button id="confirmUnloadBackground" data-unload="${origin}" class="primary">${esc(tr("Unload tabs"))}</button></div>
     </div>`, { width: 408, top: 45 });
   $("#panel .actions [data-action=hide]").focus();
   const confirm = $("#confirmUnloadBackground");
   confirm.onclick = () => {
     if (!confirm.isConnected) return;
     hide();
-    const now = state.active === id && current().url === url && backgroundTargets(id, markedOnly);
+    const now = state.active === id && current().url === url &&
+      (!group || (group.name === groupName && groupedTabs.get(origin) === group)) &&
+      backgroundTargets(id, markedOnly, group);
     if (!now || now.length !== targets.length ||
         now.some((t, i) => t.id !== targets[i].id || t.url !== targets[i].url))
       return notify(tr("Tabs changed. No tabs were unloaded."));
@@ -3516,6 +3528,7 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     '<p role="alert" id="tabGroupError" hidden></p><div id="groupManage">' +
     `<button type="button" id="markGroup">${esc(tr("Mark group tabs"))}</button>` +
     `<button type="button" id="bookmarkGroup" aria-haspopup="dialog">${esc(tr("Bookmark group"))}</button>` +
+    `<button type="button" id="unloadGroup" aria-haspopup="dialog">${esc(tr("Unload group"))}</button>` +
     `<button type="button" id="deleteGroup">${esc(tr("Delete group"))}</button></div>` +
     '<div class="actions">' +
     `<button type="button" id="removeFromGroup">${esc(tr("Ungroup"))}</button>` +
@@ -3538,6 +3551,25 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     notify(tr("Open tabs changed. Try again."));
     return false;
   }
+  const unload = $("#unloadGroup");
+  editor.updateUnload = packet => {
+    if (packet?.kind === "tabUpdated" && !common?.members.has(packet.tab.id)) return;
+    if (common) {
+      for (const id of common.members) {
+        if (unloadablePage(state.tabs[tabIndex(id)])) {
+          unload.disabled = false;
+          return;
+        }
+      }
+    }
+    unload.disabled = true;
+  };
+  editor.updateUnload();
+  unload.onclick = () => {
+    if (!unload.isConnected || !common || selected() !== common || !valid() ||
+        groupedTabs.get(origin) !== common) return;
+    confirmUnloadBackground(active, false, common, origin);
+  };
   choice.value = common ? String(common.id) : "new";
   name.oninput = () => {
     error.hidden = true;
@@ -5148,6 +5180,7 @@ function receive(m) {
       hide();
       notify(tr("Open tabs changed. Try again."));
     }
+    if (panel === "tabGroup") $("#tabGroupEditor").updateUnload(m);
     if (panel === "confirmMarked" && (!update || (urlChanged && markedTabs.has(m.tab.id))) &&
         !$("#confirmMarked").isCurrent()) {
       hide();

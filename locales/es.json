@@ -1,5 +1,7 @@
 {
   "Unload tab": "Descargar pestaña de la memoria",
+  "Unload group": "Suspender grupo",
+  "Unload tabs in this group?": "¿Suspender las pestañas de este grupo?",
   "Unload background tabs": "Suspender pestañas inactivas",
   "Unload background tabs?": "¿Suspender las pestañas inactivas?",
   "Tabs to unload": "Pestañas que se suspenderán",

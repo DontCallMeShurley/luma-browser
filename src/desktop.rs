@@ -97,6 +97,7 @@ fn native(action: &str, id: u64, value: &str) {
 thread_local! {
     static TEST_MESSAGES: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
     static TEST_VIEWS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+    static TEST_GEOMETRY: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
 }
 #[cfg(test)]
 fn native(action: &str, id: u64, value: &str) {
@@ -111,8 +112,13 @@ fn native(action: &str, id: u64, value: &str) {
                 messages.push(serde_json::from_str(json).unwrap());
             }
         });
-    } else if matches!(action, "load" | "select" | "focus" | "close") {
-        TEST_VIEWS.with(|cell| {
+    } else {
+        let trace = match action {
+            "load" | "select" | "focus" | "close" => &TEST_VIEWS,
+            "height" | "panel" => &TEST_GEOMETRY,
+            _ => return,
+        };
+        trace.with(|cell| {
             if let Some(calls) = cell.borrow_mut().as_mut() {
                 calls.push(json!([action, id, value]));
             }
@@ -219,6 +225,13 @@ enum SessionFile {
     WriteFailed,
 }
 
+#[derive(Clone, Copy)]
+struct ShellGeometry {
+    base: i32,
+    height: i32,
+    panel: Option<[i32; 4]>,
+}
+
 struct App {
     dir: PathBuf,
     db: crate::profile::LiveLibrary,
@@ -234,6 +247,7 @@ struct App {
     test: bool,
     test_origin: Option<String>,
     panel: Option<[i32; 4]>,
+    last_geometry: Option<ShellGeometry>,
     previous: Option<Snapshot>,
     cached: Option<Snapshot>,
     session_file: SessionFile,
@@ -256,6 +270,7 @@ impl App {
             test,
             test_origin: None,
             panel: None,
+            last_geometry: None,
             previous: None,
             cached: None,
             session_file: SessionFile::Current,
@@ -268,19 +283,30 @@ impl App {
     fn current(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]
     }
-    fn size(&self) {
+    fn size(&mut self) {
         let base = if self.db.show_bar { 120 } else { 88 };
         let height = if self.current().home {
             0
         } else {
             self.panel.map_or(base, |r| r[3].max(base))
         };
-        native("height", base as u64, &height.to_string());
-        let r = self
-            .panel
-            .map(|r| format!("{},{},{},{}", r[0], r[1], r[2], r[3]))
-            .unwrap_or_default();
-        native("panel", 0, &r);
+        // GTK and Cocoa retain these inputs and reapply them on native resize.
+        // A popup can move horizontally without changing the clipped height.
+        let previous = self.last_geometry.replace(ShellGeometry {
+            base,
+            height,
+            panel: self.panel,
+        });
+        if previous.is_none_or(|g| g.base != base || g.height != height) {
+            native("height", base as u64, &height.to_string());
+        }
+        if previous.is_none_or(|g| g.panel != self.panel) {
+            let rect = self
+                .panel
+                .map(|r| format!("{},{},{},{}", r[0], r[1], r[2], r[3]))
+                .unwrap_or_default();
+            native("panel", 0, &rect);
+        }
     }
     fn library(&self) {
         let revision = self.revision.get() + 1;
@@ -2046,6 +2072,72 @@ mod tests {
             assert_eq!(next["tabs"][2]["busy"], true);
             assert_eq!(next["tabs"].as_array().unwrap().len(), 4);
         }
+    }
+
+    fn geometry(run: impl FnOnce()) -> Vec<Value> {
+        assert!(TEST_GEOMETRY
+            .with(|cell| cell.replace(Some(Vec::new())))
+            .is_none());
+        run();
+        TEST_GEOMETRY.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn shell_geometry_initializes_once_and_skips_unchanged_switches() {
+        let mut home = App::new(PathBuf::new(), Library::default(), true);
+        assert_eq!(
+            geometry(|| home.size()),
+            [json!(["height", 88, "0"]), json!(["panel", 0, ""])]
+        );
+        assert!(geometry(|| home.size()).is_empty());
+
+        let mut app = background_tabs();
+        app.ready = true;
+        assert_eq!(
+            geometry(|| app.size()),
+            [json!(["height", 88, "88"]), json!(["panel", 0, ""])]
+        );
+        let calls = geometry(|| {
+            app.command(json!({"cmd":"next"}));
+            app.command(json!({"cmd":"select","id":4}));
+            app.command(json!({"cmd":"dismiss"}));
+            app.command(json!({"cmd":"panel","rect":null}));
+        });
+        assert_eq!(app.active, 4);
+        assert!(calls.is_empty());
+
+        app.tabs[1].home = true;
+        assert_eq!(geometry(|| app.select(2)), [json!(["height", 88, "0"])]);
+        app.db.show_bar = true;
+        assert_eq!(geometry(|| app.size()), [json!(["height", 120, "0"])]);
+        assert_eq!(geometry(|| app.select(3)), [json!(["height", 120, "120"])]);
+    }
+
+    #[test]
+    fn shell_geometry_tracks_resized_and_shifted_panels_independently() {
+        let mut app = background_tabs();
+        app.size();
+        let panel = |rect: [i32; 4]| json!({"cmd":"panel","rect":rect});
+        let calls = geometry(|| {
+            app.command(panel([10, 80, 200, 300]));
+            app.command(panel([10, 80, 200, 300]));
+            app.command(panel([30, 80, 220, 300]));
+            app.command(panel([30, 80, 220, 250]));
+            app.command(json!({"cmd":"dismiss"}));
+            app.command(json!({"cmd":"dismiss"}));
+        });
+        assert_eq!(
+            calls,
+            [
+                json!(["height", 88, "300"]),
+                json!(["panel", 0, "10,80,200,300"]),
+                json!(["panel", 0, "30,80,220,300"]),
+                json!(["height", 88, "250"]),
+                json!(["panel", 0, "30,80,220,250"]),
+                json!(["height", 88, "88"]),
+                json!(["panel", 0, ""]),
+            ]
+        );
     }
 
     #[test]

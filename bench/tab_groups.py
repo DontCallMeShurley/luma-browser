@@ -419,6 +419,51 @@ def exercise(page, host):
     tab(a).locator("[data-group-toggle]").click()
     mark(other)
     resize(480, 360)
+
+    # Group unload includes hidden copies, not unrelated marks, Home or sleepers.
+    unload = editor.locator("#unloadGroup")
+    dialog = panel.get_by_role("alertdialog")
+    confirm = dialog.locator("#confirmUnloadBackground")
+
+    def ask_unload():
+        edit(a)
+        expect(unload).to_be_enabled()
+        name.fill("Unsaved rename")
+        unload.click()
+        expect(dialog).to_be_visible()
+        label = dialog.locator("#unloadGroupName")
+        expect(label).to_have_attribute("dir", "auto")
+        assert label.text_content() == NAME and not panel.locator("[data-forged]").count()
+        expect(dialog.locator("#unloadBackgroundCount")).to_have_text("2")
+        expect(dialog.locator('.actions [data-action="hide"]')).to_be_focused()
+        assert dialog.evaluate(MENU)["fits"] and not commands(page)
+        expect(tab(copy)).to_have_count(0)
+
+    ask_unload()
+    detached = confirm.element_handle()
+    press("Enter")  # Cancel is the default.
+    expect(panel).to_be_hidden()
+    expect(tab(a)).to_be_focused()
+    detached.evaluate("el => el.click()")
+    assert not commands(page)
+    for change in (dict(url="https://moved.invalid/"), dict(busy=True)):
+        ask_unload()
+        copy.update(change)
+        publish("tabUpdated", index=tabs.index(copy), tab=copy)
+        confirm.click()
+        expect(panel).to_be_hidden()
+        expect(page.locator("#toast")).to_have_text("Tabs changed. No tabs were unloaded.")
+        assert not commands(page)
+        copy.update(url=a["url"], busy=False)
+        publish("tabUpdated", index=tabs.index(copy), tab=copy)
+    ask_unload()
+    confirm.press("Enter")
+    targets = [dict(id=t["id"], url=t["url"]) for t in (a, copy)]
+    assert commands(page) == [dict(cmd="unloadBackground", id=active["id"], targets=targets)]
+    expect(panel).to_be_hidden()
+    expect(tab(a).locator("[data-group-toggle]")).to_have_attribute("aria-expanded", "false")
+    assert page.evaluate("[state.active, state.tabs, [...markedTabs]]") == [active["id"], tabs, [other["id"]]]
+
     bookmark = editor.locator("#bookmarkGroup")
     form = panel.locator("#bookmarkForm")
     folder = form.locator("#newFolder")
@@ -501,6 +546,21 @@ def exercise(page, host):
         t["id"] for t in targets)
     assert not commands(page)
 
+    # Only the active page, a busy duplicate and a sleeper remain in this group.
+    active = a
+    copy["busy"] = True
+    publish()
+    edit(a)
+    expect(unload).to_be_disabled()
+    press("Escape")
+    copy.update(busy=False, pinned=True)
+    tabs.insert(0, tabs.pop(tabs.index(copy)))
+    publish()
+    edit(a)
+    expect(unload).to_be_disabled()
+    press("Escape")
+    assert not commands(page)
+
 
 def main():
     if os.name == "nt":
@@ -530,6 +590,7 @@ def main():
                                 expect(page.locator("#bookmarkGroup")).to_be_hidden()
                                 page.locator("#tabGroupName").fill("Home only")
                                 page.keyboard.press("Enter")
+                        expect(page.locator("#unloadGroup")).to_be_disabled()
                         page.locator("#bookmarkGroup").click()
                         expect(page.locator("#toast")).to_have_text("No open pages to bookmark")
                         expect(page.locator("#tabGroupEditor")).to_be_visible()

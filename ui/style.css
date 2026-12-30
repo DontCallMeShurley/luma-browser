@@ -923,9 +923,10 @@ nav .icon svg {
 }
 #panel #tabGroupError { border-inline-start: 3px solid #ef8264; padding-inline-start: 9px; }
 #tabGroupForm .actions { flex-wrap: wrap; }
+#unloadGroupName { overflow-wrap: anywhere; }
 #groupManage {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 3px;
   margin: 0 12px;
 }
@@ -941,6 +942,7 @@ nav .icon svg {
 #removeFromGroup { margin-inline-end: auto; }
 @media (max-height: 390px) {
   #panel #tabGroupEditor h3 { padding-block: 0; }
+  #groupManage button { font-size: 12px; padding: 4px 2px; }
   #panel #tabGroupNote { margin-bottom: 5px; font-size: 12px; }
   .groupFields { margin-bottom: 5px; row-gap: 4px; }
   #panel .groupFields select, #panel .groupFields .input { min-height: 30px; padding-block: 5px; }
