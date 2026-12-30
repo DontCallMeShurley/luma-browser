@@ -2,7 +2,9 @@
 
 Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and the [Chromium command index](docs/chromium-commands.md) for individual actions. Track functionality alongside [performance](docs/benchmarks.md).
 
-## Available in 0.8.0
+## Available in 0.9.0
+
+- Bookmark all open pages to a folder, edit individual bookmarks and search across the library.
 
 - Download progress, cancellation and reveal on Mac and Linux. Windows uses the WebView2 dialog.
 
@@ -21,7 +23,7 @@ Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and 
 
 - [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
 - [ ] Add a retry action to failed navigations.
-- [ ] Improve bookmark editing, folder management and history filters.
+- [ ] Add bookmark folder renaming, reordering, import and export. Add history filters.
 - [ ] Verify native save dialogs and reveal actions on physical desktops. Add retry and resume support.
 - [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.
 - [ ] Add profile switching, private sessions and explicit per-site data controls.

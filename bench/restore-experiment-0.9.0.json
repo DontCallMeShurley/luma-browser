@@ -1,0 +1,383 @@
+{
+  "machine": {
+    "revision": "adbe0d5a288d6d64103723255839e8e442a78ead",
+    "run": "52657193018",
+    "luma": "0.9.0",
+    "binary_sha256": "EC4301387C1EDE7878D7FC1AA41E1A75CEBBD2F719F8E887B7AF647C6457E1BC",
+    "chrome": "159.0.8154.59",
+    "webview2": "158.0.4370.61",
+    "os": "Microsoft Windows Server 2025 Datacenter",
+    "build": "26100",
+    "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+    "logical_processors": 4,
+    "memory_mib": 16379
+  },
+  "scenario": "Six permutations, twice each, after one discarded warm-up round",
+  "variants": {
+    "luma": "Experimental overlapped startup",
+    "chrome": "Headless Chrome",
+    "serial": "Same binary, navigation waits for shell readiness"
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "browser": "luma",
+      "startup_ms": 1350.9,
+      "page_ms": 1350.7,
+      "script_ms": 12.3,
+      "dom_ms": 107,
+      "private_mib": 209.5,
+      "page_fcp_from_navigation_ms": 1104
+    },
+    {
+      "pair": 1,
+      "browser": "chrome",
+      "startup_ms": 1220.6,
+      "page_ms": 1220.6,
+      "script_ms": 12.3,
+      "dom_ms": 113.9,
+      "private_mib": 273,
+      "page_fcp_from_navigation_ms": 940
+    },
+    {
+      "pair": 1,
+      "browser": "serial",
+      "startup_ms": 1268.4,
+      "page_ms": 1268.2,
+      "script_ms": 11.6,
+      "dom_ms": 103.3,
+      "private_mib": 206.5,
+      "page_fcp_from_navigation_ms": 744
+    },
+    {
+      "pair": 2,
+      "browser": "luma",
+      "startup_ms": 1242.6,
+      "page_ms": 1241.9,
+      "script_ms": 11.5,
+      "dom_ms": 103.4,
+      "private_mib": 211.1,
+      "page_fcp_from_navigation_ms": 856
+    },
+    {
+      "pair": 2,
+      "browser": "serial",
+      "startup_ms": 1207,
+      "page_ms": 1206.8,
+      "script_ms": 11.3,
+      "dom_ms": 102.9,
+      "private_mib": 205.7,
+      "page_fcp_from_navigation_ms": 808
+    },
+    {
+      "pair": 2,
+      "browser": "chrome",
+      "startup_ms": 1228.2,
+      "page_ms": 1228.2,
+      "script_ms": 11.9,
+      "dom_ms": 133.7,
+      "private_mib": 271.1,
+      "page_fcp_from_navigation_ms": 956
+    },
+    {
+      "pair": 3,
+      "browser": "chrome",
+      "startup_ms": 1212.9,
+      "page_ms": 1212.9,
+      "script_ms": 12.2,
+      "dom_ms": 129.9,
+      "private_mib": 274.6,
+      "page_fcp_from_navigation_ms": 952
+    },
+    {
+      "pair": 3,
+      "browser": "luma",
+      "startup_ms": 1345.4,
+      "page_ms": 1345.1,
+      "script_ms": 12.3,
+      "dom_ms": 102.8,
+      "private_mib": 210.6,
+      "page_fcp_from_navigation_ms": 856
+    },
+    {
+      "pair": 3,
+      "browser": "serial",
+      "startup_ms": 1399.7,
+      "page_ms": 1399.4,
+      "script_ms": 11.6,
+      "dom_ms": 104.2,
+      "private_mib": 205.9,
+      "page_fcp_from_navigation_ms": 816
+    },
+    {
+      "pair": 4,
+      "browser": "chrome",
+      "startup_ms": 1062.8,
+      "page_ms": 1062.8,
+      "script_ms": 12.2,
+      "dom_ms": 132.6,
+      "private_mib": 270.8,
+      "page_fcp_from_navigation_ms": 816
+    },
+    {
+      "pair": 4,
+      "browser": "serial",
+      "startup_ms": 1334.1,
+      "page_ms": 1333.9,
+      "script_ms": 11.3,
+      "dom_ms": 111.5,
+      "private_mib": 206.2,
+      "page_fcp_from_navigation_ms": 788
+    },
+    {
+      "pair": 4,
+      "browser": "luma",
+      "startup_ms": 1264,
+      "page_ms": 1263.8,
+      "script_ms": 12.2,
+      "dom_ms": 100.6,
+      "private_mib": 206.9,
+      "page_fcp_from_navigation_ms": 1052
+    },
+    {
+      "pair": 5,
+      "browser": "serial",
+      "startup_ms": 1229.1,
+      "page_ms": 1228.9,
+      "script_ms": 12.4,
+      "dom_ms": 102,
+      "private_mib": 208.2,
+      "page_fcp_from_navigation_ms": 848
+    },
+    {
+      "pair": 5,
+      "browser": "luma",
+      "startup_ms": 1444.1,
+      "page_ms": 1443.9,
+      "script_ms": 11.8,
+      "dom_ms": 105,
+      "private_mib": 208.3,
+      "page_fcp_from_navigation_ms": 984
+    },
+    {
+      "pair": 5,
+      "browser": "chrome",
+      "startup_ms": 1312.3,
+      "page_ms": 1312.3,
+      "script_ms": 12,
+      "dom_ms": 103.5,
+      "private_mib": 273.8,
+      "page_fcp_from_navigation_ms": 1080
+    },
+    {
+      "pair": 6,
+      "browser": "serial",
+      "startup_ms": 1257.7,
+      "page_ms": 1257.5,
+      "script_ms": 12.4,
+      "dom_ms": 105.9,
+      "private_mib": 207.2,
+      "page_fcp_from_navigation_ms": 840
+    },
+    {
+      "pair": 6,
+      "browser": "chrome",
+      "startup_ms": 1390.9,
+      "page_ms": 1390.9,
+      "script_ms": 11.7,
+      "dom_ms": 103.8,
+      "private_mib": 272.1,
+      "page_fcp_from_navigation_ms": 1128
+    },
+    {
+      "pair": 6,
+      "browser": "luma",
+      "startup_ms": 1373.2,
+      "page_ms": 1373,
+      "script_ms": 11.8,
+      "dom_ms": 102.9,
+      "private_mib": 208.1,
+      "page_fcp_from_navigation_ms": 1172
+    },
+    {
+      "pair": 7,
+      "browser": "luma",
+      "startup_ms": 1359.9,
+      "page_ms": 1359.7,
+      "script_ms": 10.9,
+      "dom_ms": 103,
+      "private_mib": 210.9,
+      "page_fcp_from_navigation_ms": 1100
+    },
+    {
+      "pair": 7,
+      "browser": "chrome",
+      "startup_ms": 1073.9,
+      "page_ms": 1073.9,
+      "script_ms": 11.8,
+      "dom_ms": 137.4,
+      "private_mib": 272.8,
+      "page_fcp_from_navigation_ms": 816
+    },
+    {
+      "pair": 7,
+      "browser": "serial",
+      "startup_ms": 1336.8,
+      "page_ms": 1336.3,
+      "script_ms": 12.1,
+      "dom_ms": 102,
+      "private_mib": 204.7,
+      "page_fcp_from_navigation_ms": 808
+    },
+    {
+      "pair": 8,
+      "browser": "luma",
+      "startup_ms": 1341.6,
+      "page_ms": 1341.3,
+      "script_ms": 11.1,
+      "dom_ms": 104.8,
+      "private_mib": 207.2,
+      "page_fcp_from_navigation_ms": 940
+    },
+    {
+      "pair": 8,
+      "browser": "serial",
+      "startup_ms": 1163.2,
+      "page_ms": 1162.9,
+      "script_ms": 11.1,
+      "dom_ms": 114,
+      "private_mib": 208.7,
+      "page_fcp_from_navigation_ms": 668
+    },
+    {
+      "pair": 8,
+      "browser": "chrome",
+      "startup_ms": 1189.1,
+      "page_ms": 1189.1,
+      "script_ms": 11.2,
+      "dom_ms": 101.7,
+      "private_mib": 273.6,
+      "page_fcp_from_navigation_ms": 940
+    },
+    {
+      "pair": 9,
+      "browser": "chrome",
+      "startup_ms": 1221.5,
+      "page_ms": 1221.5,
+      "script_ms": 12.1,
+      "dom_ms": 132,
+      "private_mib": 269.9,
+      "page_fcp_from_navigation_ms": 972
+    },
+    {
+      "pair": 9,
+      "browser": "luma",
+      "startup_ms": 1251,
+      "page_ms": 1250.7,
+      "script_ms": 12,
+      "dom_ms": 104,
+      "private_mib": 208.1,
+      "page_fcp_from_navigation_ms": 800
+    },
+    {
+      "pair": 9,
+      "browser": "serial",
+      "startup_ms": 1318.7,
+      "page_ms": 1318.3,
+      "script_ms": 12.2,
+      "dom_ms": 104.6,
+      "private_mib": 209.9,
+      "page_fcp_from_navigation_ms": 760
+    },
+    {
+      "pair": 10,
+      "browser": "chrome",
+      "startup_ms": 1170.7,
+      "page_ms": 1170.7,
+      "script_ms": 10.9,
+      "dom_ms": 105,
+      "private_mib": 276.2,
+      "page_fcp_from_navigation_ms": 932
+    },
+    {
+      "pair": 10,
+      "browser": "serial",
+      "startup_ms": 1282.1,
+      "page_ms": 1281.9,
+      "script_ms": 11.5,
+      "dom_ms": 102.5,
+      "private_mib": 207.2,
+      "page_fcp_from_navigation_ms": 896
+    },
+    {
+      "pair": 10,
+      "browser": "luma",
+      "startup_ms": 1271,
+      "page_ms": 1270.7,
+      "script_ms": 11.5,
+      "dom_ms": 102.2,
+      "private_mib": 208.8,
+      "page_fcp_from_navigation_ms": 932
+    },
+    {
+      "pair": 11,
+      "browser": "serial",
+      "startup_ms": 1378.4,
+      "page_ms": 1378.2,
+      "script_ms": 12,
+      "dom_ms": 103.6,
+      "private_mib": 205.5,
+      "page_fcp_from_navigation_ms": 848
+    },
+    {
+      "pair": 11,
+      "browser": "luma",
+      "startup_ms": 1248.9,
+      "page_ms": 1248.7,
+      "script_ms": 12,
+      "dom_ms": 102.1,
+      "private_mib": 208.4,
+      "page_fcp_from_navigation_ms": 976
+    },
+    {
+      "pair": 11,
+      "browser": "chrome",
+      "startup_ms": 1229.4,
+      "page_ms": 1229.4,
+      "script_ms": 12.5,
+      "dom_ms": 127.5,
+      "private_mib": 270.4,
+      "page_fcp_from_navigation_ms": 936
+    },
+    {
+      "pair": 12,
+      "browser": "serial",
+      "startup_ms": 1227.2,
+      "page_ms": 1227,
+      "script_ms": 11.9,
+      "dom_ms": 110,
+      "private_mib": 209.6,
+      "page_fcp_from_navigation_ms": 652
+    },
+    {
+      "pair": 12,
+      "browser": "chrome",
+      "startup_ms": 1211.3,
+      "page_ms": 1211.3,
+      "script_ms": 13,
+      "dom_ms": 132.2,
+      "private_mib": 271.9,
+      "page_fcp_from_navigation_ms": 948
+    },
+    {
+      "pair": 12,
+      "browser": "luma",
+      "startup_ms": 1235.4,
+      "page_ms": 1235.3,
+      "script_ms": 12.6,
+      "dom_ms": 108.5,
+      "private_mib": 208.2,
+      "page_fcp_from_navigation_ms": 1032
+    }
+  ]
+}

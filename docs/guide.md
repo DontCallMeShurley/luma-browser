@@ -27,6 +27,7 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
 | Reload | Ctrl+R | ⌘R |
 | Toggle bookmark | Ctrl+D | ⌘D |
+| Bookmark all tabs | Ctrl+Shift+D | ⇧⌘D |
 | Open bookmarks | Ctrl+Shift+O | ⇧⌘O |
 | History | Ctrl+H | ⌘Y |
 | Downloads | Ctrl+J | ⇧⌘J |
@@ -43,6 +44,14 @@ Right-click any tab and choose **Pin tab** to keep it at the front. Drag within 
 **Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.
 
 **Print** opens the browser preview on Windows or a system dialog on macOS and Linux. Review the destination before confirming. Available PDF options depend on the platform.
+
+## Bookmarks
+
+Open **Bookmarks** to search names, addresses and folder paths. **Show more bookmarks** reveals another 80 matches. Searches cover the entire library.
+
+Use **Add bookmark** or the pencil next to an entry to set its name, address and folder. Choose an existing folder or create one on the bookmarks bar. An empty folder disappears when its last bookmark moves or gets removed.
+
+**Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
 ## Downloads
 

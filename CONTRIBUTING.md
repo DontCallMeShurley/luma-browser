@@ -56,6 +56,8 @@ python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
 python bench/downloads.py
+python bench/bookmark_edit.py
+python bench/bookmark_list.py --pairs 6 --output bookmark-list.json
 ~~~
 
 ## Releases

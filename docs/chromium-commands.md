@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. See also [features outside this header](feature-coverage.md).
+Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -167,7 +167,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | Line | Command or entry | Windows | macOS | Linux | Evidence and limits |
 | ---: | --- | --- | --- | --- | --- |
 | [125](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L125 "IDC_BOOKMARK_THIS_TAB") | Bookmark this page | Mapped | Mapped | Mapped | [Windows][w-star] · [WebKit][k-star] · [Tests][k-doc] |
-| [126](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L126 "IDC_BOOKMARK_ALL_TABS") | Bookmark every tab | Gap | Gap | Gap | The bookmark action targets a single tab. |
+| [126](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L126 "IDC_BOOKMARK_ALL_TABS") | Bookmark every tab | Mapped | Mapped | Mapped | [All tabs][bm-code] · [Tests][bm-edit] Save open pages, including sleeping tabs, to a new folder. |
 | [127](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L127 "IDC_VIEW_SOURCE") | View page source | Review | Review | Review | Embedded engine action requires verification. |
 | [128](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L128 "IDC_PRINT") | Print the page | Partial | Partial | Partial | [Windows][w-print] · [Mac][m-print] · [Linux][l-print] Native dialog routes are wired. Physical printing requires a manual check. |
 | [129](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L129 "IDC_SAVE_PAGE") | Save a local copy of the page | Review | Review | Review | Embedded engine action requires verification. |
@@ -265,7 +265,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [216](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L216 "IDC_FEEDBACK") | Send browser feedback | External | External | External | Chrome feedback channel. |
 | [217](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L217 "IDC_SHOW_BOOKMARK_BAR") | Toggle the bookmarks bar | Mapped | Mapped | Mapped | [Windows][w-bar] · [WebKit][k-bar] · [Tests][bar-test] |
 | [218](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L218 "IDC_SHOW_HISTORY") | Open browsing history | Mapped | Mapped | Mapped | [List][list] · [Tests][history-test] |
-| [219](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L219 "IDC_SHOW_BOOKMARK_MANAGER") | Manage bookmarks | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Search, open and remove bookmarks. |
+| [219](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L219 "IDC_SHOW_BOOKMARK_MANAGER") | Manage bookmarks | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Add, edit, find, move and remove entries. Folder renaming is missing. |
 | [220](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L220 "IDC_SHOW_DOWNLOADS") | Show downloads | Partial | Partial | Partial | [Windows][w-download] opens WebView2. [Mac][m-download] and [Linux][l-download] share a [session list][download-panel] with [tests][download-tests]. No WebKit resume or retry. |
 | [221](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L221 "IDC_CLEAR_BROWSING_DATA") | Clear browsing data | Partial | Partial | Partial | [History][clear] · [Windows][w-hist] · [WebKit][k-hist] Clears local history and recovery data. |
 | [222](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L222 "IDC_IMPORT_SETTINGS") | Import settings and data | Partial | Gap | Gap | [Import][import] · [Windows][w-vault] Windows imports password CSV files. |
@@ -471,13 +471,13 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [415](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L415 "IDC_BOOKMARK_BAR_OPEN_INCOGNITO") | Open one bookmark privately | Gap | Gap | Gap | — |
 | [416](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L416 "IDC_BOOKMARK_BAR_OPEN_ALL_NEW_TAB_GROUP") | Open the folder as a tab group | Gap | Gap | Gap | — |
 | [417](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L417 "IDC_BOOKMARK_BAR_RENAME_FOLDER") | Rename a bookmark folder | Gap | Gap | Gap | — |
-| [418](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L418 "IDC_BOOKMARK_BAR_EDIT") | Edit a bookmark | Gap | Gap | Gap | — |
+| [418](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L418 "IDC_BOOKMARK_BAR_EDIT") | Edit a bookmark | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Edit the name, URL or folder from the bookmarks list. |
 | [419](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L419 "IDC_BOOKMARK_BAR_REMOVE") | Remove a bookmark | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Remove in the bookmarks list. |
 | [420](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L420 "IDC_BOOKMARK_BAR_UNDO") | Undo a bookmark change | Gap | Gap | Gap | — |
 | [421](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L421 "IDC_BOOKMARK_BAR_REDO") | Redo a bookmark change | Gap | Gap | Gap | — |
 | [422](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L422 "IDC_BOOKMARK_BAR_ADD_NEW_BOOKMARK") | Add a bookmark from the bar | Partial | Partial | Partial | [Windows][w-star] · [WebKit][k-star] · [Bar][bar] Star the current tab to add a bookmark. |
-| [423](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L423 "IDC_BOOKMARK_BAR_NEW_FOLDER") | Create a bookmark folder | Gap | Gap | Gap | — |
-| [424](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L424 "IDC_BOOKMARK_MANAGER") | Open the bookmark manager | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Search, open and remove bookmarks. |
+| [423](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L423 "IDC_BOOKMARK_BAR_NEW_FOLDER") | Create a bookmark folder | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Create a folder with a bookmark on the bar. No empty folders. |
+| [424](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L424 "IDC_BOOKMARK_MANAGER") | Open the bookmark manager | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Open a panel with search and editing controls. |
 | [425](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L425 "IDC_BOOKMARK_BAR_ALWAYS_SHOW") | Always show the bar | Partial | Partial | Partial | [Settings][toggles] · [Windows][w-bar] · [WebKit][k-bar] Global bar visibility preference. |
 | [426](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L426 "IDC_BOOKMARK_BAR_SHOW_APPS_SHORTCUT") | Show the app launcher shortcut | Gap | Gap | Gap | — |
 | [427](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L427 "IDC_BOOKMARK_BAR_SHOW_MANAGED_BOOKMARKS") | Show managed bookmarks | Gap | Gap | Gap | — |
@@ -486,7 +486,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [430](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L430 "IDC_BOOKMARK_BAR_ADD_TO_BOOKMARKS_BAR") | Add an item to the bar | Partial | Partial | Partial | [Windows][w-star] · [WebKit][k-star] · [Bar][bar] Star the current tab to add a bookmark. |
 | [431](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L431 "IDC_BOOKMARK_BAR_REMOVE_FROM_BOOKMARKS_BAR") | Remove an item from the bar | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Deletion also removes the saved bookmark. |
 | [432](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L432 "IDC_BOOKMARK_BAR_TOGGLE_SHOW_TAB_GROUPS") | Show tab groups on the bar | Gap | Gap | Gap | — |
-| [433](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L433 "IDC_BOOKMARK_BAR_MOVE") | Move a bookmark | Gap | Gap | Gap | — |
+| [433](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L433 "IDC_BOOKMARK_BAR_MOVE") | Move a bookmark | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-code] Move a bookmark to an existing path or a new top-level folder. No manual reordering. |
 | [434](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L434 "IDC_BOOKMARK_BAR_OPEN_SPLIT_VIEW") | Open a bookmark in split view | Gap | Gap | Gap | — |
 | [435](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L435 "IDC_BOOKMARK_BAR_SUBMENU") | Open bar display options | Gap | Gap | Gap | — |
 | [436](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L436 "IDC_BOOKMARK_BAR_SUBMENU_ALWAYS_HIDE") | Always hide the bar | Partial | Partial | Partial | [Settings][toggles] · [Windows][w-bar] · [WebKit][k-bar] Global bar visibility preference. |
@@ -705,3 +705,6 @@ python scripts/check-commands.py --header chrome_command_ids.h
 [l-download]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/native/linux.c#L341-L408
 [download-panel]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/ui/app.js#L820-L919
 [download-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/bench/downloads.py
+[bm-code]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/src/bookmarks.rs
+[bm-form]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/ui/app.js#L514-L658
+[bm-edit]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/bench/bookmark_edit.py

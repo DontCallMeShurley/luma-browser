@@ -1,4 +1,83 @@
-# Luma 0.5.1 and Chrome on Windows
+# Luma performance
+
+## Luma 0.9.0 and Chrome on Windows
+
+Luma took 1% longer to reach local page layout and used 24% less private memory at the median. Luma reached page layout sooner in 6 of 12 pairs and used less private memory in 12 of 12. This is a synthetic page on a single virtual machine.
+
+| Median (minimum–maximum) | Luma 0.9.0 | Chrome 159 |
+| --- | ---: | ---: |
+| Launch to local page layout, ms | 1465.15 (1343.5–1586.8) | 1446.05 (1078.4–1604.6) |
+| JavaScript integer loop, ms | 8.30 (7.9–8.7) | 8.25 (7.8–10.7) |
+| DOM creation and layout, ms | 71.90 (67.5–76.8) | 77.55 (70.2–84.7) |
+| Private memory, MiB | 209.35 (205.7–212.6) | 274.90 (269.7–280.7) |
+
+[Raw samples and machine details](../bench/windows-0.9.0.json) · [Performance run](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52657881646) · [Tested source](https://github.com/DontCallMeShurley/luma-browser/tree/6f1230a64e81871fee60cda48cd7348c2d73bfcb)
+
+Both programs ran on the same GitHub-hosted Microsoft Windows Server 2025 Datacenter VM (build 26100, AMD EPYC 9V45 96-Core Processor, 4 logical processors, 16379 MiB RAM). The test used WebView2 158.0.4370.61 and Chrome 159.0.8154.59. The runner discarded a warm-up pair, then alternated launch order across 12 pairs. Each launch used a fresh temporary profile. The runner did not clear Windows file caches.
+
+Both programs loaded the same loopback page. The page signaled after load, font readiness and layout of visible text. Luma ran hidden and also reported its toolbar layout, reaching both signals at a median of 1465.25 ms. Headless Chrome has no comparable toolbar. The table uses the common page signal. No visible-window timing or live-site performance was measured.
+
+After readiness, the page ran four million integer updates, created 1,500 two-column rows and forced five layouts. The runner verified the numeric and layout results, then sampled process-tree private bytes after 500 ms. This single sample excludes shared memory and says little about peak memory. Timing ranges overlap on some tasks.
+
+## Run the current Windows comparison
+
+The [current runner](../bench/compare.py) and [test page](../bench/workload.html)
+use a stricter threshold than the archived 0.5.1 test. Build Luma from this checkout.
+Older binaries cannot signal shell readiness. Compare fresh pairs only. The [Performance workflow](../.github/workflows/performance.yml) runs on demand and on selected changes to desktop test branches. It has read-only repository access.
+
+- `page_ms` measures launch through the same page signal in both browsers.
+  After load and font readiness, the page checks for a nonempty text box
+  intersecting the viewport. This forces layout before contacting the server.
+- `startup_ms` also waits for Luma's shell to confirm its selected tab,
+  address and layout after receiving startup state. The runner checks a file in
+  the fresh test profile, polling every 2 ms if needed. This includes signaling
+  and scheduling overhead. Chrome headless has no comparable toolbar signal,
+  so its startup value equals its page value. Both page tasks wait for release.
+- `page_fcp_from_navigation_ms` is an optional first contentful paint timestamp
+  relative to page navigation. It is null if unavailable after the memory sample.
+  These hidden tests cannot establish when a visible browser window becomes interactive.
+
+Use Windows x64, Python 3.11 or newer, Chrome, WebView2 and a [release build
+of Luma](../CONTRIBUTING.md). Run from the repository root.
+
+```powershell
+python -m pip install psutil==7.2.2
+python bench/compare.py --luma dist/Luma.exe --pairs 12 --output local-results.json
+```
+
+The runner looks for `Luma.exe` at the repository root and Chrome in Program
+Files. Use `--luma` and `--chrome` to select other executable paths. Omit
+`--output` to print results without writing a file.
+
+## Opening a large bookmarks list
+
+[GitHub Actions](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52657881646) ran the [list benchmark](../bench/bookmark_list.py) on Ubuntu 24.04 with Playwright 1.58.0. It compared Luma [0.8.0](https://github.com/DontCallMeShurley/luma-browser/tree/1dc32f41f0f98e1dd78b5c912712e06d2ee9ec94) and the [0.9.0 candidate](https://github.com/DontCallMeShurley/luma-browser/tree/6f1230a64e81871fee60cda48cd7348c2d73bfcb) inside each of two offline engines. This tests Luma's interface code. Chrome's own bookmarks interface is outside the test.
+
+| Engine | Bookmarks | Open, ms | Search, ms | Clear search, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Chromium 145 | 2,000 | 122.85 → 9.90 | 17.40 → 10.25 | 121.05 → 6.75 |
+| Chromium 145 | 5,000 | 340.20 → 10.50 | 34.60 → 14.80 | 290.95 → 6.75 |
+| WebKit 26 | 2,000 | 235.00 → 27.00 | 31.00 → 15.00 | 182.50 → 11.00 |
+| WebKit 26 | 5,000 | 748.50 → 29.00 | 72.00 → 19.00 | 564.00 → 11.00 |
+
+Values are 0.8.0 → 0.9.0 medians from six alternating pairs after one warm-up pair. The runner times the synchronous operation through forced layout at 1280 × 900. It excludes painting, native host messages, profile loading and expanding the next batch.
+
+The earlier list built all rows and looked up each entry's index again. The new list uses the original index, renders up to 80 matching rows and offers **Show more bookmarks**. The search spans the entire library. The fixture checks 81 distributed matches, expands the list and checks that its first and last entries are reachable.
+
+[Raw samples and ranges](../bench/bookmark-list-0.9.0.json) · [Local instructions](../CONTRIBUTING.md#feature-comparison)
+
+## Startup experiment
+
+We tried navigating the selected restored tab while WebView2 was still loading the toolbar. In a [separate test](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52657193018), the same executable ran with both schedules on one Windows Server 2025 runner. After warm-up the [runner](https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/bench/compare.py) used every launch order twice. The comparison also included headless Chrome.
+
+| Launch schedule | Median through page layout | Median through page and toolbar layout |
+| --- | ---: | ---: |
+| Wait for the toolbar | 1,275.05 ms | 1,275.25 ms |
+| Start navigation early | 1,306.00 ms | 1,306.30 ms |
+
+Early navigation reached both signals sooner in 5 of 12 rounds. The ranges overlapped. We kept the existing sequence and removed the experimental path from the release. [All 36 samples](../bench/restore-experiment-0.9.0.json) use `luma` for the experiment and `serial` for the control. Compare variants within this run. Different hosted runners can have different hardware.
+
+## Archive · Luma 0.5.1 and Chrome on Windows
 
 Luma took 12% longer to reach the local page load signal and used about
 23% less private memory at the median. The JavaScript and DOM timing ranges overlapped.
@@ -45,36 +124,6 @@ models and command-line flags differ. No main browser profile was used.
 Background activity, browser updates and hardware can change these numbers.
 The test does not cover real sites, network latency, visible rendering,
 scrolling, tab restoration or memory use over a longer session.
-
-## Run the current Windows comparison
-
-The [current runner](../bench/compare.py) and [test page](../bench/workload.html)
-use a stricter threshold than the 0.5.1 table above. Build Luma from this checkout.
-Older binaries cannot signal shell readiness. Compare fresh pairs only.
-
-- `page_ms` measures launch through the same page signal in both browsers.
-  After load and font readiness, the page checks for a nonempty text box
-  intersecting the viewport. This forces layout before contacting the server.
-- `startup_ms` also waits for Luma's shell to confirm its selected tab,
-  address and layout after receiving startup state. The runner checks a file in
-  the fresh test profile, polling every 2 ms if needed. This includes signaling
-  and scheduling overhead. Chrome headless has no comparable toolbar signal,
-  so its startup value equals its page value. Both page tasks wait for release.
-- `page_fcp_from_navigation_ms` is an optional first contentful paint timestamp
-  relative to page navigation. It is null if unavailable after the memory sample.
-  Neither hidden mode measures a visible, interactive browser window.
-
-Use Windows x64, Python 3.11 or newer, Chrome, WebView2 and a [release build
-of Luma](../CONTRIBUTING.md). Run from the repository root.
-
-```powershell
-python -m pip install psutil==7.2.2
-python bench/compare.py --output local-results.json
-```
-
-The runner looks for `Luma.exe` at the repository root and Chrome in Program
-Files. Use `--luma` and `--chrome` to select other executable paths. Omit
-`--output` to print results without writing a file.
 
 ## Bookmark bar in Luma 0.5.0 and 0.5.1
 
