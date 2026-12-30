@@ -1,38 +1,32 @@
-# Luma 0.34.0 benchmarks
+# Luma 0.35.0 benchmarks
 
-[Run 52755215362](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52755215362) · [Raw samples](../bench/windows-0.34.0.json) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.33.0/docs/benchmarks.md)
+[Run 52760912509](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52760912509) · [Raw samples](../bench/windows-0.35.0.json) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.34.0/docs/benchmarks.md) · [Reproduce](../.github/workflows/performance.yml)
 
-[README results](../README.md#benchmarks) · [Reproduce on tag v0.34.0](../.github/workflows/performance.yml)
+Hidden Luma (WebView2 158.0.4370.61) and headless Chrome 159.0.8154.59 on one Microsoft Windows Server 2025 Datacenter VM (AMD EPYC 9V45 96-Core Processor, 4 logical processors, 16379.0 MiB). Local pages, disposable profiles and alternating order after one warm-up pair. Medians exclude paint.
 
-Hidden Luma (WebView2 158.0.4370.61) and headless Chrome 159.0.8154.59 ran on one Microsoft Windows Server 2025 Datacenter VM (Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz, 4 logical processors, 16379 MiB). Local pages, disposable profiles, one warm-up pair, alternating order. Medians exclude visible paint.
+## Keep a new tab ready
 
-## Where the wait happens
+The [paired Windows test](../bench/next_view.py) opens seven more tabs using the same EXE with preparation off → on. One blank view can be ready before timing begins. It fetches no site in advance.
 
-The same server clock measures time to the first request and from request to layout. Each cell is a separate median. New tabs use 42 steps per browser.
+| Median | Off → On |
+| --- | ---: |
+| Time per tab | 104.28 → 85.29 ms |
+| Open seven more tabs | 733.64 → 592.37 ms |
+| Private memory · 1 tab | 141.80 → 166.93 MiB |
+| Private memory · 8 tabs | 438.26 → 474.55 MiB |
 
-| Interval | Luma | Chrome |
-| --- | ---: | ---: |
-| Launch to GET | 1617.77 ms | 1389.11 ms |
-| GET to layout · launch | 23.99 ms | 21.63 ms |
-| Relaunch to GET | 420.86 ms | 353.93 ms |
-| GET to layout · relaunch | 28.74 ms | 25.25 ms |
-| Next tab to GET | 41.28 ms | 29.62 ms |
-| GET to layout · next tab | 89.98 ms | 64.12 ms |
+Time per tab is the median interval between consecutive page reports within a run, then the median of six runs. Preparation won all six pairs. All 42 requests found a blank view ready.
 
-## What changed
-
-- [Search](../bench/scope_edits.py) · Type `finishes` and erase it across 5,000 bookmarks. Time in the suggestion list through layout, 0.33.0 → 0.34.0. Chromium 22.65 → 10.60 ms, WebKit 48.50 → 20.00 ms. Six pairs.
-- [Pause inactive tabs](../bench/memory_pair.py) · Pausing seven of eight pages changed private memory from 443.98 → 438.29 MiB and first switch time from 5.40 → 40.75 ms (off → on). Six pairs on Windows skip the five-minute wait and verify no reloads. The Chrome comparison uses defaults.
-- The raw samples also include [window controls](../bench/window_mode.py) and [folder updates](../bench/folder_batch.py) using full and compact tab messages.
+[Six sleeping tab selections](../bench/tab_wake.py) in the Chromium shell took 3.25 → 3.40 ms at 8 tabs and 22.95 → 11.25 ms at 5,000. Full list → one row, six pairs per size. Excludes page loads and native work.
 
 ## Luma vs Chrome
 
-- [Memory and tabs](../bench/memory.py) · Six pairs of fresh profiles. One then eight local pages with 1,500 rows each. Private commit includes memory outside RAM. We sum private bytes across each process tree and take the median of samples at 0.5, 1 and 1.5 seconds. Luma used less in 6/6 eight-tab pairs.
-- Opening seven more tabs runs from releasing the first page to layout on the eighth, including loopback delays. Luma reacts to page titles. Chrome opens scripted links with popup blocking off in the temporary profile.
-- [Launch](../bench/compare.py) · Process start through page load, fonts and layout, with history writes off. Twelve fresh pairs include JavaScript and DOM tests. Six relaunch pairs reuse test profiles.
-- [Links](../bench/navigation.py) · Median of eight local clicks through layout per launch. Luma finished first in 6/6 pairs.
-- [Back / Forward](../bench/traversal.py) · Six pairs with four steps each way. Timing ends at layout after pageshow and fonts. Cache restores were 0/48 in Luma and 48/48 in Chrome.
+- [Memory and tabs](../bench/memory.py) · Six pairs. One then eight pages of 1,500 rows each. We sum private memory across each process tree and take the median at 0.5, 1 and 1.5 seconds. Luma used less in 6/6 eight-tab pairs. Private commit can include memory outside RAM.
+- Seven more tabs run from releasing the first page to layout on the eighth, including loopback traffic. Luma reacts to page titles. Chrome follows scripted links with popup blocking off in its test profile.
+- [Launch](../bench/compare.py) · Process start through load, fonts and layout. Twelve fresh pairs include JavaScript and DOM tests. Six relaunch pairs reuse test profiles.
+- [Links](../bench/navigation.py) · Eight local clicks per launch over six pairs.
+- [Back / Forward](../bench/traversal.py) · Four steps each way per launch over six pairs. Cache restores were 0/48 in Luma and 48/48 in Chrome.
 
-## Previous Windows release
+## Windows 0.34.0 → 0.35.0
 
-The [paired launch test](../bench/launch_pair.py) waits for the controls and page. The previous EXE and this build took 471.30 → 470.05 ms over twelve relaunch pairs and 508.55 → 505.70 ms with 5,000 bookmarks over six pairs. The [same-tab test](../bench/navigation_pair.py) took 15.57 → 15.70 ms per click over six pairs.
+The [paired test](../bench/launch_pair.py) waits for the controls and page. Relaunch took 335.10 → 331.10 ms over twelve pairs and 359.75 → 353.60 ms with 5,000 bookmarks over six pairs. With those bookmarks, shell readiness to layout took 31.22 → 29.30 ms. [Same-tab links](../bench/navigation_pair.py) took 12.00 → 11.93 ms per click over six pairs.

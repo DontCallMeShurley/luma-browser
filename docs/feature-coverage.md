@@ -39,7 +39,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Reorder and search tabs | Route | Route | Route | [Move tabs](../bench/tabs.py), [scroll](../bench/tab_scrolling.py) and [search 5,000 tabs by keyboard](../bench/tab_search.py). |
 | Pin tabs in the strip | Route | Route | Route | [Tab order](../src/tab_order.rs) preserves the pinned prefix. Recovery applies the same URL filters to both groups. |
 | Multi-select tabs | Route | Route | Route | [Mark a range or individual tabs](../bench/marked_tabs.py) to move, pin, unpin, bookmark, close or unload. |
-| Tab groups | Partial | Partial | Partial | [Name, color and filter groups](../bench/tab_groups.py) or [collapse them](../bench/group_collapse.py). Groups last for this window. |
+| Tab groups | Partial | Partial | Partial | [Name, color and filter groups](../bench/tab_groups.py) or [collapse them](../bench/group_collapse.py). [Bookmark a group](../bench/tab_groups.py) or [reopen a folder as a group](../bench/folder_append.py). Groups last for this window. |
 | Close other tabs and tabs to the right | Route | Route | Route | [Group close](../src/tab_order.rs) checks the confirmed targets and skips pins. Reopen eligible URLs one at a time. |
 | Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |

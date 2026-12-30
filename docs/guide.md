@@ -22,7 +22,7 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 
 Middle-click a bookmark or history link to open a background tab. The page loads when selected. Ctrl+click (⌘click on Mac) does the same. Add Shift to open it in front.
 
-On Windows, **Settings → Prepare new tabs while typing** can create one empty web view for up to ten seconds. It uses extra memory and waits for submission before loading a page. This setting starts off.
+On Windows, **Prepare new tabs while typing** and **Keep a new tab ready** share one blank view. Both start off and use extra memory for up to ten seconds. No page is fetched in advance.
 
 On Windows, choose either **Reduce background memory** to keep pages running or **Pause inactive tabs** to pause timers and updates after five minutes in the background. Pausing skips pinned, loading and audible pages. Select a paused tab to resume it. WebView2 can decline to pause a page. Both settings start off.
 
@@ -64,7 +64,7 @@ Right-click any tab and choose **Pin tab** to keep it at the front. Drag within 
 
 Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Drag marked tabs together within the pinned or regular group. Right-click to move, pin, unpin, bookmark, unload or close marked tabs. Closing skips pins and always leaves a tab open. Escape in the strip clears the marks.
 
-Right-click an unpinned tab and choose **Tab group** to name and color it. Click the count to collapse or expand a group. Choosing a hidden tab reveals the group. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
+Right-click an unpinned tab and choose **Tab group** to name and color it. Click the count to collapse or expand a group. Use **Bookmark group** to save the links or **Unload group** to free memory, including hidden pages. Groups last for this window. In **Search tabs**, select a group and press **Alt+↑** or **Alt+↓** to cycle groups without losing your query.
 
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 
@@ -86,7 +86,7 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
-Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** loads the first page. Check **Open in background** to stay on your current page. Other pages wait until you select them. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
+Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Use the arrows to reorder folders under the same parent, or **Rename** to change a name. **Open all** loads the first page. Check **Open in background** to stay on your current page. Choose **Open as a new group** to keep tabs together under the folder name. Background pages wait until selected. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
 
 ## History
 

@@ -365,6 +365,7 @@ def check_launch_pair(report, populated=False):
             "0.32.0": "779e0f5d7e0491d36e65826bd669365e5bd9b865d037b339745e4a13d537cd8d",
             "0.33.0": "651fdeae043fb48d041854987504d0d93ddd72e0074d166f681255b07f9b9ba5",
             "0.34.0": "9f40315341c0e8ab7d844c21ca4751516fe9109c28698ff255927c83df790994",
+            "0.35.0": "e5642c8bfd5470d6986d13a2c32c4814b5dded0bc7b07947575f00b5998da28b",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1256,6 +1257,62 @@ def check_edit_claim(message, case):
         require(a["min"] > b["max"] and f"**{old / new:.2f}× faster**" in intro, "search ratio")
 
 
+def check_next_view(report):
+    from runpy import run_path
+    validate = run_path(str(Path(__file__).resolve().parents[1] / "bench" / "next_view.py"))["validate"]
+    try:
+        return validate(report.get("next_view"), report["machine"]["binary_sha256"])
+    except ValueError as error:
+        raise SystemExit(str(error)) from error
+
+
+def check_next_claim(message, summary, wins):
+    intro = message.splitlines()[0]
+    off, on = (summary[v] for v in ("normal", "next_view"))
+    a, b = (v["one_to_eight_ms"] for v in (off, on))
+    before, after = a["median"], b["median"]
+    delta = (on["eight_private_bytes"]["median"] - off["eight_private_bytes"]["median"]) / 2**20
+    require(all(s in intro for s in ("Windows", "seven more tabs", "Keep a new tab ready",
+            f"{before:.2f} → {after:.2f} ms", f"{delta:+.2f} MiB", "off by default", "private memory")),
+            "next view speed and memory disclosure")
+    if "× faster" in intro:
+        step_off, step_on = (v["tab_step_ms"] for v in (off, on))
+        x, y = step_off["median"], step_on["median"]
+        require(len(wins) == 6 and step_off["min"] > step_on["max"]
+                and f"Median time per tab fell from {x:.2f} to {y:.2f} ms" in intro
+                and f"**{x / y:.2f}× faster**" in intro, "next view time per tab")
+
+
+def check_wake(report):
+    data = report.get("tab_wake")
+    require(isinstance(data, dict) and data["revision"] == report["machine"]["revision"]
+            and set(data["engines"]) == {"chromium", "webkit"}
+            and (data["pairs"], data["warmup_pairs"], data["updates_per_batch"]) == (6, 1, 6)
+            and data["baseline"] == "workspace (full state)" and data["candidate"] == "workspace",
+            "wake workload")
+    sizes = {8: (1269, 7614, 1864),
+             64: (9161, 54966, 1873),
+             1000: (142937, 857622, 1882),
+             5000: (722937, 4337622, 1891)}
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        hashes = engine["html_sha256"]
+        require(engine["host"] == host and hashes["candidate"] == hashes["baseline"]
+                and hashes["candidate"] == report["scope_edits"]["engines"][name]["html_sha256"]["candidate"]
+                and re.fullmatch(r"[0-9a-f]{64}", hashes["candidate"]), "wake shell identity")
+        for n, (initial, before, after) in sizes.items():
+            require(data["scenarios"][str(n)] == dict(tabs=n, pinned=2, initial_index=0,
+                    wake_indices=[n - 1, 1, n // 2, 2, n - 2, 3]), "selected tab order")
+            case = engine["scenarios"][str(n)]
+            validate_pairs(case, ("batch_ms", "bytes"))
+            for row in case["samples"] + case["warmup"]:
+                require(type(row["batch_ms"]) in (float, int) and 0 < row["batch_ms"] < math.inf,
+                        "wake timing")
+                require(row["initial_bytes"] == initial
+                        and row["bytes"] == (before if row["variant"] == "baseline" else after),
+                        "wake message sizes")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1272,84 +1329,66 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0"):
+    release = tuple(map(int, version.split(".")))
+    if release >= (0, 16, 0):
+        require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
+    if release >= (0, 19, 0):
         require("traversal" in report, "missing history traversals")
-    if version == "0.19.0":
-        restore = check_restore(machine)
-    if version == "0.20.0":
+    if release >= (0, 20, 0):
         require("launch_pair" in report, "missing paired launch measurement")
         launch = check_launch_pair(report)
-    if version == "0.21.0":
-        check_launch_pair(report)
-        history = check_history(report)
-    if version == "0.22.0":
-        check_launch_pair(report)
+    if release >= (0, 22, 0):
         check_navigation_pair(report)
-        jump = check_folder_jump(report)
-    if version == "0.23.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        updates = check_history_push(report)
-    if version == "0.24.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        search = check_folder_search(report)
-    if version == "0.25.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        tab_updates = check_tab_updates(report)
-    if version == "0.26.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        bookmark_scope = check_bookmark_scope(report)
-    if version == "0.34.0":
+    if release >= (0, 28, 0):
+        check_startup_launch(report)
+        check_launch_pair(report, populated=True)
+    if release >= (0, 31, 0):
+        check_recent_filter(report)
+        check_cache_trial(report)
+        check_group_switch(report)
+        check_omnibox_current(report)
+    if release >= (0, 32, 0):
+        check_backup_buffer(report)
+        typing = check_typed_tabs(report)
+    if release >= (0, 33, 0):
+        check_recovery_plan(report)
+        addresses = check_address_updates(report)
+    if release >= (0, 34, 0):
         check_memory_pair(report, idle=True)
         edits = check_scope_edits(report)
         check_tab_batches(report)
         check_request_traces(report)
+    if release >= (0, 35, 0):
+        next_view = check_next_view(report)
+        check_wake(report)
+
+    # Earlier releases also measured a feature specific to that release.
+    if version == "0.19.0":
+        restore = check_restore(machine)
+    if version == "0.21.0":
+        history = check_history(report)
+    if version == "0.22.0":
+        jump = check_folder_jump(report)
+    if version == "0.23.0":
+        updates = check_history_push(report)
+    if version == "0.24.0":
+        search = check_folder_search(report)
+    if version == "0.25.0":
+        tab_updates = check_tab_updates(report)
+    if version == "0.26.0":
+        bookmark_scope = check_bookmark_scope(report)
     if version == "0.27.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
         memory_pair = check_memory_pair(report)
     if version == "0.28.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        check_startup_launch(report)
-        check_launch_pair(report, populated=True)
         check_tab_cycles(report)
         check_folder_order(report)
         check_tab_filter(report)
         tab_moves = check_tab_moves(report)
     if version == "0.29.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        check_startup_launch(report)
-        check_launch_pair(report, populated=True)
         visit_saves = check_visit_saves(report)
         check_star_lookup(report)
     if version == "0.30.0":
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        check_launch_pair(report, populated=True)
-        check_startup_launch(report)
         tab_scope = check_tab_scope(report)
-    if version in ("0.31.0", "0.32.0", "0.33.0", "0.34.0"):
-        check_launch_pair(report)
-        check_navigation_pair(report)
-        check_launch_pair(report, populated=True)
-        check_startup_launch(report)
-        check_recent_filter(report)
-        check_cache_trial(report)
-        check_group_switch(report)
-        check_omnibox_current(report)
-    if version in ("0.32.0", "0.33.0", "0.34.0"):
-        check_backup_buffer(report)
-        typing = check_typed_tabs(report)
-    if version in ("0.33.0", "0.34.0"):
-        check_recovery_plan(report)
-        addresses = check_address_updates(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0", "0.33.0", "0.34.0"):
-        require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
     if memory:
@@ -1459,6 +1498,8 @@ def main():
             check_address_claims(message, addresses)
         if version == "0.34.0":
             check_edit_claim(message, edits)
+        if version == "0.35.0":
+            check_next_claim(message, next_view, report["next_view"]["wins"]["one_to_eight_ms"]["next_view"])
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Selected rows include later changes through 0.34.0. See also [features outside this header](feature-coverage.md).
+Selected rows include later changes through 0.35.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 56 | 47 | 115 | 86 | 16 | 68 | 7 | 53 |
-| macOS | 56 | 38 | 126 | 84 | 16 | 68 | 7 | 53 |
-| Linux | 52 | 39 | 123 | 89 | 17 | 68 | 7 | 53 |
+| Windows | 57 | 47 | 114 | 86 | 16 | 68 | 7 | 53 |
+| macOS | 57 | 38 | 125 | 84 | 16 | 68 | 7 | 53 |
+| Linux | 53 | 39 | 122 | 89 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -479,7 +479,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [413](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L413 "IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW") | Open the folder in a new window | Gap | Gap | Gap | — |
 | [414](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L414 "IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO") | Open the folder privately | Gap | Gap | Gap | — |
 | [415](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L415 "IDC_BOOKMARK_BAR_OPEN_INCOGNITO") | Open one bookmark privately | Gap | Gap | Gap | — |
-| [416](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L416 "IDC_BOOKMARK_BAR_OPEN_ALL_NEW_TAB_GROUP") | Open the folder as a tab group | Gap | Gap | Gap | — |
+| [416](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L416 "IDC_BOOKMARK_BAR_OPEN_ALL_NEW_TAB_GROUP") | Open the folder as a tab group | Mapped | Mapped | Mapped | [Open as a new group][folder35] in the foreground or background. |
 | [417](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L417 "IDC_BOOKMARK_BAR_RENAME_FOLDER") | Rename a bookmark folder | Gap | Gap | Gap | — |
 | [418](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L418 "IDC_BOOKMARK_BAR_EDIT") | Edit a bookmark | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Edit the name, URL or folder from the bookmarks list. |
 | [419](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L419 "IDC_BOOKMARK_BAR_REMOVE") | Remove a bookmark | Partial | Partial | Partial | [List][list] · [Windows][w-star] · [WebKit][k-star] Remove in the bookmarks list. |
@@ -745,3 +745,4 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [qr34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/src/page_qr.rs
 [share34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/bench/share_page.py
 [focus34]: https://github.com/DontCallMeShurley/luma-browser/blob/59b7da801b4e0c23675a8b21fbaeeff541e5f6e3/bench/toolbar_focus.py
+[folder35]: https://github.com/DontCallMeShurley/luma-browser/blob/91b33983ad580a70edebe29c1da602521b3eb6f1/bench/folder_append.py
