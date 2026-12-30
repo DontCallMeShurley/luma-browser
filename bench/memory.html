@@ -31,6 +31,8 @@ pages.onmessage = ({data}) => {
 async function checkpoint(stage) {
   pages.postMessage(stage);
   await post("verify/" + stage);
+  // In both switch arms the active reply waits for all seven background reports.
+  if (switchTest && stage === "eight") document.title = "Measure eight";
   await post("hold/" + stage);
 }
 
@@ -77,7 +79,7 @@ addEventListener("load", async () => {
     }
     return;
   }
-  document.title = "Measure eight";
+  if (!switchTest) document.title = "Measure eight";
   await checkpoint("eight");
   if (!chromeTest) document.title = switchTest ? "Switch pages" : "Unload seven";
   await post("hold/after");

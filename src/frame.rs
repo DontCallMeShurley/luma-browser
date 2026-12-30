@@ -118,6 +118,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_TIMER if wp.0 == 44 => post(Event::Timeout),
         WM_TIMER if wp.0 == 45 => crate::vault::expire(hwnd),
         WM_TIMER if wp.0 == BlankController::TIMER => post(Event::ExpireBlank),
+        WM_TIMER if wp.0 == idle::TIMER => post(Event::IdleSweep),
         WM_NCHITTEST => {
             let def = DefWindowProcW(hwnd, msg, wp, lp);
             if def.0 == HTCLIENT as isize

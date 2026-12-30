@@ -40,6 +40,18 @@ class SwitchTest(unittest.TestCase):
         self.assertIn(b'"switchTest": true', Sequence("luma", switch_test=True).page("/"))
         self.assertIn(b'"switchTest": false', Sequence("chrome").page("/"))
 
+    def test_idle_requires_an_exclusive_luma_switch_test(self):
+        self.assertEqual(memory.luma_flags("luma", False, switch_test=True), ["--benchmark-memory"])
+        self.assertEqual(memory.luma_flags("luma", False, switch_test=True, idle=True),
+                         ["--benchmark-memory", "--benchmark-memory-idle"])
+        with patch.object(memory, "isolated_profile") as profile:
+            for browser, options in [("chrome", dict(switch_test=True)), ("luma", {}),
+                                     ("luma", dict(switch_test=True, reduce_background=True)),
+                                     ("luma", dict(switch_test=True, typing="warm"))]:
+                with self.subTest(browser=browser, options=options), self.assertRaisesRegex(ValueError, "Idle"):
+                    memory.run(browser, Path("synthetic.exe"), idle=True, **options)
+            profile.assert_not_called()
+
     def test_compare_alternates_and_excludes_warmup(self):
         modes = []
 
@@ -59,6 +71,30 @@ class SwitchTest(unittest.TestCase):
         self.assertEqual(data["summary"]["reduced"]["return_ms"]["max"], 5)
         self.assertEqual(data["summary"]["normal"]["private_bytes"]["median"], 3)
         self.assertEqual(data["summary"]["reduced"]["working_set_bytes"]["median"], 8)
+        self.assertNotIn("wake_ms", data["summary"]["normal"])
+        self.assertNotIn("wake_ms", data["samples"][0])
+
+    def test_idle_alternates_and_measures_only_outward_switches_for_wake(self):
+        modes = []
+        binary = Path(__file__)
+
+        def sample(browser, exe, *, idle, switch_test):
+            self.assertEqual((browser, exe, switch_test), ("luma", binary, True))
+            modes.append(idle)
+            base = 99 if len(modes) <= 2 else (11 if idle else 7)
+            switches = [ms for i in range(7) for ms in (base + i, 1)]
+            return dict(switch_ms=switches, **{stage: dict(private_bytes=[2], working_set_bytes=[3])
+                                               for stage in ("one", "eight", "after")})
+
+        with patch.object(memory_pair, "run", sample), patch("builtins.print"):
+            data = memory_pair.compare(binary, 2, idle=True)
+        self.assertEqual(modes, [True, False, False, True, True, False])
+        self.assertEqual(set(data["summary"]), {"normal", "paused"})
+        self.assertEqual([s["wake_ms"] for s in data["warmup"]], [102, 102])
+        self.assertEqual([s["wake_ms"] for s in data["samples"]], [10, 14, 14, 10])
+        self.assertEqual(data["summary"]["paused"]["wake_ms"], dict(median=14, min=14, max=14))
+        self.assertEqual(data["summary"]["normal"]["wake_ms"]["median"], 10)
+        self.assertEqual(data["summary"]["paused"]["return_ms"]["median"], 6)
 
 
 class SnapshotTest(unittest.TestCase):
@@ -135,13 +171,17 @@ class MemoryTest(unittest.TestCase):
     def stage(self, stage, others):
         seq = self.seq
         active = 0 if stage == "one" else 7
-        gate = seq.receive("hold/" + stage, layout(active))
-        self.assertFalse(gate.is_set())
         if stage != "after":
-            seq.receive("verify/" + stage, layout(active))
+            verification = seq.receive("verify/" + stage, layout(active))
             for i in range(others):
                 self.assertFalse(seq.complete(stage))
-                seq.receive("verify/" + stage, layout(i, False))
+                self.assertIsNone(seq.receive("verify/" + stage, layout(i, False)))
+            if seq.switch_test and stage == "eight":
+                self.assertTrue(verification.is_set())
+            else:
+                self.assertIsNone(verification)
+        gate = seq.receive("hold/" + stage, layout(active))
+        self.assertFalse(gate.is_set())
         self.assertTrue(seq.complete(stage))
         gate.set()
         if stage == "one":
@@ -152,6 +192,31 @@ class MemoryTest(unittest.TestCase):
         self.stage("one", 0)
         for i in range(1, 8):
             self.load(i)
+
+    def test_active_verification_waits_for_each_valid_background_report(self):
+        self.seq = seq = Sequence("luma", switch_test=True)
+        self.load_tabs()
+        gate = seq.receive("verify/eight", layout(7))
+        for i in range(6):
+            self.assertIsNone(seq.receive("verify/eight", layout(i, False)))
+        with self.assertRaisesRegex(RuntimeError, "visible"):
+            seq.receive("verify/eight", layout(6))
+        with self.assertRaisesRegex(RuntimeError, "Hold before"):
+            seq.receive("hold/eight", layout(7))
+        self.assertFalse(gate.is_set())
+        self.assertIsNone(seq.receive("verify/eight", layout(6, False)))
+        self.assertTrue(gate.is_set())
+        self.assertFalse(seq.complete("eight"))
+        self.assertFalse(seq.receive("hold/eight", layout(7)).is_set())
+        self.assertTrue(seq.complete("eight"))
+
+    def test_active_verification_last_replies_immediately(self):
+        self.seq = seq = Sequence("luma", switch_test=True)
+        self.load_tabs()
+        for i in range(7):
+            self.assertIsNone(seq.receive("verify/eight", layout(i, False)))
+        self.assertTrue(seq.receive("verify/eight", layout(7)).is_set())
+        self.assertFalse(seq.release["eight"].is_set())
 
     def test_timer_starts_between_wait_and_reply(self):
         self.load(0)

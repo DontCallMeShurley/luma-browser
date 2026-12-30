@@ -484,6 +484,15 @@ function memorySetting() {
     esc(tr("WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.")) +
     '</p></div>';
 }
+let idleControl = false;
+function idleSetting() {
+  if (!isWindows || !idleControl) return "";
+  return '<div id="idleSetting" data-setting="pauseIdleTabs">' +
+    optionSwitch("pauseIdleTabs", tr("Pause inactive tabs"), db.pause_idle_tabs === true) +
+    '<p class="note" id="idleNote">' +
+    esc(tr("Pause timers and updates on eligible unpinned tabs after 5 minutes. Select to resume. This turns off Reduce background memory.")) +
+    '</p></div>';
+}
 function prepareSetting() {
   if (!isWindows) return "";
   return '<div id="prepareSetting" data-setting="prepareNewTabs">' +
@@ -494,7 +503,12 @@ function prepareSetting() {
 }
 document.addEventListener("change", (e) => {
   const key = e.target.dataset.switch;
-  if (key === "prepareNewTabs") {
+  if (key === "pauseIdleTabs") {
+    if (!isWindows || !idleControl) return;
+    const enabled = e.target.checked;
+    e.target.checked = db.pause_idle_tabs === true;
+    send(key, {enabled});
+  } else if (key === "prepareNewTabs") {
     if (isWindows) send(key, { enabled: e.target.checked });
   } else if (key) send(key);
 });
@@ -3071,6 +3085,7 @@ function prefs() {
       group("toggleBar", optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar)) +
       group("togglePins", optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false)) +
       memorySetting() +
+      idleSetting() +
       prepareSetting() +
       (isWindows ? group("toggleSave", optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
         `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p>`) : "") +
@@ -3081,6 +3096,7 @@ function prefs() {
     { width: 341 },
   );
   $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
+  $("#idleSetting input")?.setAttribute("aria-describedby", "idleNote");
   $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
@@ -4775,6 +4791,10 @@ function receive(m) {
     memoryControl = m.available === true;
     if (panel === "settings") prefs();
   }
+  if (m.kind === "idleControl" && isWindows && idleControl !== (m.available === true)) {
+    idleControl = m.available === true;
+    if (panel === "settings") prefs();
+  }
   if (m.kind === "bookmarkPreview" || m.kind === "bookmarkTransfer") receiveBookmarkFile(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
@@ -4898,6 +4918,7 @@ function receive(m) {
     for (const [k, v] of Object.entries({
       toggleSave: db.save_passwords,
       toggleMemory: db.reduce_background_memory === true,
+      pauseIdleTabs: db.pause_idle_tabs === true,
       prepareNewTabs: db.prepare_new_tabs === true,
       togglePins: db.show_pins,
       toggleBar: db.show_bar,

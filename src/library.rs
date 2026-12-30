@@ -78,6 +78,12 @@ pub struct Library {
     pub save_passwords: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub reduce_background_memory: bool,
+    #[serde(
+        default,
+        deserialize_with = "optional_setting",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub pause_idle_tabs: bool,
     #[serde(default, deserialize_with = "optional_setting")]
     pub prepare_new_tabs: bool,
     pub startup: crate::session::Startup,
@@ -113,6 +119,7 @@ impl Default for Library {
             home_url: String::new(),
             save_passwords: false,
             reduce_background_memory: false,
+            pause_idle_tabs: false,
             prepare_new_tabs: false,
             startup: crate::session::Startup::default(),
             startup_pages: vec![],
@@ -168,6 +175,9 @@ impl Library {
             pins: profile.pins,
             reading: profile.reading,
             site_search: profile.site_search,
+            // Keep the existing live-page policy if a hand-edited profile has both.
+            pause_idle_tabs: profile.settings.pause_idle_tabs
+                && !profile.settings.reduce_background_memory,
             ..profile.settings
         })
     }
@@ -678,6 +688,32 @@ mod tests {
             assert_eq!(db.history[0].title, "Keep");
             assert!(!db.reduce_background_memory);
         }
+    }
+
+    #[test]
+    fn idle_pause_needs_an_explicit_boolean_and_preserves_old_profiles() {
+        use serde_json::json;
+        let mut data = json!({"history":[{"title":"Keep"}],"stars":[],"pins":[]});
+        let old = Library::from_profile(&data.to_string()).unwrap();
+        assert!(!old.pause_idle_tabs);
+        assert!(json!(old).get("pause_idle_tabs").is_none());
+        for value in [
+            json!("true"),
+            json!(1),
+            json!(null),
+            json!(false),
+            json!(true),
+        ] {
+            data["pause_idle_tabs"] = value;
+            let db = Library::from_profile(&data.to_string()).unwrap();
+            assert_eq!(db.pause_idle_tabs, data["pause_idle_tabs"] == true);
+            assert_eq!(db.history[0].title, "Keep");
+            assert!(!db.reduce_background_memory && !db.prepare_new_tabs);
+        }
+        data["reduce_background_memory"] = json!(true);
+        data["pause_idle_tabs"] = json!(true);
+        let conflicting = Library::from_profile(&data.to_string()).unwrap();
+        assert!(conflicting.reduce_background_memory && !conflicting.pause_idle_tabs);
     }
 
     #[test]

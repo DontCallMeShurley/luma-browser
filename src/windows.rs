@@ -3,6 +3,7 @@ mod browser;
 mod engine;
 mod find;
 mod frame;
+mod idle;
 mod startup;
 mod vault;
 use browser::Browser;
@@ -30,6 +31,9 @@ enum Event {
     Quit,
     Timeout,
     ExpireBlank,
+    IdleSweep,
+    IdleWakeFailed,
+    IdleResult(u64, u64, bool),
     Captured(bool),
     FindReady(u64, bool, bool),
     PageHistory(page_history::Query, Vec<page_history::Entry>),

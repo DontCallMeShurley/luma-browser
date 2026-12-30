@@ -69,6 +69,7 @@ class Sequence:
         self.loaded = []
         self.open_ticks = []
         self.verified = {stage: {} for stage in ("one", "eight", "finish")}
+        self.eight_verified = Event()
         self.held = set()
         self.release = {stage: Event() for stage in STAGES}
         self.ids = []
@@ -122,9 +123,16 @@ class Sequence:
             require(i not in group and not self.release[stage].is_set(), "Duplicate tab report")
             require((i == active) == (visible == "visible"), f"Tab {i} was {visible} at {stage}")
             group[i] = visible
+            if self.switch_test and stage == "eight":
+                if len(group) == 8:
+                    self.eight_verified.set()
+                if i == active:
+                    return self.eight_verified
         else:
             require(action == "hold" and i == active and visible == "visible", "Wrong active page")
             require(len(self.held) < len(STAGES) and STAGES[len(self.held)] == stage, "Checkpoint order")
+            if self.switch_test and stage == "eight":
+                require(self.eight_verified.is_set(), "Hold before all eight tabs verified")
             self.held.add(stage)
             return self.release[stage]
 
@@ -296,7 +304,9 @@ def measure(seq, root, folder, children, *, typing=None):
     return result
 
 
-def luma_flags(browser, reduce_background, *, typing=None, switch_test=False):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False):
+    if idle and (browser != "luma" or not switch_test or reduce_background or typing is not None):
+        raise ValueError("Idle pause requires the Luma switch test without memory reduction or typing")
     if typing is not None:
         if (browser != "luma" or not isinstance(typing, str) or typing not in TYPING_FLAGS or
                 reduce_background or switch_test):
@@ -309,6 +319,8 @@ def luma_flags(browser, reduce_background, *, typing=None, switch_test=False):
     flags = ["--benchmark-memory"]
     if reduce_background:
         flags.append("--benchmark-memory-low")
+    if idle:
+        flags.append("--benchmark-memory-idle")
     return flags
 
 
@@ -353,8 +365,8 @@ def typed_tab_times(profile, ids, mode):
                 typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None):
-    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test)
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False):
+    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle)
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser, switch_test)
@@ -385,6 +397,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
                     require(not seq.luma, "Luma did not exit after reload")
                     result["shutdown"] = "runner"
             finally:
+                seq.eight_verified.set()
                 for gate in seq.release.values():
                     gate.set()
                 if process.poll() is None:

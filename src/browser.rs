@@ -212,6 +212,24 @@ mod tab_tests {
     }
 
     #[test]
+    fn only_settled_background_rows_are_candidates_for_native_idle_checks() {
+        let mut tab = Tab::opening(3, Some("https://example.org/".into())).unwrap();
+        assert!(tab.idle_candidate(1));
+        assert!(!tab.idle_candidate(3));
+        tab.busy = true;
+        assert!(!tab.idle_candidate(1));
+        tab.busy = false;
+        tab.pinned = true;
+        assert!(!tab.idle_candidate(1));
+        tab.pinned = false;
+        tab.home = true;
+        assert!(!tab.idle_candidate(1));
+        tab.home = false;
+        tab.url.clear();
+        assert!(!tab.idle_candidate(1));
+    }
+
+    #[test]
     fn only_a_failed_mute_restore_changes_the_row() {
         let mut tab = super::Tab::new(1);
         assert!(!tab.restore_mute(|| panic!("Unexpected native mute request")));
@@ -287,6 +305,9 @@ impl Tab {
     }
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
+    }
+    fn idle_candidate(&self, active: u64) -> bool {
+        self.id != active && !self.pinned && !self.home && !self.busy && !self.url.is_empty()
     }
     /// Returns whether the row sent when the tab woke needs a correction.
     fn restore_mute(&mut self, apply: impl FnOnce() -> bool) -> bool {
@@ -378,6 +399,8 @@ pub struct Browser {
     test_origin: Option<String>,
     benchmark_url: Option<String>,
     memory_test: bool,
+    idle_checks_left: u8,
+    idle_timer: bool,
     typing: Option<bool>,
     paste: bool,
     prepared: Vec<bool>,
@@ -429,6 +452,8 @@ impl Browser {
                     .then(crate::visit_check::Visits::default)
             },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
+            idle_checks_left: 0,
+            idle_timer: false,
             typing,
             paste: typing.is_some()
                 && std::env::args_os()
@@ -460,6 +485,10 @@ impl Browser {
         }
         if app.memory_test && std::env::args_os().any(|a| a == "--benchmark-memory-low") {
             app.db.reduce_background_memory = true;
+        }
+        if app.memory_test && std::env::args_os().any(|a| a == "--benchmark-memory-idle") {
+            app.db.pause_idle_tabs = true;
+            app.idle_checks_left = 7;
         }
         if let Some(enabled) = app.typing {
             app.db.prepare_new_tabs = enabled;
@@ -668,6 +697,45 @@ impl Browser {
             reopen: !self.closed.is_empty(),
         });
     }
+    unsafe fn set_idle_timer(&mut self, enabled: bool) -> bool {
+        if self.idle_timer == enabled {
+            return true;
+        }
+        if enabled {
+            if !self.ui.as_ref().is_some_and(View::supports_idle_control)
+                || SetTimer(Some(self.frame.hwnd), idle::TIMER, idle::INTERVAL_MS, None) == 0
+            {
+                return false;
+            }
+        } else {
+            let _ = KillTimer(Some(self.frame.hwnd), idle::TIMER);
+        }
+        self.idle_timer = enabled;
+        self.refresh_idle();
+        true
+    }
+    unsafe fn refresh_idle(&self) {
+        for tab in &self.tabs {
+            if let Some(view) = &tab.view {
+                view.track_idle(self.idle_timer && tab.idle_candidate(self.active));
+            }
+        }
+    }
+    unsafe fn sweep_idle(&self, immediate: bool) -> usize {
+        // A timer message can already be queued when the setting is disabled.
+        if !self.idle_timer || !self.ready || !self.db.pause_idle_tabs {
+            return 0;
+        }
+        let mut started = 0;
+        for tab in &self.tabs {
+            if tab.idle_candidate(self.active) {
+                if let Some(view) = &tab.view {
+                    started += usize::from(view.try_pause(tab.id, &tab.url, immediate));
+                }
+            }
+        }
+        started
+    }
     unsafe fn resize(&self) {
         let (bar, web) = self.frame.layout(
             self.active().home,
@@ -687,6 +755,9 @@ impl Browser {
                 // Keep the live page, form state, scripts and network connections.
                 v.set_memory_target(self.db.reduce_background_memory && !visible);
                 v.set_visible(visible);
+                if self.idle_timer {
+                    v.track_idle(tab.idle_candidate(self.active));
+                }
             }
         }
     }
@@ -890,9 +961,17 @@ impl Browser {
                 return Err("Incorrect memory test tab state".into());
             }
             if let Some(view) = &tab.view {
-                let low = self.db.reduce_background_memory && i != selected;
+                // WebView2 automatically lowers the target while suspended.
+                let low = (self.db.reduce_background_memory
+                    || (self.db.pause_idle_tabs && stage == "eight"))
+                    && i != selected;
                 if unsafe { view.memory_target() } != Some(low) {
                     return Err("Unexpected memory target for the test tab".into());
+                }
+                if self.db.pause_idle_tabs
+                    && unsafe { view.is_paused() } != Some(stage == "eight" && i != selected)
+                {
+                    return Err("Unexpected idle state for the test tab".into());
                 }
             }
         }
@@ -954,6 +1033,13 @@ impl Browser {
                 self.send_locale();
                 if self.ui.as_ref().is_some_and(View::supports_memory_control) {
                     self.tell(json!({"kind":"memoryControl","available":true}));
+                }
+                if self.ui.as_ref().is_some_and(View::supports_idle_control) {
+                    self.tell(json!({"kind":"idleControl","available":true}));
+                    if self.db.pause_idle_tabs && !self.set_idle_timer(true) {
+                        self.db.pause_idle_tabs = false;
+                        self.notify("WebView2 does not support this setting");
+                    }
                 }
                 self.resize();
                 if let Some(message) = self.profile_notice.take() {
@@ -1053,13 +1139,33 @@ impl Browser {
                 {
                     return Err("Invalid memory test switch sequence".into());
                 }
+                if self.db.pause_idle_tabs
+                    && self
+                        .tabs
+                        .iter()
+                        .any(|t| t.view.as_ref().and_then(|v| v.is_paused()) != Some(false))
+                {
+                    return Err("A selected tab was still paused".into());
+                }
                 fs::write(
                     self.dir.join("benchmark-switches.json"),
                     serde_json::to_vec(&times)?,
                 )?;
             }
             "benchmarkMemory" if self.memory_test && self.ready => {
-                return self.memory_checkpoint(m["stage"].as_str().unwrap_or(""));
+                let stage = m["stage"].as_str().unwrap_or("");
+                if stage == "eight" && self.idle_checks_left > 0 {
+                    // All pages have reported their visibility and layout. Skip only
+                    // the five-minute delay and wait for every engine callback.
+                    if !self.idle_timer || self.tabs.len() != 8 || self.active != self.tabs[7].id {
+                        return Err("Idle measurement is unavailable".into());
+                    }
+                    if self.sweep_idle(true) != 7 {
+                        return Err("Could not start all seven idle checks".into());
+                    }
+                } else {
+                    return self.memory_checkpoint(stage);
+                }
             }
             "visitReady" if self.testing && self.ready => {
                 if let (Some(visits), Some(base)) = (&mut self.visits, &self.benchmark_url) {
@@ -1091,6 +1197,7 @@ impl Browser {
                 self.active = self.seq;
                 self.closed.clear();
                 self.db = profile::open(&self.dir)?.library.into();
+                self.set_idle_timer(self.db.pause_idle_tabs);
                 self.library();
                 self.prepare_startup();
                 self.startup();
@@ -1098,6 +1205,19 @@ impl Browser {
             "testPreparation" if self.testing => {
                 self.tell(json!({"kind":"preparation","pending":self.blank.is_some(),
                     "view":self.active().view.is_some(),"busy":self.active().busy}));
+            }
+            "testIdleSweep" if self.testing && self.ready && self.benchmark_url.is_none() => {
+                self.sweep_idle(true);
+            }
+            "testIdleState" if self.testing && self.ready && self.benchmark_url.is_none() => {
+                let mut tabs = Vec::new();
+                for tab in &self.tabs {
+                    if let Some(view) = &tab.view {
+                        let paused = view.is_paused().ok_or("Could not query idle state")?;
+                        tabs.push(json!({"id":tab.id,"paused":paused}));
+                    }
+                }
+                self.tell(json!({"kind":"idleState","tabs":tabs}));
             }
             "testMemoryTargets" if self.testing => {
                 let targets: Vec<_> = self
@@ -1387,12 +1507,18 @@ impl Browser {
             }
             "pinMarked" => {
                 if tab_order::pin_marked(&mut self.tabs, &m, |t| &mut t.pinned) {
+                    if self.idle_timer {
+                        self.refresh_idle();
+                    }
                     self.sync();
                 }
             }
             "togglePinned" => {
                 if let Some(j) = self.index(id) {
                     tab_order::toggle(&mut self.tabs, j, |t| &mut t.pinned);
+                    if self.idle_timer {
+                        self.refresh_idle();
+                    }
                     self.sync();
                 }
             }
@@ -1780,9 +1906,28 @@ impl Browser {
                 self.save()
             }
             "toggleMemory" if self.ui.as_ref().is_some_and(View::supports_memory_control) => {
+                if self.db.pause_idle_tabs {
+                    self.set_idle_timer(false);
+                    self.db.pause_idle_tabs = false;
+                }
                 self.db.reduce_background_memory = !self.db.reduce_background_memory;
                 self.resize();
                 self.save();
+            }
+            "pauseIdleTabs" if self.ready => {
+                if let Some(enabled) = m["enabled"].as_bool() {
+                    if !self.set_idle_timer(enabled) {
+                        self.notify("WebView2 does not support this setting");
+                        self.library();
+                    } else if self.db.pause_idle_tabs != enabled {
+                        self.db.pause_idle_tabs = enabled;
+                        if enabled && self.db.reduce_background_memory {
+                            self.db.reduce_background_memory = false;
+                            self.resize();
+                        }
+                        self.save();
+                    }
+                }
             }
             "toggleBar" | "togglePins" | "toggleSave" => {
                 if name == "toggleBar" {
@@ -1859,6 +2004,34 @@ impl Browser {
             Event::ExpireBlank => {
                 if self.blank.as_ref().is_some_and(BlankController::expired) {
                     self.blank = None;
+                }
+            }
+            Event::IdleSweep => {
+                self.sweep_idle(false);
+            }
+            Event::IdleWakeFailed => {
+                self.notify("Could not resume a paused tab. Select it to try again.")
+            }
+            Event::IdleResult(id, nav, success) => {
+                if let Some(tab) = self.tabs.iter().find(|t| t.id == id) {
+                    if let Some(view) = &tab.view {
+                        let eligible = self.idle_timer && tab.idle_candidate(self.active);
+                        view.pause_result(nav, success, eligible, &tab.url);
+                        if success && self.db.reduce_background_memory {
+                            // Resume resets the memory target even if the user just
+                            // switched from pausing to the live-page policy.
+                            view.set_memory_target(tab.id != self.active);
+                        }
+                        if self.idle_checks_left > 0 {
+                            if !success || !eligible || view.is_paused() != Some(true) {
+                                return Err("Could not pause a test tab".into());
+                            }
+                            self.idle_checks_left -= 1;
+                            if self.idle_checks_left == 0 {
+                                return self.memory_checkpoint("eight");
+                            }
+                        }
+                    }
                 }
             }
             Event::PageHistory(query, entries) => self.history_ready(query, entries),
@@ -1982,6 +2155,11 @@ impl Browser {
                     let action = t.apply_page_event(&e, valid_page, self.ready);
                     if action == PageAction::Ignore {
                         return Ok(true);
+                    }
+                    if self.idle_timer {
+                        if let Some(view) = &t.view {
+                            view.track_idle(t.idle_candidate(self.active));
+                        }
                     }
                     if action == PageAction::Defer {
                         // The first shell state needs the current title and busy flag.

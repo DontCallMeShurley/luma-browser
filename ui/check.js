@@ -1,5 +1,5 @@
 // Loaded only by native --self-test, before the shell announces readiness.
-let frameValid = false, memoryTargets = null, blankStatus = null;
+let frameValid = false, memoryTargets = null, blankStatus = null, idleState = null;
 let captured = false,
   regionOK = false;
 let saveState = null,
@@ -22,6 +22,7 @@ function receiveCheck(m) {
     movedRow = m;
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "memoryTargets") memoryTargets = m.targets;
+  if (m.kind === "idleState") idleState = m.tabs;
   if (m.kind === "preparation") blankStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
@@ -525,6 +526,58 @@ async function checkPreparation(wait) {
   type("");
   hide();
 }
+async function checkIdlePause(wait, previous, draft, targets) {
+  const field = () => $('#panel input[data-switch="pauseIdleTabs"]');
+  const snapshot = async (label, id = 0) => {
+    idleState = null;
+    await wait(label, () => {
+      if (idleState?.length === 2 && idleState.every(row => row.paused === (row.id === id)) &&
+          idleState.some(row => row.id === previous) && idleState.some(row => row.id === draft)) return true;
+      send("testIdleState");
+      return false;
+    });
+  };
+  const select = async () => {
+    send("select", {id:draft});
+    await wait("resume without losing the unsent form", () => state.active === draft &&
+      current().title === "Draft retained" && !current().busy && !current().sleeping);
+  };
+  const background = async () => {
+    send("select", {id:previous});
+    await wait("hide draft before pausing", () => state.active === previous && !current().busy &&
+      state.tabs.some(t => t.id === draft && !t.sleeping && !t.busy && t.title === "Draft hidden"));
+  };
+  await background();
+  send("testIdleSweep");
+  await snapshot("idle tabs stay awake by default");
+  action("settings");
+  if (!field()?.matches(":enabled") || field().checked || !$("#idleNote").textContent)
+    throw Error("Missing idle pause control");
+  field().click();
+  await wait("opt into idle tab pausing", () => db.pause_idle_tabs && field()?.checked);
+  hide();
+  await snapshot("enabling pause leaves recent tabs awake");
+  send("testIdleSweep");
+  await snapshot("only the hidden page pauses", draft);
+  await select();
+  await snapshot("selection resumes the page");
+  await background();
+  send("testIdleSweep");
+  await snapshot("the same page can pause again", draft);
+  send("toggleMemory");
+  await wait("switch to live background memory reduction", () => db.reduce_background_memory && !db.pause_idle_tabs);
+  await snapshot("switching to live memory reduction wakes paused tabs");
+  await targets("use the live memory target", true);
+  send("pauseIdleTabs", {enabled:true});
+  await wait("switch back to idle pausing", () => !db.reduce_background_memory && db.pause_idle_tabs);
+  await targets("reset memory before pausing", false);
+  send("testIdleSweep");
+  await snapshot("pause again after swapping modes", draft);
+  send("pauseIdleTabs", {enabled:false});
+  await wait("turn off idle pause", () => !db.pause_idle_tabs);
+  await snapshot("turning off idle pause wakes hidden tabs");
+  await select();
+}
 async function checkLiveDraft(wait, url) {
   const previous = state.active;
   const targets = async (label, low) => {
@@ -556,6 +609,7 @@ async function checkLiveDraft(wait, url) {
   send("toggleMemory");
   await wait("disable background memory reduction", () => !db.reduce_background_memory);
   await targets("clear background memory targets", false);
+  if (isWindows) await checkIdlePause(wait, previous, draft, targets);
   send("close", { id: draft });
   await wait("close draft and return to original tab", () => state.active === previous &&
     !state.tabs.some(t => t.id === draft));

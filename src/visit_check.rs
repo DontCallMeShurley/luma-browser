@@ -24,6 +24,7 @@ fn launch_options(
     let mut traversal = false;
     let mut memory = false;
     let mut low = false;
+    let mut idle = false;
     let mut typing = None;
     let mut port = false;
     let mut count = 0;
@@ -37,6 +38,13 @@ fn launch_options(
             memory = true;
         } else if arg == "--benchmark-memory-low" {
             low = true;
+        } else if arg == "--benchmark-memory-idle" {
+            idle = true;
+        } else if arg
+            .as_encoded_bytes()
+            .starts_with(b"--benchmark-memory-idle=")
+        {
+            return Err("Idle memory mode takes no argument");
         } else if arg == "--benchmark-typing" || arg == "--benchmark-paste" {
             typing = Some(false);
         } else if arg == "--benchmark-typing-warm" || arg == "--benchmark-paste-warm" {
@@ -68,6 +76,9 @@ fn launch_options(
     }
     if low && !(test && port && memory && count == 4) {
         return Err("Low memory measurement requires an isolated memory test");
+    }
+    if idle && !(test && port && memory && count == 4) {
+        return Err("Idle memory measurement requires an isolated memory test");
     }
     if typing.is_some() && !(test && port && memory && count == 4) {
         return Err("Typing measurement requires an isolated memory test");
@@ -190,8 +201,26 @@ mod tests {
         assert!(launch(&["--benchmark-memory-low=on"]).is_err());
     }
 
+    #[cfg(any(windows, unix))]
     #[test]
-    fn typing_requires_exactly_one_mode_and_an_isolated_memory_test() {
+    fn idle_rejects_an_argument_even_if_it_is_not_utf8() {
+        let mut invalid = OsString::from("--benchmark-memory-idle=");
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt;
+            invalid.push(OsString::from_wide(&[0xd800]));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            invalid.push(OsString::from_vec(vec![0xff]));
+        }
+        assert!(invalid.to_str().is_none());
+        assert!(self_test(std::iter::once(invalid)).is_err());
+    }
+
+    #[test]
+    fn typing_and_idle_require_exactly_one_mode_and_an_isolated_memory_test() {
         let launch = |args: &[&str]| launch_options(args.iter().copied().map(OsString::from));
         let test = "--self-test";
         let port = "--benchmark-port=45678";
@@ -201,24 +230,22 @@ mod tests {
         assert_eq!(launch(&[]), Ok((false, None)));
         assert_eq!(launch(&[test, port, memory]), Ok((true, None)));
         for (mode, expected) in [
-            (cold, false),
-            (warm, true),
-            ("--benchmark-paste", false),
-            ("--benchmark-paste-warm", true),
+            (cold, Some(false)),
+            (warm, Some(true)),
+            ("--benchmark-paste", Some(false)),
+            ("--benchmark-paste-warm", Some(true)),
+            ("--benchmark-memory-idle", None),
         ] {
-            assert_eq!(
-                launch(&[test, port, memory, mode]),
-                Ok((true, Some(expected)))
-            );
-            assert_eq!(
-                launch(&[mode, memory, test, port]),
-                Ok((true, Some(expected)))
-            );
+            assert_eq!(launch(&[test, port, memory, mode]), Ok((true, expected)));
+            for valid in [port, "--benchmark-port=1024", "--benchmark-port=65535"] {
+                assert_eq!(launch(&[mode, memory, test, valid]), Ok((true, expected)));
+            }
             for args in [
                 vec![mode],
                 vec![port, memory, mode],
                 vec![test, port, mode],
                 vec![test, memory, mode],
+                vec![test, memory, mode, "--benchmark-port="],
                 vec![test, memory, mode, "--benchmark-port=1023"],
                 vec![test, memory, mode, "--benchmark-port=65536"],
                 vec![test, memory, mode, "--benchmark-port=invalid"],
@@ -235,6 +262,7 @@ mod tests {
                 "--benchmark-paste",
                 "--benchmark-paste-warm",
                 "--benchmark-memory-low",
+                "--benchmark-memory-idle",
                 "--benchmark-traversal",
                 "--benchmark-visits",
                 "--benchmark-slot=0123456789abcdef",

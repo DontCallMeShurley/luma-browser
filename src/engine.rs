@@ -218,6 +218,7 @@ unsafe fn fallback_shell(
 pub struct View {
     shell: Option<Rc<Cell<ShellPhase>>>,
     visibility: Applied<bool>,
+    idle: Cell<idle::Tracker>,
     reduced_memory: Applied<bool>,
     bounds: Applied<RECT>,
     navigation: Rc<Cell<Navigation>>,
@@ -716,6 +717,7 @@ impl View {
             ctl,
             navigation,
             visibility: Applied::default(),
+            idle: Cell::default(),
             // WebView2 starts each controller at the normal target. Leave it
             // alone until the user opts into reduced memory for a hidden tab.
             reduced_memory: Applied(Cell::new(Some(false))),
@@ -772,6 +774,108 @@ impl View {
     pub unsafe fn set_visible(&self, visible: bool) {
         self.visibility
             .update(visible, || self.ctl.SetIsVisible(visible).is_ok());
+    }
+    pub fn supports_idle_control(&self) -> bool {
+        self.web.cast::<ICoreWebView2_3>().is_ok() && self.web.cast::<ICoreWebView2_8>().is_ok()
+    }
+    pub unsafe fn is_paused(&self) -> Option<bool> {
+        let mut paused = BOOL(0);
+        self.web
+            .cast::<ICoreWebView2_3>()
+            .ok()?
+            .IsSuspended(&mut paused)
+            .ok()?;
+        Some(paused.as_bool())
+    }
+    unsafe fn resume_idle(&self) {
+        if let Ok(web) = self.web.cast::<ICoreWebView2_3>() {
+            // Retry once even after an error. A visibility change can already
+            // have resumed the document by the time this call returns.
+            for _ in 0..2 {
+                let _ = web.Resume();
+                if self.is_paused() == Some(false) {
+                    return;
+                }
+            }
+        }
+        let mut idle = self.idle.get();
+        idle.wake_failed();
+        self.idle.set(idle);
+        sender(&self.navigation)(Event::IdleWakeFailed);
+    }
+    pub unsafe fn track_idle(&self, background: bool) {
+        let hidden = background && self.visibility.0.get() == Some(false);
+        let mut idle = self.idle.get();
+        let resume = idle.track(hidden, std::time::Instant::now());
+        self.idle.set(idle);
+        if resume {
+            self.resume_idle();
+        }
+    }
+    // Unlike read_bit, a failed COM read must never mean "silent" or "hidden".
+    unsafe fn idle_document(&self, url: &str) -> Option<u64> {
+        let Navigation::Succeeded(nav) = self.navigation.get() else {
+            return None;
+        };
+        if self.shell.is_some()
+            || self.visibility.0.get() != Some(false)
+            || safe_url(url).is_none()
+            || read_str(|s| self.web.Source(s)) != url
+        {
+            return None;
+        }
+        let mut audio = BOOL(1);
+        self.web
+            .cast::<ICoreWebView2_8>()
+            .ok()?
+            .IsDocumentPlayingAudio(&mut audio)
+            .ok()?;
+        let mut visible = BOOL(1);
+        self.ctl.IsVisible(&mut visible).ok()?;
+        (!audio.as_bool()
+            && !visible.as_bool()
+            && self.navigation.get() == Navigation::Succeeded(nav))
+        .then_some(nav)
+    }
+    pub unsafe fn try_pause(&self, id: u64, url: &str, immediate: bool) -> bool {
+        let mut idle = self.idle.get();
+        if !idle.due(std::time::Instant::now(), immediate) || self.is_paused() != Some(false) {
+            return false;
+        }
+        let Ok(web) = self.web.cast::<ICoreWebView2_3>() else {
+            return false;
+        };
+        let Some(nav) = self.idle_document(url) else {
+            return false;
+        };
+        let send = sender(&self.navigation);
+        let done = TrySuspendCompletedHandler::create(Box::new(move |status, paused| {
+            send(Event::IdleResult(id, nav, status.is_ok() && paused));
+            Ok(())
+        }));
+        idle.begin();
+        self.idle.set(idle);
+        // WebView2 also checks active capture and other reasons to stay awake.
+        // S_OK alone does not mean suspension was accepted.
+        if web.TrySuspend(&done).is_err() {
+            idle.complete(false, false);
+            self.idle.set(idle);
+            return false;
+        }
+        true
+    }
+    pub unsafe fn pause_result(&self, nav: u64, success: bool, eligible: bool, url: &str) {
+        let keep = success
+            && eligible
+            && self.idle_document(url) == Some(nav)
+            && self.is_paused() == Some(true);
+        let mut idle = self.idle.get();
+        let resume = idle.complete(success, keep);
+        self.idle.set(idle);
+        if resume {
+            self.resume_idle();
+            self.reduced_memory.0.set(None);
+        }
     }
     pub fn supports_memory_control(&self) -> bool {
         self.web.cast::<ICoreWebView2_19>().is_ok()
@@ -1014,6 +1118,19 @@ mod test {
 
     fn token(view: &Rc<Cell<Navigation>>, id: u64) -> NavigationToken {
         NavigationToken::new(&Rc::downgrade(view), id)
+    }
+
+    #[test]
+    fn idle_results_do_not_reach_a_new_controller_with_the_same_tab_id() {
+        let old = Rc::new(Cell::new(Navigation::Succeeded(4)));
+        let late = sender(&old);
+        late(Event::IdleResult(2, 4, true));
+        drop(old);
+        let new = Rc::new(Cell::new(Navigation::Succeeded(4)));
+        late(Event::IdleResult(2, 4, false));
+        sender(&new)(Event::IdleResult(2, 4, true));
+        assert!(matches!(next_event(), Some(Event::IdleResult(2, 4, true))));
+        assert!(next_event().is_none());
     }
 
     #[test]
