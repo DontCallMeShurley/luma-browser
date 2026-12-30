@@ -27,6 +27,7 @@ extern "C" {
     fn luma_run(html: *const c_char, locale: *const c_char, test: i32) -> i32;
     fn luma_native(action: *const c_char, id: u64, value: *const c_char);
     fn luma_unload(id: u64, expected_url: *const c_char) -> i32;
+    fn luma_retry(id: u64, ticket: u64) -> i32;
     fn luma_history_item(id: u64, offset: i32, ctx: *mut c_void, push: HistoryPush) -> i32;
     fn luma_history_go(id: u64, offset: i32, current: *const c_char, target: *const c_char) -> i32;
 }
@@ -79,6 +80,19 @@ fn history_go(id: u64, offset: i32, current: String, target: String) -> bool {
 }
 
 #[cfg(not(test))]
+fn retry_page(id: u64, ticket: u64) -> bool {
+    unsafe { luma_retry(id, ticket) != 0 }
+}
+#[cfg(test)]
+fn retry_page(id: u64, ticket: u64) -> bool {
+    if !TEST_RETRY_ACCEPTED.get() {
+        return false;
+    }
+    native("retry", id, &ticket.to_string());
+    true
+}
+
+#[cfg(not(test))]
 fn release_page(id: u64, url: &str) -> bool {
     CString::new(url).is_ok_and(|url| unsafe { luma_unload(id, url.as_ptr()) != 0 })
 }
@@ -96,6 +110,7 @@ fn native(action: &str, id: u64, value: &str) {
 #[cfg(test)]
 thread_local! {
     static TEST_MESSAGES: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
+    static TEST_RETRY_ACCEPTED: Cell<bool> = const { Cell::new(true) };
     static TEST_VIEWS: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
     static TEST_GEOMETRY: RefCell<Option<Vec<Value>>> = const { RefCell::new(None) };
 }
@@ -928,14 +943,20 @@ impl App {
                 return self.select_with(self.active, SyncMode::Update(i));
             }
             "retry" if self.ready => {
-                let ticket = self.current().retry_token();
-                if crate::tab_state::retry_requested(&m, self.active, ticket) {
-                    self.page_history.clear();
-                    self.tabs[i].retry = None;
-                    native("retry", id, &ticket.unwrap().to_string());
-                } else {
+                let Some(ticket) = self.current().retry_token() else {
+                    return;
+                };
+                if !crate::tab_state::retry_requested(&m, self.active, Some(ticket))
+                    || !retry_page(id, ticket)
+                {
                     return;
                 }
+                // Native page events are queued until this command returns.
+                // Show Stop immediately, without an intermediate Reload.
+                self.page_history.clear();
+                self.tabs[i].retry = None;
+                self.tabs[i].busy = true;
+                return self.sync_with(SyncMode::Update(i));
             }
             "back" | "forward" | "reload" | "reloadBypass" | "stop"
                 if !self.current().home && self.current().loaded =>
@@ -1495,7 +1516,15 @@ mod tests {
         app.command(retry.clone());
         app.tabs[2].home = false;
         assert!(TEST_VIEWS.with(|cell| cell.borrow().as_ref().unwrap().is_empty()));
-        app.command(retry.clone());
+        TEST_RETRY_ACCEPTED.set(false);
+        let rejected = messages(|| app.command(retry.clone()));
+        TEST_RETRY_ACCEPTED.set(true);
+        assert!(rejected.is_empty() && !app.current().busy);
+        assert_eq!(app.current().retry_token(), Some(23));
+        let accepted = messages(|| app.command(retry.clone()));
+        assert_eq!(accepted[0]["kind"], "tabUpdated");
+        assert_eq!(accepted[0]["tab"]["busy"], true);
+        assert!(accepted[0].get("retry").is_none() && app.current().busy);
         app.command(retry);
         assert_eq!(
             TEST_VIEWS.with(|cell| cell.take().unwrap()),

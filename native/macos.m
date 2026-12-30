@@ -484,7 +484,7 @@ static BOOL checkFailedReload(void) {
 @property(nonatomic, weak) LumaDownloads *downloads;
 - (instancetype)initWithID:(uint64_t)tab store:(WKWebsiteDataStore *)store;
 - (void)load:(NSURL *)url;
-- (void)retry:(NSString *)ticket;
+- (BOOL)retry:(uint64_t)ticket;
 - (void)reload;
 - (void)reloadBypassingCache;
 - (void)find:(NSString *)query backwards:(BOOL)backwards;
@@ -632,12 +632,13 @@ static NSArray<NSString *> *observations(void) {
     [self load:url bypassingCache:NO];
 }
 
-- (void)retry:(NSString *)ticket {
+- (BOOL)retry:(uint64_t)ticket {
     if (!_tab || self.hidden || !_error || !_web.hidden || _web.loading || _navigation ||
-        !_retry || ![ticket isEqualToString:@(_retry).stringValue] ||
+        !_retry || ticket != _retry ||
         ![_directRequest.HTTPMethod isEqualToString:@"GET"] ||
-        ![_directRequest.URL.absoluteString isEqualToString:_requested.absoluteString]) return;
+        ![_directRequest.URL.absoluteString isEqualToString:_requested.absoluteString]) return NO;
     [self load:_directRequest.URL];
+    return _navigation != nil;
 }
 
 - (void)reload {
@@ -828,6 +829,7 @@ static NSArray<NSString *> *observations(void) {
 - (int)run:(NSString *)html testing:(BOOL)testing;
 - (int)chooseBookmarks:(BOOL)saving path:(char **)path;
 - (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL;
+- (BOOL)retryTab:(uint64_t)tab ticket:(uint64_t)ticket;
 - (WKWebView *)historyViewForTab:(uint64_t)tab offset:(int)offset;
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value;
 @end
@@ -1204,6 +1206,12 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     return YES;
 }
 
+- (BOOL)retryTab:(uint64_t)tab ticket:(uint64_t)ticket {
+    if (_stopped || !tab || tab != _selected) return NO;
+    LumaPage *page = _pages[@(tab)];
+    return [page retry:ticket];
+}
+
 - (WKWebView *)historyViewForTab:(uint64_t)tab offset:(int)offset {
     if (_stopped || !tab || tab != _selected || offset < -12 || offset > 12) return nil;
     LumaPage *page = _pages[@(tab)];
@@ -1276,8 +1284,6 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         [page.web goBack];
     } else if ([action isEqualToString:@"forward"]) {
         [page.web goForward];
-    } else if ([action isEqualToString:@"retry"] && tab == _selected) {
-        [page retry:value];
     } else if ([action isEqualToString:@"reload"]) {
         [page reload];
     } else if ([action isEqualToString:@"reloadBypass"] && tab == _selected) {
@@ -1324,6 +1330,10 @@ int luma_choose_bookmarks(int saving, char **path) {
 
 void luma_free_path(char *path) {
     free(path);
+}
+
+int luma_retry(uint64_t tab, uint64_t ticket) {
+    return [application retryTab:tab ticket:ticket];
 }
 
 int luma_unload(uint64_t tab, const char *expected_url) {

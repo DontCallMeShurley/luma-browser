@@ -1091,6 +1091,17 @@ int luma_history_go(uint64_t id, int offset, const char *current, const char *ta
     return 1;
 }
 
+int luma_retry(uint64_t id, uint64_t ticket)
+{
+    Page *page = app.selected;
+    if (!app.running || !page || !id || page->id != id || !ticket || ticket != page->retry ||
+        webkit_web_view_is_loading(page->view) || !website(page->direct) ||
+        g_strcmp0(page->direct, webkit_web_view_get_uri(page->view)))
+        return 0;
+    load_direct(page, page->direct);
+    return 1;
+}
+
 void luma_native(const char *action, uint64_t id, const char *value)
 {
     if (!app.running)
@@ -1134,11 +1145,6 @@ void luma_native(const char *action, uint64_t id, const char *value)
         if (!page)
             page = create_page(id);
         load_direct(page, value);
-    } else if (!strcmp(action, "retry") && page && page == app.selected && page->retry &&
-               !webkit_web_view_is_loading(page->view) && website(page->direct) &&
-               !g_strcmp0(page->direct, webkit_web_view_get_uri(page->view)) &&
-               g_ascii_strtoull(value, NULL, 10) == page->retry) {
-        load_direct(page, page->direct);
     } else if (!strcmp(action, "select") && page != app.selected) {
         fullscreen(FALSE);
         if (app.selected) {

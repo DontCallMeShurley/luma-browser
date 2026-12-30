@@ -7,6 +7,8 @@ int luma_run(const char *html, const char *locale, int test);
 void luma_native(const char *action, uint64_t id, const char *value);
 // Release an idle background page only if its live URL still matches.
 int luma_unload(uint64_t id, const char *expected_url);
+// Only the originating view holds the request. Return 1 when resubmitted.
+int luma_retry(uint64_t id, uint64_t ticket);
 
 // Read a signed offset in the active page's native history. The callback is
 // synchronous and receives borrowed URL and title strings, in that order.
@@ -28,7 +30,6 @@ void luma_page(uint64_t id, const char *url, const char *title,
 // luma_native actions:
 // "eval" runs JS in the local shell only.
 // "load" creates the independent page view if needed, then navigates to value.
-// "retry" takes a failure token. Only the originating view holds the request.
 // "select" shows page id (0 for home), "close" removes a page, "focus" focuses a page.
 // "height" sets shell height in logical pixels (0 for full home).
 // "title" sets the window title, "zoom" takes a decimal factor.
