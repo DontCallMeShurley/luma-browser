@@ -45,7 +45,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
 | New window | Gap | Gap | Gap | The current profile has a single writer. |
 | Restore after exit or crash | Partial | Partial | Partial | [Recovery](../src/session.rs) filters URLs and loads background tabs on demand. |
-| Sleep or discard inactive tabs | Partial | Partial | Partial | Deferred restore exists. No idle-tab policy yet. |
+| Sleep or discard inactive tabs | Partial | Partial | Partial | [Unload tab](../bench/tabs.py) discards one unpinned background page after confirmation. No automatic idle policy. |
 | Per-tab mute | Route | Gap | Route | Check reload and reactivation. Site-wide mute rules are separate. |
 | Global media controls and picture-in-picture | Review | Review | Review | Check playback controls and media keys on physical desktops. |
 | Guest browsing | Gap | Gap | Gap | Needs distinct temporary state and cleanup after crashes. |
@@ -90,7 +90,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Tracking protections and cookie controls | Review | Review | Review | Distinguish engine defaults from controls exposed in Luma. |
 | Unsafe site and download warnings | Review | Review | Review | Review engine handling and visible warnings with benign fixtures. |
 | Proxy, DNS and network preferences | Review | Review | Review | Document OS inheritance and missing controls. |
-| Energy and memory controls | Gap | Gap | Gap | Measure inactive tabs, CPU use and memory over time. |
+| Energy and memory controls | Partial | Partial | Partial | Manual unloading only. No memory thresholds or energy controls. |
 | Install and manage extensions | Gap | Gap | Gap | Define permission prompts, isolation, updates and removal. |
 | Chrome Web Store integration | Service | Service | Service | Do not promise store compatibility based on engine choice. |
 | Install web apps and shortcuts | Gap | Gap | Gap | Check manifest processing, launch mode, app identity and removal. |

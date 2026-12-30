@@ -154,6 +154,43 @@ def check_large_tabs(message, machine):
             "six-update speedup in release notes")
 
 
+def check_relaunches(report):
+    tracks = [
+        ("profile_ready", "engine_start", "frame_ready", "engine_ready"),
+        ("engine_ready", "shell_controller", "shell_nav", "shell_ready", "shell_layout"),
+        ("engine_ready", "page_controller", "page_nav", "page_complete"),
+    ]
+    keys = {key for track in tracks for key in track}
+    for sample in report["samples"] + report["relaunch"]:
+        if sample["browser"] == "luma":
+            phases = sample.get("phases_ms", {})
+            require(set(phases) == keys and all(type(t) in (int, float) and math.isfinite(t) and t >= 0
+                                                 for t in phases.values()), "launch phases")
+            for track in tracks:
+                values = [phases[k] for k in track]
+                require(values == sorted(values), "launch phase order")
+        require(sample["startup_ms"] >= sample["page_ms"], "page and shell layout")
+    return paired(report["relaunch"], 6, "page_ms")
+
+
+def check_profile_load(report, message):
+    data = report["profile_load"]
+    require(data["unit"] == "ns_per_batch" and data["pairs"] == 20 and data["warmup_pairs"] == 2,
+            "profile test protocol")
+    cases = data["cases"]
+    require([case["name"] for case in cases] == ["default", "large"], "profile workloads")
+    for case, expected in zip(cases, [(0, 0, 500), (5000, 400, 1)]):
+        require((case["bookmarks"], case["history"], case["iterations"]) == expected and
+                case["pins"] == 6 and case["bytes"] > 0, "profile size")
+        for version in ["previous", "current"]:
+            times = case[version]
+            require(len(times) == 20 and all(type(t) is int and t > 0 for t in times), "decode timing")
+    before, after = (median(cases[1][v]) / 1_000_000 for v in ["previous", "current"])
+    intro = message.splitlines()[0]
+    require(f"**{before / after:.2f}× faster**" in intro and f"({before:.2f} → {after:.2f} ms" in intro
+            and "0.14.0" in intro and "5,000 bookmarks" in intro, "large profile decoding in release notes")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -168,15 +205,22 @@ def main():
             "browser versions")
     require("Windows Server 2025" in machine["os"], "runner OS")
     require(not report["navigation"]["failures"], "navigation failures")
+    if version == "0.15.0":
+        require("relaunch" in report and "profile_load" in report, "missing launch measurements")
     rows = []
     for title, metric in [
         ("Private memory", "private_mib"),
         ("Launch to local page layout", "page_ms"),
+        ("Relaunch to local page layout", "relaunch_ms"),
         ("Same-tab link to layout", "navigation_ms"),
         ("JavaScript integer loop", "script_ms"),
         ("DOM creation and layout", "dom_ms"),
     ]:
-        if metric == "navigation_ms":
+        if metric == "relaunch_ms":
+            if "relaunch" not in report:
+                continue
+            numbers = check_relaunches(report)
+        elif metric == "navigation_ms":
             numbers = paired(report["navigation"]["samples"], 6, metric)
         else:
             numbers = paired(report["samples"], 12, metric)
@@ -191,6 +235,8 @@ def main():
         check_folder_speedup(message, machine)
         check_large_tabs(message, machine)
         check_first_layout(message, machine)
+        if version == "0.15.0":
+            check_profile_load(report, message)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

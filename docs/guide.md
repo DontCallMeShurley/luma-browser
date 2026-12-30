@@ -44,6 +44,8 @@ Right-click a tab and choose **New tab to the right** to open a blank tab beside
 
 Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
 
+Right-click an unpinned background tab and choose **Unload tab** to release its page. Select the tab to reload it. Save your work first. Unloading stops playback and discards unsaved edits and that tab’s back and forward history.
+
 **Close other tabs** and **Close tabs to the right** show how many tabs will close and ask for confirmation. Both keep pinned tabs. Luma cancels the action if the set of affected tabs changes before you confirm.
 
 **Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.

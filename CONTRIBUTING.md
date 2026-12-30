@@ -15,7 +15,7 @@ The first command runs Rust tests and the hidden browser scenario against a loop
 
 A normal launch uses the real Luma profile. For a test launch use `--self-test`. Never use real logins, browser profiles or password exports in a test. See [Windows benchmarks](docs/benchmarks.md) for the separate performance harness.
 
-Run `python scripts/check-benchmarks.py` on any platform to check the README table against the published samples. Use `.\build.ps1 -Package -MeasureBackups -MeasureTabState` for synthetic backup and tab measurements in `backup.json` and `tab-state.json`.
+Run `python scripts/check-benchmarks.py` to verify the README. On Windows, `.\build.ps1 -Package -MeasureBackups -MeasureTabState -MeasureProfile` writes `backup.json`, `tab-state.json` and `profile-load.json`. Add `--reuse-profiles` to `bench/compare.py` to measure relaunches in disposable profiles.
 
 ## macOS
 
