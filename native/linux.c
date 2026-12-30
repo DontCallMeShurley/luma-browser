@@ -18,7 +18,7 @@ typedef struct {
     WebKitWebView *view;
     gboolean committed, failed;
     char *direct;
-    gboolean sent;
+    gboolean sent, skip_finish;
     guint64 retry;
     WebKitFindController *find; // Borrowed from view on first use.
     char *queued_query;
@@ -487,6 +487,18 @@ static void load_direct(Page *page, const char *uri)
     webkit_web_view_load_uri(page->view, uri);
 }
 
+static void direct_policy(Page *page, const char *uri, const char *method, gboolean redirect)
+{
+    // A previous page's policy decision can arrive before WebKit accepts
+    // the new load_uri. Only the first matching, direct GET can arm it.
+    if (!page->sent && g_strcmp0(page->direct, uri))
+        return;
+    if (page->sent || g_strcmp0(method, "GET") || redirect)
+        forget_direct(page);
+    else
+        page->sent = TRUE;
+}
+
 static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decision,
                               WebKitPolicyDecisionType type, gpointer data)
 {
@@ -499,14 +511,9 @@ static gboolean decide_policy(WebKitWebView *view, WebKitPolicyDecision *decisio
         WebKitURIRequest *request = webkit_navigation_action_get_request(action);
         uri = webkit_uri_request_get_uri(request);
         Page *page = data;
-        if (page && page->direct && type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) {
-            if (page->sent || g_strcmp0(page->direct, uri) ||
-                g_strcmp0(webkit_uri_request_get_http_method(request), "GET") ||
-                webkit_navigation_action_is_redirect(action))
-                forget_direct(page);
-            else
-                page->sent = TRUE;
-        }
+        if (page && page->direct && type == WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION)
+            direct_policy(page, uri, webkit_uri_request_get_http_method(request),
+                          webkit_navigation_action_is_redirect(action));
     } else if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
         WebKitResponsePolicyDecision *response = WEBKIT_RESPONSE_POLICY_DECISION(decision);
         uri = webkit_uri_response_get_uri(webkit_response_policy_decision_get_response(response));
@@ -749,16 +756,24 @@ static void print_page(Page *page)
 
 static void page_load(WebKitWebView *view, WebKitLoadEvent event, Page *page)
 {
+    // WebKit follows load-failed with LOAD_FINISHED on the same view.
+    // Never publish a superseded failure as completion of the next page.
+    if (page->skip_finish) {
+        page->skip_finish = FALSE;
+        if (event == WEBKIT_LOAD_FINISHED)
+            return;
+    }
     gboolean visited = FALSE;
     if (event == WEBKIT_LOAD_STARTED) {
         end_find(page);
         page->committed = FALSE;
         page->failed = FALSE;
     } else if (event == WEBKIT_LOAD_REDIRECTED) {
-        forget_direct(page);
+        if (page->sent)
+            forget_direct(page);
     } else if (event == WEBKIT_LOAD_COMMITTED) {
         // WebKit may commit its own error page after load-failed.
-        if (!page->retry)
+        if (page->sent && !page->retry)
             forget_direct(page);
         page->find_busy = FALSE;
         page->committed = TRUE;
@@ -766,7 +781,7 @@ static void page_load(WebKitWebView *view, WebKitLoadEvent event, Page *page)
         WebKitWebResource *resource = webkit_web_view_get_main_resource(view);
         WebKitURIResponse *response = resource ? webkit_web_resource_get_response(resource) : NULL;
         guint status = response ? webkit_uri_response_get_status_code(response) : 0;
-        if (status)
+        if (status && page->sent)
             forget_direct(page);
         visited = status >= 200 && status < 400;
     }
@@ -789,26 +804,24 @@ static gboolean retryable_failure(const Page *page, WebKitLoadEvent event, const
            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_TIMED_OUT);
 }
 
-static gboolean check_retry(void)
+static gboolean superseded(const Page *page, const char *uri, const GError *error)
 {
-    Page page = { .direct = "http://127.0.0.1/", .sent = TRUE };
-    GError refused = { G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED, NULL };
-    GError tls = { G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, NULL };
-    GError cancelled = { WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED, NULL };
-    if (!retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &refused) ||
-        retryable_failure(&page, WEBKIT_LOAD_COMMITTED, page.direct, &refused) ||
-        retryable_failure(&page, WEBKIT_LOAD_STARTED, "http://127.0.0.1/other", &refused) ||
-        retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &tls) ||
-        retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &cancelled))
+    if (!page->direct)
         return FALSE;
-    page.sent = FALSE;
-    return !retryable_failure(&page, WEBKIT_LOAD_STARTED, page.direct, &refused);
+    if (uri && *uri && g_strcmp0(page->direct, uri))
+        return TRUE;
+    // Same-address replacements are indistinguishable by URI. Cancellation
+    // before the new GET policy decision belongs to the outgoing load.
+    return !page->sent && error &&
+           (g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
+            g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED));
 }
 
 static gboolean tls_failed(WebKitWebView *view, const char *uri, GTlsCertificate *certificate,
                            GTlsCertificateFlags flags, Page *page)
 {
-    forget_direct(page);
+    if (!superseded(page, uri, NULL))
+        forget_direct(page);
     return FALSE;
 }
 
@@ -822,12 +835,75 @@ static gboolean load_failed(WebKitWebView *view, WebKitLoadEvent event, const ch
         }
         return TRUE;
     }
+    if (superseded(page, uri, error)) {
+        page->skip_finish = TRUE;
+        return TRUE;
+    }
+    page->skip_finish = FALSE;
     page->failed = TRUE;
     if (retryable_failure(page, event, uri, error))
         page->retry = ++app.retry_id;
     else
         forget_direct(page);
     return FALSE; // WebKit's error page has no successful HTTP response.
+}
+
+static gboolean check_retry(void)
+{
+    const char *old = "https://example.invalid/old", *url = "https://example.invalid/new";
+    Page page = { .direct = g_strdup(url) };
+    GError refused = { G_IO_ERROR, G_IO_ERROR_CONNECTION_REFUSED, NULL };
+    GError tls = { G_TLS_ERROR, G_TLS_ERROR_BAD_CERTIFICATE, NULL };
+    GError cancelled = { WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED, NULL };
+    GError stopped = { G_IO_ERROR, G_IO_ERROR_CANCELLED, NULL };
+    gboolean ok = FALSE;
+
+    // The old page may send a policy decision, cancellation and finish
+    // between load_uri and the next GET. The two URLs can even be equal.
+    direct_policy(&page, old, "GET", FALSE);
+    if (!load_failed(NULL, WEBKIT_LOAD_STARTED, old, &cancelled, &page) || !page.skip_finish)
+        goto done;
+    page_load(NULL, WEBKIT_LOAD_FINISHED, &page);
+    if (page.skip_finish || page.sent || page.retry || page.failed || g_strcmp0(page.direct, url) ||
+        !load_failed(NULL, WEBKIT_LOAD_STARTED, url, &stopped, &page) || !page.skip_finish)
+        goto done;
+    page_load(NULL, WEBKIT_LOAD_FINISHED, &page);
+    if (page.skip_finish || page.sent || page.retry || g_strcmp0(page.direct, url) ||
+        retryable_failure(&page, WEBKIT_LOAD_STARTED, url, &refused))
+        goto done;
+
+    direct_policy(&page, url, "GET", FALSE);
+    if (tls_failed(NULL, old, NULL, 0, &page) ||
+        !load_failed(NULL, WEBKIT_LOAD_STARTED, old, &tls, &page) || !page.skip_finish)
+        goto done;
+    page_load(NULL, WEBKIT_LOAD_FINISHED, &page);
+    if (!page.sent || page.retry || page.failed || g_strcmp0(page.direct, url) ||
+        retryable_failure(&page, WEBKIT_LOAD_COMMITTED, url, &refused) ||
+        load_failed(NULL, WEBKIT_LOAD_STARTED, url, &refused, &page) || !page.retry)
+        goto done;
+    forget_direct(&page);
+
+    // Once accepted, a cancellation or TLS error on the matching URI
+    // invalidates the request. No later transport error can revive it.
+    page.direct = g_strdup(url);
+    direct_policy(&page, url, "GET", FALSE);
+    if (load_failed(NULL, WEBKIT_LOAD_STARTED, url, &cancelled, &page) || page.direct || page.retry)
+        goto done;
+    page.direct = g_strdup(url);
+    direct_policy(&page, url, "GET", FALSE);
+    if (tls_failed(NULL, url, NULL, 0, &page) || page.direct || page.retry ||
+        retryable_failure(&page, WEBKIT_LOAD_STARTED, url, &refused))
+        goto done;
+    page.direct = g_strdup(url);
+    direct_policy(&page, url, "POST", FALSE);
+    if (page.direct || page.retry)
+        goto done;
+    page.direct = g_strdup(url);
+    direct_policy(&page, url, "GET", TRUE);
+    ok = !page.direct && !page.retry;
+done:
+    forget_direct(&page);
+    return ok;
 }
 
 static void process_terminated(WebKitWebView *view, WebKitWebProcessTerminationReason reason,
