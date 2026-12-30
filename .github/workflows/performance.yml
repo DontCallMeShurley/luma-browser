@@ -12,7 +12,7 @@ jobs:
   launch:
     name: Compare Windows launches, navigation and memory
     runs-on: windows-2025
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
         with:
@@ -87,6 +87,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Populated launch failed' }
           python -B bench/navigation_pair.py --baseline $baseline --candidate dist/Luma.exe --pairs 6 --output navigation-pair.json
           if ($LASTEXITCODE) { throw 'Paired navigation failed' }
+      - name: Diagnose history restoration in an isolated development run
+        shell: pwsh
+        run: python -B bench/cache_trial.py --luma dist/Luma.exe --pairs 6 --output cache-trial.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -103,6 +106,7 @@ jobs:
             memory.json
             memory-pair.json
             traversal.json
+            cache-trial.json
             launch-pair.json
             populated-pair.json
             navigation-pair.json
@@ -134,10 +138,13 @@ jobs:
           python -B bench/tab_scrolling.py
           python -B bench/tab_search.py
           python -B bench/scoped_search.py
+          python -B bench/site_search.py
+          python -B bench/page_history.py
           python -B bench/bookmark_edit.py
           python -B bench/bookmark_transfer.py
           python -B bench/reading_list.py
           python -B bench/tab_groups.py
+          python -B bench/group_collapse.py
           python -B bench/memory_settings.py
           python -B bench/startup_pages.py
           python -B bench/folder_rename.py
@@ -168,6 +175,10 @@ jobs:
         run: python -B bench/star_lookup.py --pairs 6 --output star-lookup.json
       - name: Compare address bar search across 64 and 5,000 open tabs
         run: python -B bench/tab_scope.py --pairs 6 --output tab-scope.json
+      - name: Compare switching tabs with nine groups open or collapsed
+        run: python -B bench/group_switch.py --pairs 6 --output group-switch.json
+      - name: Compare keyboard filtering of 30 recently closed tabs
+        run: python -B bench/recent_filter.py --pairs 6 --output recent-filter.json
       - name: Compare 24 warm switches with 64 and 5,000 tabs
         run: python -B bench/selection.py --pairs 6 --output selection.json
       - name: Compare active and background tab updates with 0.24.0
@@ -203,6 +214,8 @@ jobs:
             selection.json
             star-lookup.json
             tab-scope.json
+            group-switch.json
+            recent-filter.json
             large-tabs.json
             first-layout.json
             restore-layout.json

@@ -1,5 +1,5 @@
 //! Pinned tabs form a prefix. These operations do not select or wake a page.
-use crate::tab_state::Describe;
+use crate::{recent::RecentTabs, tab_state::Describe};
 use serde_json::Value;
 
 pub fn toggle<T>(tabs: &mut Vec<T>, index: usize, pin: impl Fn(&mut T) -> &mut bool) {
@@ -211,15 +211,13 @@ pub fn take_batch<T: Describe>(
     tabs: &mut Vec<T>,
     active: u64,
     message: &Value,
+    closed: &mut RecentTabs,
 ) -> Option<(u64, Vec<T>)> {
     let cmd = message["cmd"].as_str()?;
     if matches!(cmd, "closeOthers" | "closeRight") {
-        let anchor = message["id"].as_u64().unwrap_or(active);
-        let ids = serde_json::from_value::<Vec<u64>>(message["targets"].clone()).ok()?;
-        let removed = take_group(tabs, anchor, cmd == "closeRight", &ids, |t| {
-            let row = t.describe();
-            (row.id, row.pinned)
-        });
+        let anchor = message.get("id").map_or(Some(active), Value::as_u64)?;
+        let ids = message["targets"].as_array()?.iter().map(Value::as_u64);
+        let removed = take_group(tabs, anchor, cmd == "closeRight", ids, closed);
         return (!removed.is_empty()).then_some((anchor, removed));
     }
     if cmd != "closeMarked" || active == 0 || message["id"].as_u64()? != active {
@@ -241,31 +239,50 @@ pub fn take_batch<T: Describe>(
         .min_by_key(|&i| (i.abs_diff(index), i < index))?;
     let fallback = tabs[next].describe().id;
     let count = message["targets"].as_array()?.len();
-    Some((fallback, remove_group(tabs, count, |i, _| selected[i])))
+    Some((
+        fallback,
+        close_group(tabs, count, |i, _| selected[i], closed),
+    ))
 }
 
 /// Validate the exact list that was shown in the confirmation. Another tab
 /// can open, close or move before the native host receives the command.
-pub fn take_group<T>(
+fn take_group<T: Describe>(
     tabs: &mut Vec<T>,
     anchor: u64,
     right_only: bool,
-    requested: &[u64],
-    describe: impl Fn(&T) -> (u64, bool),
+    requested: impl ExactSizeIterator<Item = Option<u64>>,
+    closed: &mut RecentTabs,
 ) -> Vec<T> {
-    let Some(index) = tabs.iter().position(|t| describe(t).0 == anchor) else {
+    let Some(index) = index(tabs, anchor) else {
         return Vec::new();
     };
-    let target = |i: usize, t: &T| i != index && (!right_only || i > index) && !describe(t).1;
+    let target = |i: usize, t: &T| i != index && (!right_only || i > index) && !t.describe().pinned;
     let ids = tabs
         .iter()
         .enumerate()
         .filter(|(i, t)| target(*i, t))
-        .map(|(_, t)| describe(t).0);
-    if requested.is_empty() || !ids.eq(requested.iter().copied()) {
+        .map(|(_, t)| Some(t.describe().id));
+    let count = requested.len();
+    if count == 0 || !ids.eq(requested) {
         return Vec::new();
     }
-    remove_group(tabs, requested.len(), target)
+    close_group(tabs, count, target, closed)
+}
+
+fn close_group<T: Describe>(
+    tabs: &mut Vec<T>,
+    count: usize,
+    target: impl Fn(usize, &T) -> bool,
+    closed: &mut RecentTabs,
+) -> Vec<T> {
+    closed.record_many(
+        tabs,
+        tabs.iter()
+            .enumerate()
+            .filter_map(|(i, t)| target(i, t).then_some(i)),
+    );
+    remove_group(tabs, count, target)
 }
 
 fn remove_group<T>(tabs: &mut Vec<T>, count: usize, target: impl Fn(usize, &T) -> bool) -> Vec<T> {
@@ -452,14 +469,29 @@ mod tests {
 
     #[test]
     fn group_close_never_touches_pins_or_a_changed_target_list() {
-        let mut tabs = vec![(5, true), (2, false), (8, false), (7, false)];
-        assert!(take_group(&mut tabs, 8, false, &[2], |t| *t).is_empty());
-        assert!(take_group(&mut tabs, 1, false, &[2, 8, 7], |t| *t).is_empty());
-        assert!(take_group(&mut tabs, 8, false, &[5, 2, 7], |t| *t).is_empty());
-        assert_eq!(take_group(&mut tabs, 8, true, &[7], |t| *t), [(7, false)]);
-        assert_eq!(tabs, [(5, true), (2, false), (8, false)]);
-        assert_eq!(take_group(&mut tabs, 8, false, &[2], |t| *t), [(2, false)]);
-        assert_eq!(tabs, [(5, true), (8, false)]);
+        let row = |id| Row {
+            id,
+            pinned: id == 5,
+        };
+        let mut tabs = vec![row(5), row(2), row(8), row(7)];
+        let mut closed = RecentTabs::default();
+        let mut take = |tabs: &mut Vec<Row>, anchor, right, ids: &[u64]| {
+            take_group(
+                tabs,
+                anchor,
+                right,
+                ids.iter().copied().map(Some),
+                &mut closed,
+            )
+        };
+        assert!(take(&mut tabs, 8, false, &[2]).is_empty());
+        assert!(take(&mut tabs, 1, false, &[2, 8, 7]).is_empty());
+        assert!(take(&mut tabs, 8, false, &[5, 2, 7]).is_empty());
+        assert_eq!(take(&mut tabs, 8, true, &[7]), [row(7)]);
+        assert_eq!(tabs, [row(5), row(2), row(8)]);
+        assert_eq!(take(&mut tabs, 8, false, &[2]), [row(2)]);
+        assert_eq!(tabs, [row(5), row(8)]);
+        assert!(closed.is_empty()); // All fixture rows display Home.
     }
 
     #[test]

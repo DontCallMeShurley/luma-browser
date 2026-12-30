@@ -46,6 +46,12 @@ pub struct Library {
     pub pins: Vec<Link>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reading: Vec<crate::reading::Entry>,
+    #[serde(
+        default,
+        deserialize_with = "crate::site_search::load",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub site_search: Vec<crate::site_search::Site>,
     pub theme: String,
     pub engine: String,
     pub show_bar: bool,
@@ -76,6 +82,7 @@ impl Default for Library {
             stars: vec![],
             history: vec![],
             reading: vec![],
+            site_search: vec![],
             theme: "system".into(),
             engine: "Google".into(),
             show_bar: false,
@@ -102,6 +109,8 @@ impl Library {
             pins: Vec<Link>,
             #[serde(default)]
             reading: Vec<crate::reading::Entry>,
+            #[serde(default, deserialize_with = "crate::site_search::load")]
+            site_search: Vec<crate::site_search::Site>,
             #[serde(flatten)]
             settings: Library,
         }
@@ -111,6 +120,7 @@ impl Library {
             stars: profile.stars,
             pins: profile.pins,
             reading: profile.reading,
+            site_search: profile.site_search,
             ..profile.settings
         })
     }
@@ -336,6 +346,36 @@ mod tests {
             assert!(Library::from_profile(&stored.to_string()).is_err());
         }
     }
+    #[test]
+    fn site_shortcuts_are_optional_and_cleaned_without_losing_other_profile_data() {
+        use serde_json::json;
+        let mut data = json!({"history":[{"url":"https://private.invalid/"}],"pins":[],
+            "stars":[{"url":"https://saved.invalid/"}],"theme":"dark"});
+        let old = Library::from_profile(&data.to_string()).unwrap();
+        assert!(old.site_search.is_empty());
+        assert!(json!(old).get("site_search").is_none());
+
+        let good = json!({"keyword":"wiki","template":"https://wiki.invalid/café?q=%s"});
+        data["site_search"] = json!([
+            {"keyword":"dup","template":"https://one.invalid/?q=%s"},
+            {"keyword":"history","template":"https://unsafe.invalid/?q=%s"},
+            null, good, {"keyword":"bad","template":"http://unsafe.invalid/?q=%s"},
+            {"keyword":"missing"}, {"keyword":"broken","template":2},
+            {"keyword":"dup","template":"https://two.invalid/?q=%s"}
+        ]);
+        let loaded = Library::from_profile(&data.to_string()).unwrap();
+        assert_eq!(json!(loaded.site_search), json!([good]));
+        assert_eq!(loaded.history[0].url, "https://private.invalid/");
+        assert_eq!(loaded.stars[0].url, "https://saved.invalid/");
+        assert_eq!(loaded.theme, "dark");
+        let direct: Library = serde_json::from_value(data.clone()).unwrap();
+        assert_eq!(direct.site_search, loaded.site_search);
+        data["site_search"] = json!({"unexpected":true});
+        let damaged = Library::from_profile(&data.to_string()).unwrap();
+        assert!(damaged.site_search.is_empty());
+        assert_eq!(damaged.stars.len(), 1);
+    }
+
     #[test]
     fn background_memory_setting_is_opt_in_and_persists() {
         let mut db = Library::default();

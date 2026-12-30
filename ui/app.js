@@ -187,6 +187,7 @@ function indexTabs(tabs, start = 0) {
 }
 function tabIndex(id, tabs = state.tabs) {
   if (tabPositions && tabs === state.tabs) return tabPositions.get(id) ?? -1;
+  if (tabs === strip?.tabs && strip.positions) return strip.positions.get(id) ?? -1;
   return tabs.findIndex(t => t.id === id);
 }
 const current = () => state.tabs[tabIndex(state.active)] || state.tabs[0];
@@ -573,14 +574,14 @@ function clearMarks() {
   drawMarks();
 }
 function markTab(id, range, fallback = state.active) {
-  const end = tabIndex(id);
+  const end = tabIndex(id, strip.tabs);
   if (end < 0) return;
   if (range) {
-    if (markAnchor == null || tabIndex(markAnchor) < 0) markAnchor = fallback;
-    const start = tabIndex(markAnchor);
+    if (markAnchor == null || tabIndex(markAnchor, strip.tabs) < 0) markAnchor = fallback;
+    const start = tabIndex(markAnchor, strip.tabs);
     if (start < 0) return;
     markedTabs.clear();
-    for (let i = Math.min(start, end); i <= Math.max(start, end); i++) markedTabs.add(state.tabs[i].id);
+    for (let i = Math.min(start, end); i <= Math.max(start, end); i++) markedTabs.add(strip.tabs[i].id);
   } else {
     markAnchor = id;
     if (!markedTabs.delete(id)) markedTabs.add(id);
@@ -597,7 +598,64 @@ function reconcileMarks() {
 }
 // Window-local only. Neither the native tab rows nor their order change.
 const tabGroups = new Map(), groupedTabs = new Map();
+// A collapsed group keeps one real tab on the strip, even when its other
+// members are scattered. Search and native updates always use state.tabs.
+const collapsedGroups = new Map();
 let nextGroupId = 1;
+function hiddenMember(id) {
+  if (!collapsedGroups.size) return false;
+  const group = groupedTabs.get(id);
+  return group && collapsedGroups.has(group.id) && collapsedGroups.get(group.id) !== id;
+}
+function refreshGroups() {
+  refreshTabs();
+  if (!strip.windowed) tabSize();
+}
+function toggleGroup(origin) {
+  const group = groupedTabs.get(origin);
+  if (dragging || !group || group.members.size < 2 || hiddenMember(origin)) return;
+  if (panel) hide();
+  const anchor = group.members.has(state.active) ? state.active : origin;
+  if (!collapsedGroups.delete(group.id)) {
+    collapsedGroups.set(group.id, anchor);
+    const before = markedTabs.size;
+    for (const id of markedTabs) if (hiddenMember(id)) markedTabs.delete(id);
+    if (hiddenMember(markAnchor)) markAnchor = null;
+    if (markedTabs.size !== before) reportMarks();
+  }
+  refreshGroups();
+  if (strip.windowed) renderStrip(tabIndex(anchor, strip.tabs));
+  const node = tabNodes.get(anchor);
+  node?.scrollIntoView({block:"nearest", inline:"nearest"});
+  node?.groupToggle?.focus({preventScroll:true});
+}
+function paintGroupToggle(node, tab) {
+  const group = groupedTabs.get(tab.id);
+  let toggle = node.groupToggle;
+  if (!group || group.members.size < 2) {
+    toggle?.remove();
+    node.groupToggle = null;
+    return;
+  }
+  if (!toggle) {
+    const id = tab.id;
+    node.groupToggle = toggle = document.createElement("button");
+    toggle.onclick = () => {
+      if (toggle.isConnected && groupedTabs.get(id)?.id === +toggle.dataset.groupToggle) toggleGroup(id);
+    };
+  }
+  if (toggle.parentNode !== node) node.insertBefore(toggle, node.querySelector("[data-close]"));
+  const count = group.members.size, expanded = !collapsedGroups.has(group.id);
+  if (toggle.group === group && toggle.count === count && toggle.expanded === expanded &&
+      toggle.nameText === group.name && toggle.language === locale) return;
+  Object.assign(toggle, {group, count, expanded, nameText:group.name, language:locale});
+  toggle.dataset.groupToggle = group.id;
+  toggle.textContent = count;
+  toggle.setAttribute("aria-expanded", expanded);
+  const args = {name:group.name, count};
+  toolbarLabel(toggle, expanded ? tr("Collapse group {name} ({count} tabs)", args) :
+    tr("Expand group {name} ({count} tabs)", args));
+}
 function labelTab(node, tab) {
   const group = groupedTabs.size && groupedTabs.get(tab.id);
   node.title = tab.title + (tab.pinned ? tr(" · Pinned") : "") +
@@ -613,6 +671,7 @@ function assignTabGroup(id, group) {
   const old = groupedTabs.get(id);
   if (old && old !== group) {
     old.members.delete(id);
+    if (old.members.size < 2) collapsedGroups.delete(old.id);
     if (!old.members.size) tabGroups.delete(old.id);
     groupedTabs.delete(id);
   }
@@ -655,9 +714,11 @@ function updateTab(tab, index) {
     tabNodes.set(tab.id, node);
   }
   const old = node.summary;
+  let refocus = false;
   if (!old || old.title !== tab.title || old.pinned !== tab.pinned ||
       old.sleeping !== tab.sleeping || old.busy !== tab.busy || old.mute !== tab.mute ||
       old.icon !== tab.icon || old.url !== tab.url) {
+    refocus = node.groupToggle && document.activeElement === node.groupToggle;
     node.summary = { ...tab };
     node.marked = false;
     labelTab(node, tab);
@@ -667,6 +728,8 @@ function updateTab(tab, index) {
     node.innerHTML = favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
       (tab.mute ? icon("mute") : "") + close;
   }
+  if (node.groupToggle || groupedTabs.size) paintGroupToggle(node, tab);
+  if (refocus && node.groupToggle) node.groupToggle.focus({preventScroll:true});
   if (markedTabs.size || node.marked) paintMark(node, markedTabs.has(tab.id));
   const active = index === strip.selected;
   if (node.selectedTab !== active) {
@@ -743,9 +806,30 @@ function renderStrip(reveal = -1) {
 }
 function refreshTabs(selection, change) {
   if (dragging) return;
-  const { tabs, active } = state;
+  const active = state.active;
+  let tabs = state.tabs, positions;
+  if (collapsedGroups.size) {
+    const group = groupedTabs.get(active);
+    const expanded = group && (strip.active !== active || hiddenMember(active)) && collapsedGroups.delete(group.id);
+    if (selection && !expanded && strip.positions && strip.source === tabs) {
+      // Selection preserves the native order and the visible index.
+      tabs = strip.tabs;
+      positions = strip.positions;
+    } else if (collapsedGroups.size) {
+      positions = new Map();
+      tabs = tabs.filter(tab => {
+        const g = groupedTabs.get(tab.id);
+        if (g && collapsedGroups.has(g.id)) {
+          if (!g.members.has(collapsedGroups.get(g.id))) collapsedGroups.set(g.id, tab.id);
+          if (collapsedGroups.get(g.id) !== tab.id) return false;
+        }
+        positions.set(tab.id, positions.size);
+        return true;
+      });
+    }
+  }
   const count = tabs.length, windowed = count > 128;
-  const selected = tabIndex(active);
+  const selected = positions ? positions.get(active) : tabIndex(active);
   let pinned = (selection || change) && strip?.tabs === tabs ? strip.pinned : 0;
   if (change?.kind === "tabRemoved" && change.index < pinned) pinned--;
   while (pinned < count && tabs[pinned].pinned) pinned++;
@@ -779,7 +863,7 @@ function refreshTabs(selection, change) {
   }
   const edit = (change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
     !windowed && !strip?.windowed && strip?.tabs === tabs;
-  strip = { tabs, active, count, selected, pinned, windowed };
+  strip = { tabs, active, count, selected, pinned, windowed, positions, source:state.tabs };
   if (edit) {
     // The complete short strip is already in DOM order. Only one node
     // enters or leaves, but every accessible row needs the new set size.
@@ -793,7 +877,10 @@ function refreshTabs(selection, change) {
     for (let i = 0; i < count; i++) {
       const node = tabNodes.get(tabs[i].id);
       if (node.ordinal !== i || node.selectedTab !== (i === selected)) updateTab(tabs[i], i);
-      else updateTabTotal(node);
+      else {
+        updateTabTotal(node);
+        if (node.groupToggle) paintGroupToggle(node, tabs[i]);
+      }
     }
   }
   if (resize) {
@@ -822,12 +909,23 @@ function refresh(selection = false, change = null, toolbar = true) {
   // Windowed strips measure their viewport when choosing which tabs to draw.
   let measure = false;
   if (change?.kind !== "tabUpdated") measure = refreshTabs(selection, change);
-  else if (!dragging && tabNodes.has(change.tab.id)) updateTab(change.tab, change.index);
+  else if (!dragging) {
+    const tab = change.tab, index = strip.positions ? strip.positions.get(tab.id) : change.index;
+    if (index != null) {
+      if (strip.positions) strip.tabs[index] = tab;
+      if (tabNodes.has(tab.id)) updateTab(tab, index);
+    }
+  }
   if (toolbar) refreshToolbar();
   if (measure) tabSize();
   if (panel === "tabs" && !selection) refreshTabSearch();
   if (toolbar && panel === "readingList") $("#readingList").updateAdd();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
+}
+// Replacing a draft in code doesn't fire the input event that clears its shortcut.
+function resetSearchField(field, value = "") {
+  field.value = value;
+  field.shortcut = null;
 }
 function refreshToolbar() {
   const t = current();
@@ -846,12 +944,12 @@ function refreshToolbar() {
   toolbarIcon($("#site"), state.home ? (db.engine === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
   if (!editing || priorAddress !== state.active) {
-    addr.value = t.url || "";
+    resetSearchField(addr, t.url || "");
     priorAddress = state.active;
     editing = false;
   }
   if (!state.home) {
-    if (query.value) query.value = "";
+    if (query.value) resetSearchField(query);
     if (!$("#qclear").hidden) $("#qclear").hidden = true;
   }
   updateStar();
@@ -863,7 +961,8 @@ function tabSize() {
     return;
   }
   const width = tablist.clientWidth;
-  const tiny = width / strip.count < 86;
+  // Leave room for a group count, mute icon and close button on a short strip.
+  const tiny = width / strip.count < (groupedTabs.size ? 162 : 86);
   tablist.classList.toggle("tiny", tiny);
   const active = tabNodes.get(strip.active);
   if (tiny && active) revealTab(active.offsetLeft, active.offsetLeft + active.offsetWidth, width);
@@ -894,6 +993,7 @@ function bounds() {
 new ResizeObserver(bounds).observe(pop);
 function hide() {
   clearScope();
+  if (panel === "pageHistory") $("#pageHistory").dismiss();
   if (bookmarkReview) {
     const {token} = bookmarkReview;
     bookmarkReview = null;
@@ -934,7 +1034,7 @@ function notify(s) {
 function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   clearScope();
   if (bookmarkFile) bookmarkFile.superseded = true;
-  if ((panel === "find" && type !== "find") || panel === "recentTabs" || bookmarkReview) hide();
+  if ((panel === "find" && type !== "find") || panel === "recentTabs" || panel === "pageHistory" || bookmarkReview) hide();
   panel = type;
   pop.hidden = false;
   pop.style.width = width + "px";
@@ -1187,6 +1287,115 @@ function showReadingList(term = "") {
   dialog.reload();
   field.focus();
 }
+// Entries belong to the native back/forward list of one live page. Only
+// the signed offset in that snapshot can be used to navigate.
+let pageHistoryRequest = 0;
+function showPageHistory(origin) {
+  const direction = origin.id, id = state.active, url = current().url;
+  function eligible() {
+    const tab = current();
+    return state[direction] && !state.home && !tab.busy && !tab.sleeping && tab.id === id &&
+      state.active === id && url && tab.url === url;
+  }
+  if (!Number.isSafeInteger(id) || id <= 0 || !eligible()) return;
+  const request = {id, direction, requestId:++pageHistoryRequest};
+  const back = direction === "back", r = origin.getBoundingClientRect();
+  const title = back ? tr("Earlier pages") : tr("Later pages");
+  show("pageHistory", '<div id="pageHistory" data-direction="' + direction + '">' +
+    '<h3 id="pageHistoryTitle">' + esc(title) + '</h3>' +
+    '<p id="pageHistoryStatus" role="status">' + esc(tr("Loading…")) + '</p>' +
+    '<div id="pageHistoryRows" role="menu" aria-labelledby="pageHistoryTitle" aria-busy="true" tabindex="-1"></div>' +
+    '<button id="pageHistoryAll" class="row" data-action="history">' + icon("history") +
+    esc(tr("Show full history")) + '</button></div>', {left:r.left, top:r.bottom + 3, width:350});
+  const menu = $("#pageHistory"), rows = $("#pageHistoryRows"), status = $("#pageHistoryStatus");
+  const all = $("#pageHistoryAll");
+  origin.setAttribute("aria-expanded", "true");
+  let chosen = false;
+  menu.current = () => menu.isConnected && eligible();
+  menu.dismiss = () => {
+    origin.removeAttribute("aria-expanded");
+    rows.replaceChildren();
+    if (!chosen) send("dismissPageHistory", request);
+  };
+  menu.reply = m => {
+    if (m.id !== id || m.requestId !== request.requestId || m.direction !== direction ||
+        !rows.hasAttribute("aria-busy") || !menu.current()) return;
+    rows.removeAttribute("aria-busy");
+    const items = m.items, seen = new Set();
+    const valid = m.ok === true && Array.isArray(items) && items.length <= 12 && items.every(item => {
+      const distance = back ? -item?.offset : item?.offset;
+      if (!Number.isInteger(item?.offset) || distance < 1 || distance > 12 || seen.has(distance) ||
+          typeof item.title !== "string" || typeof item.host !== "string" || !item.host.trim()) return false;
+      seen.add(distance);
+      return true;
+    });
+    if (!valid || !items.length) {
+      status.textContent = !valid ? tr("Could not load page history.") :
+        back ? tr("No earlier pages") : tr("No later pages");
+    } else {
+      status.textContent = "";
+      for (const {title, host, offset} of [...items].sort((a, b) => Math.abs(a.offset) - Math.abs(b.offset))) {
+        const row = document.createElement("button");
+        row.className = "row";
+        row.setAttribute("role", "menuitem");
+        row.tabIndex = -1;
+        row.dataset.historyOffset = offset;
+        row.innerHTML = icon(direction) + '<span class="ellipsis" dir="auto"></span>';
+        const label = row.lastElementChild;
+        label.textContent = title || host;
+        if (title) {
+          const detail = document.createElement("small");
+          detail.dir = "ltr";
+          detail.textContent = host;
+          label.append(detail);
+        }
+        row.onclick = () => {
+          if (!menu.current() || !row.isConnected) return;
+          chosen = true;
+          hide();
+          send("jumpHistory", {...request, offset});
+        };
+        rows.append(row);
+      }
+    }
+    bounds();
+    if (document.activeElement === rows) (rows.firstElementChild || all).focus();
+  };
+  menu.onkeydown = e => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+      origin.focus();
+      return;
+    }
+    const options = [...rows.children], i = options.indexOf(document.activeElement);
+    if (!options.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const last = options.length - 1;
+    const next = {ArrowDown:i === last ? 0 : i + 1, ArrowUp:i <= 0 ? last : i - 1, Home:0, End:last};
+    options[next[e.key]].focus();
+  };
+  rows.focus();
+  send("pageHistory", request);
+}
+for (const button of [$("#back"), $("#forward")]) {
+  button.setAttribute("aria-haspopup", "menu");
+  button.setAttribute("aria-keyshortcuts", "Alt+ArrowDown ContextMenu Shift+F10");
+  button.oncontextmenu = e => {
+    e.preventDefault();
+    showPageHistory(button);
+  };
+  button.onkeydown = e => {
+    if (e.ctrlKey || e.metaKey || e.isComposing) return;
+    if (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey && !e.altKey) ||
+        (e.key === "ArrowDown" && e.altKey && !e.shiftKey)) {
+      e.preventDefault();
+      if (!e.repeat) showPageHistory(button);
+    }
+  };
+}
+
 // Only counters outlive the popover. Late replies cannot repopulate a
 // dismissed list, even if it was reopened before the reply arrived.
 let recentRequest = 0, latestRecentRevision = 0;
@@ -1198,20 +1407,8 @@ function requestRecentTabs(reset = false) {
     delete rows.dataset.revision;
     $("#recentStatus").textContent = tr("Loading…");
   }
-  rows.setAttribute("aria-busy", "true");
+  if (!rows.hasAttribute("aria-busy")) rows.setAttribute("aria-busy", "true");
   send("recentTabs", {requestId: ++recentRequest});
-}
-function filterRecentTabs() {
-  const rows = $("#recentRows"), term = $("#recentFilter").value.trim().toLowerCase();
-  let matches = 0;
-  for (const row of rows.children) {
-    row.hidden = !row.title.toLowerCase().includes(term);
-    if (!row.hidden) matches++;
-  }
-  rows.scrollTop = 0;
-  $("#recentStatus").textContent = matches ? "" : rows.childElementCount ? tr("No matches") :
-    rows.dataset.revision ? tr("No recently closed tabs") : tr("Loading…");
-  bounds();
 }
 function receiveRecentTabs({requestId, revision, urls}) {
   if (panel !== "recentTabs" || requestId !== recentRequest ||
@@ -1237,7 +1434,7 @@ function receiveRecentTabs({requestId, revision, urls}) {
     `<button class="row" data-recent-index="${i}" title="${esc(url)}"><b>${i + 1}</b>` +
     `<span class="ellipsis" dir="ltr">${esc(hosts[i])}<small>${esc(url)}</small></span></button>`
   ).join("");
-  filterRecentTabs();
+  rows.filter(true);
 }
 function showRecentTabs(fromTabs) {
   const title = tr("Recently closed tabs"), search = esc(tr("Search closed tabs"));
@@ -1246,8 +1443,36 @@ function showRecentTabs(fromTabs) {
     `aria-controls="recentRows" aria-label="${search}" placeholder="${search}">` +
     `<p id="recentStatus" role="status">${esc(tr("Loading…"))}</p><div id="recentRows"></div></div>`,
     fromTabs ? {top:40, left:7, width:410} : {width:410});
-  const field = $("#recentFilter"), rows = $("#recentRows");
-  field.oninput = filterRecentTabs;
+  const field = $("#recentFilter"), rows = $("#recentRows"), status = $("#recentStatus");
+  // A revision replaces entire buttons. Keep normalized addresses only for
+  // the lifetime of their rows, and never cache the user's search text.
+  const addresses = new WeakMap();
+  // Keep the first Enter target visible after a wheel scroll, even if
+  // the next edit still matches every row. Avoid a layout read per key.
+  let scrolled = false;
+  rows.onscroll = () => { scrolled = rows.scrollTop !== 0; };
+  rows.filter = (changed = false) => {
+    const term = field.value.trim().toLowerCase();
+    let any = false;
+    for (const row of rows.children) {
+      if (term && !addresses.has(row)) addresses.set(row, row.title.toLowerCase());
+      const match = !term || addresses.get(row).includes(term);
+      any ||= match;
+      if (row.hidden === match) {
+        row.hidden = !match;
+        changed = true;
+      }
+    }
+    const message = any ? "" : rows.childElementCount ? tr("No matches") :
+      rows.dataset.revision ? tr("No recently closed tabs") : tr("Loading…");
+    if (status.textContent !== message) {
+      status.textContent = message;
+      changed = true;
+    }
+    if (changed || scrolled) rows.scrollTop = 0;
+    if (changed) bounds();
+  };
+  field.oninput = () => rows.filter();
   rows.onclick = e => {
     const row = e.target.closest("[data-recent-index]");
     if (!row?.isConnected || row.hidden || rows.hasAttribute("aria-busy")) return;
@@ -1271,13 +1496,24 @@ function showRecentTabs(fromTabs) {
       rows.querySelector("button:not([hidden])")?.click();
       return;
     }
-    const down = e.key === "ArrowDown";
-    if (!down && e.key !== "ArrowUp" && (e.target === field || !["Home","End"].includes(e.key))) return;
+    const page = e.key === "PageDown" || e.key === "PageUp";
+    const down = e.key === "ArrowDown" || e.key === "PageDown";
+    if (!page && !down && e.key !== "ArrowUp" && (e.target === field || !["Home","End"].includes(e.key))) return;
     e.preventDefault();
     const items = [...rows.children].filter(row => !row.hidden);
-    const index = e.target === field ? (down ? 0 : items.length - 1) :
-      e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : items.indexOf(e.target) + (down ? 1 : -1);
-    (items[index] || field).focus();
+    const last = items.length - 1;
+    let index = items.indexOf(e.target);
+    if (e.target === field) index = down ? 0 : last;
+    else if (e.key === "Home") index = 0;
+    else if (e.key === "End") index = last;
+    else if (page) {
+      const step = Math.max(1, Math.floor(rows.clientHeight / e.target.offsetHeight));
+      index = Math.min(last, Math.max(0, index + (down ? step : -step)));
+    } else index += down ? 1 : -1;
+    const next = items[index];
+    (next || field).focus({preventScroll:true});
+    if (next) next.scrollIntoView({block:"nearest"});
+    else rows.scrollTop = 0;
   };
   field.focus();
   requestRecentTabs();
@@ -2232,6 +2468,169 @@ function setupStartup(previous) {
   };
   save.onclick = () => { if (save.isConnected) saveStartupPages(); };
 }
+const siteEntries = () => Array.isArray(db.site_search) ? db.site_search : [];
+const siteSize = text => new TextEncoder().encode(text).length;
+const siteChanged = "Search shortcuts changed. Try again.";
+const siteTooLarge = "Search shortcuts are too large. Shorten the addresses.";
+const siteTemplateError = "Use an HTTPS address with %s as the entire value of one query parameter.";
+let pendingSiteSearch = null;
+function sameSites(snapshot) {
+  const sites = siteEntries();
+  return snapshot.length === sites.length && snapshot.every((s, i) =>
+    s?.keyword === sites[i]?.keyword && s?.template === sites[i]?.template);
+}
+function siteHost(template) {
+  if (typeof template !== "string" || !/^https:\/\/[^/?#]/i.test(template) ||
+      /[\s\\#\x00-\x1f\x7f-\x9f]/.test(template) || template.split(/[/?]/)[2].includes("@") ||
+      template.length > 4096 || siteSize(template) > 4096 || template.split("%s").length !== 2 ||
+      /%(?![a-f0-9]{2})/i.test(template.replace("%s", ""))) return "";
+  try {
+    const url = new URL(template);
+    const slot = url.search.slice(1).split("&").find(pair => /^[^=]+=%s$/.test(pair));
+    if (!slot || !url.hostname || url.username || url.password) return "";
+    const key = new URLSearchParams("&" + slot).keys().next().value;
+    return key.trim() && !/[\x00-\x1f\x7f-\x9f]/.test(key) && url.searchParams.getAll(key).length === 1 ? url.host : "";
+  } catch { return ""; }
+}
+function validSiteKey(keyword) {
+  return typeof keyword === "string" && /^[a-z][a-z0-9_-]{0,23}$/.test(keyword) &&
+    !scopeChoices.some(choice => choice.id === keyword);
+}
+function siteDialog(body, cancel) {
+  const title = tr("Site search");
+  show("siteSearch", '<div id="siteSearch" role="dialog" aria-label="' + esc(title) + '">' +
+    heading(title) + body + '</div>', {width:420});
+  const dialog = $("#siteSearch");
+  dialog.onkeydown = e => {
+    if (e.key === "Tab" && !e.altKey && !e.metaKey && !e.ctrlKey) {
+      const controls = dialog.querySelectorAll("button:enabled, input:enabled");
+      const first = controls[0], last = controls[controls.length - 1];
+      if (e.target === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+      return;
+    }
+    if (e.key !== "Escape" || e.isComposing) return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+  };
+  return dialog;
+}
+function showSiteSearch(index = -1) {
+  const sites = siteEntries(), full = sites.length >= 32;
+  const back = () => { prefs(); $("#panel [data-action=siteSearch]").focus(); };
+  const rows = sites.map((site, i) => {
+    const key = "@" + (typeof site?.keyword === "string" ? site.keyword : "");
+    const host = siteHost(site?.template) || tr("Address unavailable");
+    return '<div role="listitem"><button class="row" data-edit-site="' + i + '" aria-label="' +
+      esc(tr("Edit shortcut") + " · " + key + " · " + host) + '"><span class="ellipsis" dir="ltr">' +
+      esc(key) + '<small>' + esc(host) + '</small></span>' + icon("edit") + '</button>' +
+      '<button class="icon" data-remove-site="' + i + '" aria-label="' + esc(tr("Remove") + " · " + key) +
+      '" title="' + esc(tr("Remove")) + '">' + icon("bin") + '</button></div>';
+  }).join("");
+  const dialog = siteDialog('<p class="note">' +
+    esc(tr("Type @keyword followed by a search term in the address bar or on a new tab.")) + '</p>' +
+    '<div class="actions"><button id="siteSearchBack">' + esc(tr("Back")) + '</button>' +
+    '<button id="addSiteSearch" class="primary">' + icon("plus") + esc(tr("Add shortcut")) + '</button></div>' +
+    (full ? '<p class="note">' + esc(tr("Use up to 32 search shortcuts.")) + '</p>' : "") +
+    '<div role="list" id="siteSearchRows">' + rows + '</div>', back);
+  const add = $("#addSiteSearch"), list = $("#siteSearchRows");
+  $("#siteSearchBack").onclick = back;
+  add.disabled = full || !!pendingSiteSearch;
+  if (pendingSiteSearch) for (const button of list.querySelectorAll("button")) button.disabled = true;
+  add.onclick = () => { if (dialog.isConnected && !add.disabled) editSiteSearch(sites, -1); };
+  list.onclick = e => {
+    const button = e.target.closest("button");
+    if (!button || !dialog.isConnected || button.disabled) return;
+    const {editSite, removeSite} = button.dataset;
+    editSiteSearch(sites, Number(editSite ?? removeSite), removeSite != null);
+  };
+  dialog.sync = () => { if (!sameSites(sites)) showSiteSearch(); };
+  const edit = list.querySelector('[data-edit-site="' + Math.min(index, sites.length - 1) + '"]');
+  if (pendingSiteSearch) $("#siteSearchBack").focus();
+  else (edit || (full ? list.querySelector("[data-edit-site]") : add)).focus();
+}
+function editSiteSearch(previous, index, remove = false) {
+  if (pendingSiteSearch || !sameSites(previous)) return;
+  const site = previous[index], cancel = () => showSiteSearch(index);
+  const key = typeof site?.keyword === "string" ? site.keyword : "";
+  const template = typeof site?.template === "string" ? site.template : "";
+  const inputs = remove ? '<p>' + esc(tr("Remove @{keyword}?", {keyword:key})) + '</p>' :
+    '<label for="siteKeyword">' + esc(tr("Keyword")) + '</label>' +
+    '<input id="siteKeyword" class="input" placeholder="docs" dir="ltr" spellcheck="false" autocapitalize="off" aria-describedby="siteKeyHint">' +
+    '<p class="note" id="siteKeyHint">' + esc(tr("Use a–z, 0–9, - or _. Start with a letter. Up to 24 characters.")) + '</p>' +
+    '<label for="siteTemplate">' + esc(tr("Search URL")) + '</label>' +
+    '<input id="siteTemplate" class="input" placeholder="https://example.org/search?q=%s" dir="ltr" spellcheck="false" autocapitalize="off" aria-describedby="siteTemplateHint">' +
+    '<p class="note" id="siteTemplateHint">' + esc(tr("Use HTTPS and replace the search term with %s.")) + '</p>';
+  const dialog = siteDialog('<form id="siteSearchForm" autocomplete="off">' + inputs +
+    '<p id="siteSearchError" role="alert" hidden></p><div class="actions">' +
+    '<button id="cancelSiteSearch" type="button">' + esc(tr("Cancel")) + '</button>' +
+    '<button type="submit" class="primary" id="' + (remove ? 'confirmSiteRemoval' : 'saveSiteSearch') +
+    '">' + esc(remove ? tr("Remove") : tr("Save")) + '</button></div></form>', cancel);
+  const form = $("#siteSearchForm"), button = form.querySelector("[type=submit]");
+  const keyword = $("#siteKeyword"), address = $("#siteTemplate"), error = $("#siteSearchError");
+  const stop = $("#cancelSiteSearch");
+  stop.onclick = cancel;
+  if (!remove) {
+    keyword.value = key;
+    address.value = template;
+  }
+  (remove ? stop : keyword).focus();
+  function fail(message, field) {
+    error.textContent = tr(message);
+    error.hidden = false;
+    field?.focus();
+    error.scrollIntoView({block:"nearest"});
+  }
+  dialog.sync = () => {
+    if (!sameSites(previous)) {
+      button.disabled = true;
+      fail(siteChanged);
+    }
+  };
+  dialog.finish = message => {
+    for (const control of form.elements) control.disabled = false;
+    dialog.removeAttribute("aria-busy");
+    if (sameSites(previous)) fail(message, remove ? stop : keyword);
+    else dialog.sync();
+  };
+  form.oninput = () => { if (!button.disabled) error.hidden = true; };
+  form.onsubmit = e => {
+    e.preventDefault();
+    if (!dialog.isConnected || button.disabled || pendingSiteSearch) return;
+    if (!sameSites(previous)) return dialog.sync();
+    const sites = previous.slice();
+    if (remove) sites.splice(index, 1);
+    else {
+      const next = {keyword:keyword.value.trim(), template:address.value.trim()};
+      if (scopeChoices.some(choice => choice.id === next.keyword))
+        return fail("This keyword is reserved for local search.", keyword);
+      if (!validSiteKey(next.keyword) || previous.some((s, i) => i !== index && s?.keyword === next.keyword))
+        return fail("Use a unique keyword starting with a lowercase letter.", keyword);
+      if (!siteHost(next.template)) return fail(siteTemplateError, address);
+      sites[index < 0 ? sites.length : index] = next;
+    }
+    if (sites.length > 32) return fail("Use up to 32 search shortcuts.");
+    if (siteSize(JSON.stringify(sites)) > 8192 ||
+        siteSize(JSON.stringify({cmd:"saveSiteSearch", previous, sites})) >= 32768) return fail(siteTooLarge);
+    error.hidden = true;
+    for (const control of form.elements) control.disabled = true;
+    dialog.setAttribute("aria-busy", "true");
+    pendingSiteSearch = {dialog, sites, index:index < 0 ? previous.length : index};
+    send("saveSiteSearch", {previous, sites});
+  };
+}
+function siteSearchResult(m) {
+  if (!pendingSiteSearch || typeof m.ok !== "boolean") return;
+  const {dialog, index, sites} = pendingSiteSearch;
+  pendingSiteSearch = null;
+  if (!dialog.isConnected) {
+    if (panel === "siteSearch") showSiteSearch();
+  } else if (m.ok && sameSites(sites)) showSiteSearch(index);
+  else dialog.finish(m.error || siteChanged);
+}
 function prefs() {
   const previous = $("#startupPages");
   const themes = [
@@ -2259,7 +2658,8 @@ function prefs() {
       ["Google", "Yandex", "DuckDuckGo"]
         .map((e) => `<option value="${e}" ${db.engine === e ? "selected" : ""}>${esc(tr(e))}</option>`)
         .join("") +
-      `</select><label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
+      '</select>' + item("search", tr("Site search"), "siteSearch", "", 'aria-haspopup="dialog"') +
+      `<label for="startup">${esc(tr("On startup"))}</label><select id="startup">` +
       `<option value="new">${esc(tr("New tab"))}</option>` +
       `<option value="recover">${esc(tr("Offer to restore tabs after a crash"))}</option>` +
       `<option value="continue">${esc(tr("Continue where you left off"))}</option>` +
@@ -2323,6 +2723,9 @@ function pinEditor(index) {
 }
 function go(url, other = false) {
   if (!url.trim() || localScope(url)) return;
+  const keyword = siteKeyword(url);
+  if (keyword && (siteEntries().some(site => site?.keyword === keyword) ||
+      [addr, query].some(field => field.shortcut?.keyword === keyword && field.value === url))) return;
   hide();
   editing = false;
   document.activeElement?.blur();
@@ -2480,11 +2883,13 @@ function showFindResult(m) {
 function tabTargets(cmd, id) {
   const index = state.tabs.findIndex((tab) => tab.id === id);
   if (index < 0) return [];
-  return state.tabs.filter((tab, i) => i !== index && !tab.pinned && (cmd !== "closeRight" || i > index))
+  const targets = state.tabs.filter((tab, i) => i !== index && !tab.pinned && (cmd !== "closeRight" || i > index))
     .map((tab) => tab.id);
+  // Native closeOthers/closeRight require an exact list, never a subset.
+  return collapsedGroups.size && targets.some(hiddenMember) ? [] : targets;
 }
 function canUnload(tab) {
-  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping ||
+  if (!tab || tab.id === state.active || tab.pinned || tab.busy || tab.sleeping || hiddenMember(tab.id) ||
       !/^https?:\/\/[^/\\\s]/i.test(tab.url) || tab.url.length > 8192) return false;
   try {
     const url = new URL(tab.url);
@@ -2640,15 +3045,18 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
   $("#removeFromGroup").onclick = () => {
     if (!valid()) return;
     for (const id of targets) assignTabGroup(id, null);
+    refreshGroups();
     hide();
   };
   $("#deleteGroup").onclick = () => {
     if (!common || selected() !== common || !valid()) return;
     for (const id of common.members) assignTabGroup(id, null);
+    refreshGroups();
     hide();
   };
   $("#markGroup").onclick = () => {
     if (!common || selected() !== common || !valid()) return;
+    if (collapsedGroups.delete(common.id)) refreshGroups();
     markedTabs.clear();
     for (const id of common.members) markedTabs.add(id);
     markAnchor = common.members.has(origin) ? origin : targets.values().next().value;
@@ -2680,7 +3088,9 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
       group.color = color;
     }
     if (!group) return;
+    if (group !== common) collapsedGroups.delete(group.id);
     for (const id of group === common ? common.members : targets) assignTabGroup(id, group);
+    refreshGroups();
     hide();
   };
   choice.onchange();
@@ -2780,7 +3190,9 @@ function confirmTabClose(cmd, id) {
     `<div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button><button id="confirmTabs" class="primary">${esc(tr("Close tabs"))}</button></div>`,
     { width: 368, top: 45 });
   $("#panel .actions [data-action=hide]").focus();
-  $("#confirmTabs").onclick = () => {
+  const confirm = $("#confirmTabs");
+  confirm.onclick = () => {
+    if (!confirm.isConnected || targets.some(hiddenMember)) return;
     hide();
     send(cmd, { id, targets });
   };
@@ -2966,6 +3378,9 @@ function action(cmd, id) {
     case "settings":
       prefs();
       break;
+    case "siteSearch":
+      showSiteSearch();
+      break;
     case "clear":
       show(
         "clear",
@@ -3063,8 +3478,8 @@ function action(cmd, id) {
       break;
     case "reload":
       if (state.home) {
-        addr.value = "";
-        query.value = "";
+        resetSearchField(addr);
+        resetSearchField(query);
         $("#qclear").hidden = true;
         addr.focus();
         break;
@@ -3087,6 +3502,7 @@ function localScope(value) {
 }
 function clearScope() {
   if (!scopeView) return;
+  if (scopeView.kind === "site") scopeView.input.removeAttribute("aria-describedby");
   for (const name of ["role", "aria-controls", "aria-expanded", "aria-autocomplete", "aria-activedescendant"])
     scopeView.input.removeAttribute(name);
   scopeView = null;
@@ -3252,10 +3668,68 @@ function showScope(input, {kind, term}, previous = null) {
     else view.lost = true;
   }
 }
+function siteKeyword(text) {
+  return /^\s*@([a-z][a-z0-9_-]{0,23})(?=\s|$)/i.exec(text)?.[1].toLowerCase();
+}
+function siteIntent(input) {
+  if (!input.shortcut && !db.site_search?.length) return null;
+  const keyword = siteKeyword(input.value);
+  if (input.shortcut && keyword !== input.shortcut.keyword) input.shortcut = null;
+  if (!keyword || !validSiteKey(keyword)) return null;
+  const matches = siteEntries().filter(site => site?.keyword === keyword);
+  if (!matches.length && !input.shortcut) return null;
+  // Remember a removed or retargeted keyword even after Escape. The user
+  // must change the keyword before the text can be sent anywhere else.
+  const template = matches.length === 1 ? matches[0].template : null;
+  const stale = !!input.shortcut && (input.shortcut.stale || template !== input.shortcut.template);
+  const host = !stale && siteHost(template);
+  input.shortcut = {keyword, template:host ? template : null, stale:!host};
+  const term = input.value.trimStart().slice(keyword.length + 1).trim();
+  return {keyword, template, host, term};
+}
+function showSitePreview(input, site) {
+  const {host, term, keyword, template} = site;
+  const invalid = !host || !term || /[\x00-\x1f\x7f-\x9f]/.test(term) || siteSize(term) > 8192;
+  const hint = !host ? tr("Check the search shortcut and try again.") :
+    !term ? tr("Enter a search term.") : invalid ? tr("Shorten the search term or remove control characters.") :
+    tr("Press Enter to search");
+  const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
+  show("sitePreview", '<button class="row" id="siteSearchPreview"' + (invalid ? " disabled" : "") + '>' +
+    icon("search") + '<span><strong id="siteSearchHost" dir="ltr">' + esc(host || "@" + keyword) +
+    '</strong><small>' + esc(hint) + '</small></span></button>', {left:r.left, top:r.bottom + 3, width:r.width});
+  const button = $("#siteSearchPreview");
+  const view = scopeView = {kind:"site", input, raw:input.value, active:state.active};
+  input.setAttribute("aria-describedby", button.id);
+  if (!invalid) {
+    button.setAttribute("aria-keyshortcuts", "Enter Alt+Enter");
+    button.title = tr("New tab") + (isMac ? " (⌥↵)" : " (Alt+Enter)");
+  }
+  button.onmousedown = e => e.preventDefault();
+  button.onclick = e => view.submit(e.altKey);
+  view.submit = other => {
+    if (scopeView !== view || !button.isConnected || button.disabled || composingField === input ||
+        view.raw !== input.value || view.active !== state.active) return;
+    const latest = siteIntent(input);
+    if (!latest?.host || latest.template !== template) return hide();
+    hide();
+    editing = false;
+    document.activeElement?.blur();
+    send("siteSearch", {keyword, template, query:term, other});
+  };
+}
 // Parse on every submission too. Escape can hide the popup without clearing the input.
 function scopeKey(input, key, other = false) {
   const scope = localScope(input.value);
   if (!scope) {
+    const site = siteIntent(input);
+    if (site) {
+      const row = $("#siteSearchPreview");
+      if (!row || scopeView?.input !== input || scopeView.raw !== input.value || scopeView.active !== state.active)
+        showSitePreview(input, site);
+      else if (key === "Enter") scopeView.submit(other);
+      else row.classList.add("chosen");
+      return true;
+    }
     if (scopeView) hide();
     return false;
   }
@@ -3270,6 +3744,10 @@ function refreshSuggestions(change) {
   if (scopeView) {
     const view = scopeView;
     if (view.input.value !== view.raw || view.active !== state.active) return hide();
+    if (view.kind === "site") {
+      if (change === "library" || change === "locale") showSitePreview(view.input, siteIntent(view.input));
+      return;
+    }
     if ((change === "state" && view.kind === "tabs") ||
         (change === "library" && view.kind !== "tabs") || change === view.kind || change === "locale")
       showScope(view.input, view, view);
@@ -3286,7 +3764,9 @@ function refreshSuggestions(change) {
 }
 function suggestions(input) {
   const scope = localScope(input.value);
+  const site = siteIntent(input);
   if (scope) return showScope(input, scope);
+  if (site) return showSitePreview(input, site);
   marked = -1;
   const q = input.value.trim().toLowerCase();
   if (!q) {
@@ -3300,12 +3780,19 @@ function suggestions(input) {
   const index = prior?.index ?? { sources: new WeakMap(), remaining: 512 * 1024 };
   const seen = new Set(), rows = [];
   for (const source of [db.stars, db.history]) {
-    let keys = index.sources.get(source);
-    if (!keys) {
-      keys = [];
-      index.sources.set(source, keys);
+    let cache = index.sources.get(source);
+    if (!cache) {
+      cache = {keys:[], matches:null, term:""};
+      index.sources.set(source, cache);
     }
-    for (let i = 0; i < source.length; ++i) {
+    const keys = cache.keys;
+    // A complete earlier scan also covers narrower queries, including
+    // duplicate addresses whose different titles may start matching later.
+    const subset = cache.matches && q.includes(cache.term) ? cache.matches : null;
+    const count = subset ? subset.length : source.length;
+    const matches = [];
+    for (let j = 0; j < count; ++j) {
+      const i = subset ? subset[j] : j;
       const link = source[i];
       let text = keys[i];
       if (text === undefined) {
@@ -3315,12 +3802,18 @@ function suggestions(input) {
           index.remaining -= text.length;
         }
       }
-      if (!text.includes(q) || seen.has(link.url)) continue;
+      if (!text.includes(q)) continue;
+      if (matches.length <= 64) matches.push(i);
+      if (seen.has(link.url)) continue;
       seen.add(link.url);
       rows.push(link);
       if (rows.length === 6) break;
     }
     if (rows.length === 6) break;
+    if (matches.length <= 64 && q.length <= 256 && (!subset || subset.length > matches.length)) {
+      cache.matches = matches;
+      cache.term = q;
+    }
   }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   // The single-line query can change without touching the six result rows.
@@ -3400,7 +3893,7 @@ $("#qgo").onclick = () => {
   if (composingField !== query && !scopeKey(query, "Enter")) go(query.value);
 };
 $("#qclear").onclick = () => {
-  query.value = "";
+  resetSearchField(query);
   $("#qclear").hidden = true;
   hide();
   query.focus();
@@ -3431,7 +3924,7 @@ document.addEventListener("keydown", (e) => {
     if (panel === "find") closeFind();
     else if (panel) hide();
     else if (e.target === addr) {
-      addr.value = current().url;
+      resetSearchField(addr, current().url);
       addr.select();
     } else if (current().busy) send("stop");
   }
@@ -3442,6 +3935,10 @@ let pendingTabClick = 0, draggedMarks = null;
 document.addEventListener("mousedown", (e) => {
   pendingTabClick = 0;
   const item = e.target.closest("[data-tab]");
+  if (item && e.target.closest("[data-group-toggle]")) {
+    e.preventDefault();
+    return;
+  }
   if (e.button === 1 && item) {
     e.preventDefault();
     send("close", { id: +item.dataset.tab });
@@ -3524,6 +4021,7 @@ document.addEventListener("auxclick", (e) => {
   if (el && e.button === 1) go(el.dataset.go, true);
 });
 tablist.ondragstart = (e) => {
+  if (e.target.closest("[data-group-toggle]")) return e.preventDefault();
   const t = e.target.closest("[data-tab]");
   if (!t) return;
   pendingTabClick = 0;
@@ -3733,12 +4231,18 @@ function receive(m) {
   const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved";
   const compact = selection || update || move || insert || remove;
   if (compact && !validCompactState(m)) return send("syncTabs");
+  if (m.kind === "pageHistory") {
+    if (panel === "pageHistory") $("#pageHistory").reply(m);
+    return;
+  }
+  if (panel === "pageHistory" && (m.kind === "library" || m.kind === "locale")) hide();
   if (m.kind === "recentTabs") return receiveRecentTabs(m);
   if (panel === "recentTabs" && (compact || ["state", "library", "historyUpdated", "historyPush"].includes(m.kind)))
     requestRecentTabs(m.reopen === false || m.kind === "library" || m.kind === "historyUpdated");
   if (m.kind === "bookmarkResult") bookmarkResult(m);
   if (m.kind === "readingResult") readingResult(m);
   if (m.kind === "startupResult") startupResult(m);
+  if (m.kind === "siteSearchResult") siteSearchResult(m);
   if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
     memoryControl = m.available === true;
     if (panel === "settings") prefs();
@@ -3820,6 +4324,7 @@ function receive(m) {
       hide();
       notify(tr("Open tabs changed. Try again."));
     }
+    if (panel === "pageHistory" && !$("#pageHistory").current()) hide();
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection, compact && !selection ? m : null, toolbar);
     if (scopeView) refreshSuggestions("state");
@@ -3840,6 +4345,7 @@ function receive(m) {
       }
       db.history = rows;
     } else {
+      if (panel === "pageHistory") hide();
       db.history = m.history;
     }
     historyRevision = next;
@@ -3853,6 +4359,7 @@ function receive(m) {
     libraryRevision = m.revision;
     historyRevision = m.historyRevision;
     db = m.data;
+    if (panel === "siteSearch" && !pendingSiteSearch) $("#siteSearch").sync();
     syncStartupMode();
     library();
     for (const [k, v] of Object.entries({
@@ -3869,7 +4376,7 @@ function receive(m) {
   }
   if (m.kind === "dismiss") {
     editing = false;
-    addr.value = current().url || "";
+    resetSearchField(addr, current().url || "");
     hide();
   }
   if (m.kind === "notice") notify(m.text);

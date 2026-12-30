@@ -319,6 +319,36 @@ button:disabled {
   background-position: center bottom;
   background-repeat: no-repeat;
 }
+#tabs [data-group-toggle] {
+  gap: 4px;
+  min-width: 28px;
+  height: 22px;
+  border-radius: 7px;
+  padding: 0 5px;
+  background: color-mix(in srgb, var(--group-color) 16%, var(--surface));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--group-color) 40%, transparent);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#tabs [data-group-toggle]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid;
+  border-bottom: 1.5px solid;
+  transform: translateY(-1px) rotate(45deg);
+}
+#tabs [data-group-toggle][aria-expanded="false"] {
+  box-shadow: inset 0 0 0 1.5px var(--group-color);
+}
+#tabs [data-group-toggle][aria-expanded="false"]::before { transform: rotate(-45deg); }
+#tabs [data-group-toggle]:hover { background: color-mix(in srgb, var(--group-color) 30%, var(--surface)); }
+#tabs.tiny .tab:has([data-group-toggle]) { gap: 2px; }
+#tabs.tiny .tab:has([data-group-toggle]):has(> svg:not(:first-child)) > :first-child { display: none; }
+@media (forced-colors: active) {
+  #tabs [data-group-toggle] { border: 1px solid ButtonText; }
+}
 #newtab {
   margin: 5px 0 0 6px;
   width: 29px;
@@ -1077,6 +1107,28 @@ nav .icon svg {
 #startupPagesStatus { font-size: 12px; color: var(--accent); }
 #panel #startupPagesError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #saveStartupPages:disabled { opacity: .6; }
+#siteSearchRows [role=listitem] { display: flex; align-items: center; padding-right: 10px; }
+#siteSearchRows .row { flex: 1; min-width: 0; padding-right: 9px; font-weight: 600; }
+#siteSearchRows .row small { font-weight: 400; }
+#siteSearchRows .row svg, #siteSearchRows .icon { color: var(--dim); }
+#siteSearchBack { margin-right: auto; }
+#addSiteSearch { gap: 6px; }
+#addSiteSearch svg { width: 16px; height: 16px; }
+#panel #siteSearchError { border-left: 3px solid #ef8264; padding-left: 9px; color: var(--fg); }
+#panel #siteSearchForm label { margin-bottom: 4px; color: var(--fg); font-weight: 600; }
+#panel #siteSearchForm input { margin-block: 0 4px; }
+#panel #siteSearchForm .note { margin-block: 0 12px; }
+#siteSearchPreview span { min-width: 0; overflow-wrap: anywhere; }
+#siteSearchHost { display: block; font-weight: 600; color: var(--accent); }
+#siteSearchPreview small { white-space: normal; line-height: 1.35; }
+#siteSearchPreview:disabled { opacity: 1; }
+@media (max-height: 460px) {
+  #panel #siteSearch h3 { padding-block: 0 2px; }
+  #panel #siteSearchForm label { margin-block: 2px; }
+  #panel #siteSearchForm input { min-height: 30px; padding-block: 4px; }
+  #panel #siteSearchForm .note { margin-bottom: 5px; font-size: 12px; line-height: 1.25; }
+  #panel #siteSearch .actions { padding-block: 3px; }
+}
 .recentLink {
   flex: 0 1 auto;
   min-width: 0;
@@ -1146,6 +1198,28 @@ nav .icon svg {
 .readingItem small { font-weight: 400; }
 .readingItem [data-reading-mark] { color: var(--accent); }
 .readingItem [data-reading-remove] { color: var(--dim); }
+#panel #pageHistoryTitle {
+  padding-block: 4px 6px;
+  font-size: 14px;
+}
+#panel #pageHistoryStatus:empty { margin: 0; }
+#pageHistoryRows {
+  max-height: clamp(44px, 100vh - 201px, 440px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#panel #pageHistoryRows .row {
+  height: 44px;
+  padding-block: 3px;
+  gap: 10px;
+}
+#pageHistoryRows svg { color: var(--dim); }
+#panel #pageHistoryAll {
+  border-top: 1px solid var(--line);
+  font-weight: 500;
+  color: var(--accent);
+}
 #panel #recentStatus {
   margin: 19px 14px;
   text-align: center;
@@ -1172,6 +1246,21 @@ nav .icon svg {
 #recentRows .row:is(:hover, :focus-visible) b {
   color: var(--accent);
   background: var(--chip);
+}
+@media (max-height: 480px) {
+  #panel #recentTabs h3 { padding-block: 2px 4px; }
+  #panel #recentFilter { margin-block: 3px 6px; }
+  #panel #recentStatus:not(:empty) { margin-block: 10px; }
+  #recentRows {
+    --limit: clamp(44px, 100vh - 210px, 220px);
+    max-height: var(--limit);
+    max-height: round(down, var(--limit), 44px);
+  }
+  #panel #recentRows .row {
+    height: 44px;
+    padding: 3px 14px;
+    gap: 10px;
+  }
 }
 .historyPages { display: flex; flex-wrap: wrap; justify-content: space-between; }
 .historyView {

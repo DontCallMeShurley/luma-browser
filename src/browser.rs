@@ -329,6 +329,7 @@ pub struct Browser {
     active: u64,
     seq: u64,
     closed: crate::recent::RecentTabs,
+    page_history: crate::page_history::Menu,
     db: profile::LiveLibrary,
     revision: Cell<u64>,
     bookmark_transfer: crate::bookmark_transfer::Transfer,
@@ -372,6 +373,7 @@ impl Browser {
             active: 1,
             seq: 1,
             closed: Default::default(),
+            page_history: Default::default(),
             profile_notice: if loaded.recovered {
                 Some("Bookmarks and settings restored. The backup excludes history.")
             } else if !loaded.recovery_ready {
@@ -432,6 +434,7 @@ impl Browser {
     }
     // Defer controller creation for restored background tabs until selection.
     unsafe fn restore_pages(&mut self, pages: session::Snapshot) {
+        self.page_history.clear();
         let initial = self.tabs.len() == 1
             && self.active().home
             && !self.active().pinned
@@ -645,6 +648,7 @@ impl Browser {
     }
     unsafe fn choose_with(&mut self, id: u64, focus: bool, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
+        self.page_history.clear();
         let target = &self.tabs[i];
         let mode = mode.for_target(target.home, target.view.is_some(), target.busy);
         self.find.end(self.active);
@@ -690,13 +694,14 @@ impl Browser {
         self.tell(json!({"kind":"action","cmd":name}));
     }
     unsafe fn open(&mut self, url: Option<String>) -> Outcome<()> {
-        self.open_at(self.tabs.len(), url)
+        self.open_at(self.tabs.len(), url, false)
     }
-    unsafe fn open_at(&mut self, index: usize, url: Option<String>) -> Outcome<()> {
+    unsafe fn open_at(&mut self, index: usize, url: Option<String>, pinned: bool) -> Outcome<()> {
         let id = self.seq + 1;
-        let Some(tab) = Tab::opening(id, url) else {
+        let Some(mut tab) = Tab::opening(id, url) else {
             return Ok(());
         };
+        tab.pinned = pinned;
         self.seq = id;
         self.tabs.insert(index, tab);
         // choose starts a controller for the new address. Publish the tab
@@ -737,7 +742,7 @@ impl Browser {
         }
     }
     unsafe fn release_view(tab: &mut Tab, find: &mut find::PageFind, url: &str) -> bool {
-        if !tab.view.as_ref().is_some_and(|v| v.can_unload(url)) {
+        if !tab.view.as_ref().is_some_and(|v| v.has_committed_url(url)) {
             return false;
         }
         find.end(tab.id);
@@ -754,8 +759,8 @@ impl Browser {
             post(Event::Quit);
             return;
         }
-        let t = self.tabs.remove(i);
-        self.closed.push(&t.url);
+        self.closed.record(&self.tabs, i);
+        let _removed = self.tabs.remove(i);
         let mode = SyncMode::Remove { index: i, id };
         if id == self.active {
             self.choose_with(self.tabs[i.min(self.tabs.len() - 1)].id, true, mode)
@@ -836,6 +841,41 @@ impl Browser {
         fs::write(&temp, serde_json::to_vec(&ids)?)?;
         fs::rename(temp, path)?;
         Ok(stage != "restored")
+    }
+    unsafe fn history_ready(
+        &mut self,
+        query: crate::page_history::Query,
+        mut entries: Vec<crate::page_history::Entry>,
+    ) {
+        use crate::page_history::Response;
+        let index = self.index(self.active).unwrap();
+        let tab = &self.tabs[index];
+        if query.id != self.active
+            || tab.home
+            || tab.busy
+            || !tab
+                .view
+                .as_ref()
+                .is_some_and(|v| v.has_committed_url(&tab.url))
+        {
+            entries.clear();
+        }
+        match self.page_history.finish(query, &tab.url, entries) {
+            Response::Reply(message) => self.tell(message),
+            Response::Jump { key: Some(key), .. } => {
+                if !tab
+                    .view
+                    .as_ref()
+                    .is_some_and(|v| v.history_jump(query.id, key).is_ok())
+                {
+                    self.notify("Page history changed. Try again.");
+                }
+            }
+            Response::Jump { key: None, .. } | Response::Stale => {
+                self.notify("Page history changed. Try again.");
+            }
+            Response::Ignored => {}
+        }
     }
     unsafe fn command(&mut self, m: Value) -> Outcome<bool> {
         let name = m["cmd"].as_str().unwrap_or("");
@@ -1141,13 +1181,26 @@ impl Browser {
                 if let Some(at) = m["id"].as_u64().and_then(|anchor| {
                     tab_order::right_of(&self.tabs, anchor, |t| (t.id, t.pinned))
                 }) {
-                    self.open_at(at, None)?;
+                    self.open_at(at, None, false)?;
+                }
+            }
+            "pageHistory" | "jumpHistory" | "dismissPageHistory" if self.ready => {
+                if let Some(q) = self.page_history.begin(&m, self.active) {
+                    let tab = self.active();
+                    if tab.home
+                        || tab.busy
+                        || !tab.view.as_ref().is_some_and(|v| {
+                            v.has_committed_url(&tab.url) && v.history_list(q).is_ok()
+                        })
+                    {
+                        self.history_ready(q, vec![]);
+                    }
                 }
             }
             "recentTabs" => self.tell(self.closed.list(&m)),
             "reopen" | "reopenRecent" => {
-                if let Some(s) = self.closed.reopen(&m) {
-                    self.open(Some(s))?
+                if let Some(entry) = self.closed.reopen(&m, &self.tabs, self.seq + 1) {
+                    self.open_at(entry.index, Some(entry.url), entry.pinned)?
                 }
             }
             "syncTabs" => self.sync(),
@@ -1171,11 +1224,10 @@ impl Browser {
             }
             "closeOthers" | "closeRight" | "closeMarked" => {
                 if let Some((fallback, removed)) =
-                    tab_order::take_batch(&mut self.tabs, self.active, &m)
+                    tab_order::take_batch(&mut self.tabs, self.active, &m, &mut self.closed)
                 {
                     for t in removed.into_iter().rev() {
                         self.find.end(t.id);
-                        self.closed.push(&t.url);
                     }
                     if self.index(self.active).is_none() {
                         self.choose(fallback, true);
@@ -1240,6 +1292,28 @@ impl Browser {
                         }
                     }
                     self.sync();
+                }
+            }
+            "saveSiteSearch" if self.ready => {
+                let saved = crate::profile::save_site_search(&self.dir, &mut self.db, &m);
+                if saved.is_ok() {
+                    self.library();
+                }
+                self.tell(
+                    json!({"kind":"siteSearchResult","ok":saved.is_ok(),"error":saved.err()}),
+                );
+                if saved == Ok(false) {
+                    self.notify("Could not update the settings backup");
+                }
+            }
+            "siteSearch" if self.ready => {
+                match (
+                    m["other"].as_bool(),
+                    crate::site_search::resolve(&self.db.site_search, &m),
+                ) {
+                    (Some(true), Some(url)) => self.open(Some(url))?,
+                    (Some(false), Some(url)) => self.navigate(url)?,
+                    _ => self.notify("Check the search shortcut and try again."),
                 }
             }
             "open" | "go" => {
@@ -1466,6 +1540,7 @@ impl Browser {
                     &m,
                 ) {
                     Ok(change) => {
+                        self.page_history.clear();
                         self.closed.retain(|url| !change.forgotten.contains(url));
                         for t in &mut self.tabs {
                             if change.forgotten.contains(&t.url) {
@@ -1490,6 +1565,7 @@ impl Browser {
             }
             "forget" => {
                 self.db.history.retain(|t| t.url != url);
+                self.page_history.clear();
                 self.closed.retain(|u| u != url);
                 for t in &mut self.tabs {
                     if t.url == url {
@@ -1502,6 +1578,7 @@ impl Browser {
             }
             "clearHistory" => {
                 self.db.history.clear();
+                self.page_history.clear();
                 self.closed.clear();
                 self.pending = None;
                 for t in &mut self.tabs {
@@ -1603,6 +1680,12 @@ impl Browser {
         match e {
             Event::Captured(ok) => self.tell(json!({"kind":"captured","ok":ok})),
             Event::Quit => return Ok(false),
+            Event::PageHistory(query, entries) => self.history_ready(query, entries),
+            Event::HistoryUnavailable(id) => {
+                if self.active == id {
+                    self.notify("Page history changed. Try again.");
+                }
+            }
             Event::Timeout if self.testing => return Err("The interface test timed out".into()),
             Event::Timeout if !self.ready => {
                 return Err("The interface did not start in time".into())
@@ -1698,6 +1781,9 @@ impl Browser {
             }
             Event::Update(id) | Event::Loading(id, ..) | Event::Visit(id, ..) => {
                 if matches!(e, Event::Loading(_, true, ..)) {
+                    if self.active == id {
+                        self.page_history.clear();
+                    }
                     self.find.end(id);
                 }
                 if let Some(i) = self.index(id) {

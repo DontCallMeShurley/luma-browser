@@ -1,8 +1,10 @@
 """Offline traversal protocol checks. No sockets, browser processes or real profiles."""
 import json
 import unittest
+from pathlib import Path
 from unittest.mock import Mock, patch
 
+import cache_trial
 import navigation
 import traversal
 
@@ -35,6 +37,27 @@ class TraversalTest(unittest.TestCase):
     def seed(self):
         for _ in range(5):
             self.accept(self.report())
+
+    def test_development_cache_flag_is_isolated_and_counterbalanced(self):
+        for name, flag in [("chrome", "--benchmark-traversal"), ("luma", "--benchmark-navigation")]:
+            with self.assertRaises(ValueError):
+                navigation.launch(name, None, {}, None, None, flag, cache_trial=True)
+
+        def sample(name, exe, row, *, cache_trial):
+            self.assertEqual(name, "luma")
+            self.assertEqual(row["browser"] == "experimental", cache_trial)
+            value = 500 if not row["pair"] else 2 if cache_trial else 10
+            for prefix in ("", "back_", "forward_"):
+                row[prefix + "median_ms"] = value
+                row[prefix + "restores"] = 0
+
+        with patch.object(traversal, "run", sample), patch("builtins.print"):
+            data = cache_trial.experiment(Path(__file__), 2)
+        self.assertEqual([r["browser"] for r in data["warmup"]], ["experimental", "default"])
+        self.assertEqual([r["browser"] for r in data["samples"]],
+                         ["default", "experimental", "experimental", "default"])
+        self.assertEqual(data["summary"]["default"]["combined"]["median_ms"], 10)
+        self.assertEqual(data["summary"]["experimental"]["combined"]["median_ms"], 2)
 
     def test_mixed_traversal(self):
         self.seed()

@@ -31,6 +31,8 @@ enum Event {
     Timeout,
     Captured(bool),
     FindReady(u64, bool, bool),
+    PageHistory(page_history::Query, Vec<page_history::Entry>),
+    HistoryUnavailable(u64),
     Command(Value),
     Loading(u64, bool, NavigationToken),
     Visit(u64, NavigationToken),

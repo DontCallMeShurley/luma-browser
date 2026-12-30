@@ -70,6 +70,29 @@ function checkLargeLibrary() {
     const matches = $$("#panel [data-go]");
     if (matches.length !== 7 || matches[6].dataset.go !== stars[5].url)
       throw Error("Address suggestions");
+    // Narrowing a query can change which copy of a duplicate address wins.
+    const link = (title, suffix = "a") => ({title, url:"https://library.invalid/" + suffix});
+    db = {...db, stars:[link("Bird"), link("Birdsong"), link("Seashell", "b")],
+      history:[link("Birds of prey", "c")]};
+    function checkMatches(term, titles) {
+      query.value = term;
+      suggestions(query);
+      const hits = $$("#panel [data-go]").slice(1);
+      if (hits.length !== titles.length ||
+          hits.some((row, i) => row.querySelector("span").firstChild.textContent !== titles[i]))
+        throw Error("Incorrect suggestions for " + term);
+    }
+    checkMatches("bir", ["Bird", "Birds of prey"]);
+    checkMatches("birds", ["Birdsong", "Birds of prey"]);
+    checkMatches("birds xyz", []);
+    checkMatches("birds", ["Birdsong", "Birds of prey"]);
+    checkMatches("sea", ["Seashell"]);
+    db.stars = [link("Seascape", "d")];
+    checkMatches("seas", ["Seascape"]);
+    db.stars = [...Array.from({length:75}, () => link("Seashell")), link("Seasons")];
+    checkMatches("sea", ["Seashell"]);
+    checkMatches("seasons", ["Seasons"]);
+    db = {...previous, stars, show_bar:true};
     query.value = "@bookmarks Nested";
     suggestions(query);
     const found = $$('#scopeResults[data-scope="bookmarks"] [data-go]');
@@ -87,6 +110,21 @@ function checkLargeLibrary() {
     query.value = text;
     db = previous;
     renderBar();
+  }
+}
+async function checkHistoryMenu(wait, url) {
+  const id = state.active;
+  for (const [control, offset, title, expected] of [
+    ["back", -1, "Luma First", url],
+    ["forward", 1, "Luma Second", url + "second"],
+  ]) {
+    const selector = '#pageHistoryRows [data-history-offset="' + offset + '"]';
+    $("#" + control).dispatchEvent(new MouseEvent("contextmenu", {bubbles:true, cancelable:true}));
+    await wait("read " + control + " history for this tab", () => $(selector) &&
+      $(selector).textContent.includes("127.0.0.1") && state.active === id);
+    $(selector).click();
+    await wait("jump via " + control + " history", () => !panel && state.active === id &&
+      current().url === expected && current().title === title && !current().busy && db.history[0]?.url === expected);
   }
 }
 async function checkHistoryFilters(wait, url) {
@@ -354,6 +392,22 @@ async function checkTabGroups(wait) {
   };
   await wait("assign a color and name to marked tabs", () => !panel && grouped());
   clearMarks();
+  const groupButton = id => tabNodes.get(id)?.querySelector("[data-group-toggle]");
+  groupButton(a).click();
+  await wait("collapse two tabs and keep all four open", () => state.active === c &&
+    state.tabs.length === 4 && tablist.children.length === 3 && !tabNodes.get(b)?.isConnected &&
+    groupButton(a)?.getAttribute("aria-expanded") === "false" && groupButton(a).textContent === "2");
+  send("select", {id:b});
+  await wait("select a hidden tab and reveal its group", () => state.active === b &&
+    tablist.children.length === 4 && grouped() && groupButton(b)?.getAttribute("aria-expanded") === "true");
+  groupButton(a).click();
+  await wait("keep the active group member visible", () => state.active === b &&
+    !tabNodes.get(a)?.isConnected && groupButton(b)?.getAttribute("aria-expanded") === "false");
+  groupButton(b).click();
+  await wait("expand the group without changing tabs", () =>
+    state.active === b && tablist.children.length === 4 && grouped());
+  send("select", {id:c});
+  await wait("return to the ungrouped tab", () => state.active === c && grouped());
   choose(a, "tabGroup", []);
   $("#markGroup").click();
   await wait("select a named group without switching pages", () => !panel && ordered([keep, a, b, c]));
@@ -430,6 +484,35 @@ async function checkLiveDraft(wait, url) {
   send("close", { id: draft });
   await wait("close draft and return to original tab", () => state.active === previous &&
     !state.tabs.some(t => t.id === draft));
+}
+async function checkSiteSearch(wait) {
+  const template = "https://library.invalid/find?q=%s";
+  action("settings");
+  $("#panel [data-action=siteSearch]").click();
+  $("#addSiteSearch").click();
+  for (const [id, value] of [["#siteKeyword", "books"], ["#siteTemplate", template]]) {
+    $(id).value = value;
+    $(id).dispatchEvent(new Event("input", {bubbles:true}));
+  }
+  $("#saveSiteSearch").click();
+  await wait("save search shortcut", () => db.site_search?.length === 1 &&
+    db.site_search[0].template === template && $("#siteSearchRows [data-edit-site]"));
+  hide();
+  addr.focus();
+  addr.value = "@books A & B";
+  addr.dispatchEvent(new Event("input", {bubbles:true}));
+  await wait("preview search host without navigating", () => state.home &&
+    $("#siteSearchHost")?.textContent.includes("library.invalid"));
+  hide();
+  addr.value = "";
+  addr.blur();
+  action("settings");
+  $("#panel [data-action=siteSearch]").click();
+  $("#siteSearchRows [data-remove-site]").click();
+  $("#confirmSiteRemoval").click();
+  await wait("remove search shortcut", () => !db.site_search?.length && $("#addSiteSearch") &&
+    !$("#siteSearchRows [data-edit-site]"));
+  hide();
 }
 async function checkUnloadBackground(wait, url) {
   const original = state.active, before = state.tabs.map(t => t.id), opened = [];
@@ -510,10 +593,34 @@ async function checkUnloadBackground(wait, url) {
   await wait("reopen a selected closed copy", () => !panel && state.tabs.length === before.length + 1 &&
     current().url === url && !current().busy && current().title === "Luma First" && !before.includes(state.active));
   const reopened = state.active;
+  await wait("keep the selected copy unpinned", () => !current().pinned &&
+    state.tabs[before.length].id === reopened && !opened.includes(reopened));
+  send("reopen");
+  await wait("reopen the pinned copy at the start", () => current().pinned && current().url === url &&
+    !current().busy && current().title === "Luma First" && state.tabs[0].id === state.active &&
+    !opened.includes(state.active) && state.tabs.length === before.length + 2);
+  const restoredPin = state.active;
+  send("reopen");
+  await wait("reopen the earlier copy before its neighbor", () => current().url === url && !current().pinned &&
+    !current().busy && state.tabs.length === before.length + 3 && state.tabs.at(-2).id === state.active &&
+    state.tabs.at(-1).id === reopened && state.tabs[0].id === restoredPin && !opened.includes(state.active));
+  const earlier = state.active;
   send("select", { id: original });
-  send("close", { id: reopened });
+  for (const id of [restoredPin, earlier, reopened]) send("close", {id});
   await wait("return after reopening", () => state.active === original &&
     state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
+  send("open", {url:url + "second"});
+  await wait("open a page over Home", () => current().title === "Luma Second" && !current().busy &&
+    state.tabs.length === before.length + 1);
+  const homeId = state.active;
+  send("back");
+  await wait("Home has a forward page", () => state.home && state.forward && state.active === homeId);
+  send("close", {id:homeId});
+  await wait("close Home with a hidden page", () => state.active === original && state.tabs.length === before.length);
+  action("recentTabs");
+  await wait("exclude Home's hidden page from recently closed", () =>
+    !$("#recentRows").hasAttribute("aria-busy") && $("#recentRows").firstElementChild?.title === url);
+  hide();
 }
 async function checkUnloadTab(wait, url) {
   const original = state.active, count = state.tabs.length;
@@ -605,6 +712,7 @@ async function checkDesktop(url) {
     await wait("English UI", () => state.home && current().title === "New tab" && $("#logo img")?.naturalWidth);
     checkLargeLibrary();
     await checkTabGroups(wait);
+    await checkSiteSearch(wait);
     action("settings");
     for (const code of ["es", "ru", "en"]) {
       const field = $("#language");
@@ -632,6 +740,7 @@ async function checkDesktop(url) {
     go(url + "second");
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
+    await checkHistoryMenu(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
     await checkUnloadBackground(wait, url);
@@ -705,6 +814,7 @@ async function check(url, online) {
     checkLargeLibrary();
     passed.push("large bookmark library");
     await checkTabGroups(wait);
+    await checkSiteSearch(wait);
     action("about");
     $("#panel [data-action=licenses]").click();
     await wait("embedded licenses", () => $("#notices")?.textContent.includes("MIT License") &&
@@ -754,6 +864,7 @@ async function check(url, online) {
     go(url + "second");
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
     await checkHistoryFilters(wait, url);
+    await checkHistoryMenu(wait, url);
     await checkReloadBypass(wait, url);
     await checkUnloadTab(wait, url);
     await checkUnloadBackground(wait, url);

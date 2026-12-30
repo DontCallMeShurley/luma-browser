@@ -35,16 +35,20 @@ addEventListener("pageshow", async event => {
   const rect = link.getBoundingClientRect();
   const elapsed = performance.now();
   const nav = performance.getEntriesByType("navigation")[0];
+  // Use the same history scope for index, key and length. history.length can
+  // also include the WebView host’s initial blank page during the first load.
   const entry = window.navigation?.currentEntry;
+  const entries = window.navigation?.entries();
   const response = await fetch("/layout", {
     method: "POST",
     body: JSON.stringify({
       run, path: location.pathname + location.search + location.hash,
       prior: sessionStorage.getItem("handoff"), key: entry?.key, index: entry?.index,
-      length: history.length, restored: event.persisted, type: nav.type,
+      length: entries?.length, restored: event.persisted, type: nav.type,
       origin: performance.timeOrigin, elapsed, loaded: nav.loadEventStart,
       notRestoredReasons: !event.persisted && nav.type === "back_forward" ? restoreReasons(nav) : undefined,
       valid: event.isTrusted && window === top && entry?.url === location.href &&
+        entries?.[entry.index]?.key === entry.key &&
         document.readyState === "complete" && document.fonts.status === "loaded" &&
         rect.width === 320 && rect.height === 32 && rect.left >= 0 && rect.top >= 0 &&
         rect.right <= innerWidth && rect.bottom <= innerHeight

@@ -3,6 +3,7 @@
 use crate::{
     i18n::{self, tr},
     library::*,
+    page_history::{Entry, Query, Response},
     session::{self, Snapshot, Startup},
     smoke,
     tab_state::{SyncMode, TabRevision},
@@ -10,20 +11,71 @@ use crate::{
 #[cfg(not(test))]
 use crate::{profile, shell};
 use serde_json::{json, Value};
+#[cfg(not(test))]
+use std::fs;
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
-    ffi::{c_char, CStr},
+    ffi::{c_char, c_void, CStr, CString},
     path::PathBuf,
 };
-#[cfg(not(test))]
-use std::{ffi::CString, fs};
+
+type HistoryPush = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char);
 
 #[cfg(not(test))]
 extern "C" {
     fn luma_run(html: *const c_char, locale: *const c_char, test: i32) -> i32;
     fn luma_native(action: *const c_char, id: u64, value: *const c_char);
     fn luma_unload(id: u64, expected_url: *const c_char) -> i32;
+    fn luma_history_item(id: u64, offset: i32, ctx: *mut c_void, push: HistoryPush) -> i32;
+    fn luma_history_go(id: u64, offset: i32, current: *const c_char, target: *const c_char) -> i32;
+}
+
+#[cfg(test)]
+unsafe fn luma_history_item(_: u64, _: i32, _: *mut c_void, _: HistoryPush) -> i32 {
+    0
+}
+#[cfg(test)]
+unsafe fn luma_history_go(_: u64, _: i32, _: *const c_char, _: *const c_char) -> i32 {
+    0
+}
+
+// The adapters call this synchronously with a stack slot and borrowed strings.
+// Reject invalid UTF-8 rather than changing an address used for the jump check.
+unsafe extern "C" fn push_history(ctx: *mut c_void, url: *const c_char, title: *const c_char) {
+    if ctx.is_null() || url.is_null() || title.is_null() {
+        return;
+    }
+    let (Ok(url), Ok(title)) = (CStr::from_ptr(url).to_str(), CStr::from_ptr(title).to_str())
+    else {
+        return;
+    };
+    *ctx.cast::<Option<Entry>>() = Some(Entry {
+        url: url.to_owned(),
+        title: title.to_owned(),
+        key: None,
+    });
+}
+
+fn history_entries(query: Query) -> Vec<Entry> {
+    let mut entries = Vec::new();
+    for n in 0..=crate::page_history::LIMIT {
+        let mut item: Option<Entry> = None;
+        let ctx = std::ptr::from_mut(&mut item).cast();
+        if unsafe { luma_history_item(query.id, n * query.step, ctx, push_history) } != 1 {
+            break;
+        }
+        let Some(entry) = item else { return Vec::new() };
+        entries.push(entry);
+    }
+    entries
+}
+
+fn history_go(id: u64, offset: i32, current: String, target: String) -> bool {
+    let (Ok(current), Ok(target)) = (CString::new(current), CString::new(target)) else {
+        return false;
+    };
+    unsafe { luma_history_go(id, offset, current.as_ptr(), target.as_ptr()) == 1 }
 }
 
 #[cfg(not(test))]
@@ -166,6 +218,7 @@ struct App {
     revision: Cell<u64>,
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
+    page_history: crate::page_history::Menu,
     tab_revision: TabRevision,
     tabs: Vec<Tab>,
     active: u64,
@@ -186,6 +239,7 @@ impl App {
             revision: Cell::new(0),
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
+            page_history: Default::default(),
             tab_revision: TabRevision::default(),
             tabs: vec![Tab::new(1)],
             active: 1,
@@ -393,6 +447,8 @@ impl App {
     }
     fn select_with(&mut self, id: u64, mode: SyncMode) {
         let Some(i) = self.index(id) else { return };
+        // Selection also dismisses menus after a restore, explicit load or Home.
+        self.page_history.clear();
         self.active = id;
         self.panel = None;
         tell(json!({"kind":"dismiss"}));
@@ -420,10 +476,11 @@ impl App {
         }
     }
     fn open(&mut self, url: Option<String>) {
-        self.open_at(self.tabs.len(), url)
+        self.open_at(self.tabs.len(), url, false)
     }
-    fn open_at(&mut self, index: usize, url: Option<String>) {
+    fn open_at(&mut self, index: usize, url: Option<String>, pinned: bool) {
         let mut tab = Tab::new(self.seq + 1);
+        tab.pinned = pinned;
         if let Some(address) = url {
             let Some(url) = safe_url(&address) else {
                 return;
@@ -485,8 +542,8 @@ impl App {
             native("quit", 0, "");
             return;
         }
-        let t = self.tabs.remove(i);
-        self.closed.push(&t.url);
+        self.closed.record(&self.tabs, i);
+        self.tabs.remove(i);
         native("close", id, "");
         let mode = SyncMode::Remove { index: i, id };
         if id == self.active {
@@ -510,10 +567,20 @@ impl App {
         if !tab.loaded {
             return;
         }
+        let canonical = safe_url(&url);
+        if id == self.active
+            && (busy
+                || visited
+                || canonical.as_deref() != Some(tab.url.as_str())
+                || back != tab.back
+                || forward != tab.forward)
+        {
+            self.page_history.clear();
+        }
         tab.busy = busy;
         tab.back = back;
         tab.forward = forward;
-        if let Some(canonical) = safe_url(&url) {
+        if let Some(canonical) = canonical {
             if tab.url != canonical {
                 tab.resumable = false;
                 tab.resume_zoom = None;
@@ -535,6 +602,38 @@ impl App {
         // The queue resolves the ID at dispatch time. This callback updates
         // only that existing slot and cannot select, add or reorder a tab.
         self.sync_with(SyncMode::Update(i));
+    }
+    fn history_command(&mut self, m: &Value, index: usize) {
+        let Some(query) = self.page_history.begin(m, self.active) else {
+            return;
+        };
+        let tab = &self.tabs[index];
+        let current = &tab.url;
+        let entries = if query.id == tab.id
+            && tab.loaded
+            && !tab.home
+            && !tab.busy
+            && safe_url(current).is_some()
+        {
+            history_entries(query)
+        } else {
+            Vec::new()
+        };
+        match self.page_history.finish(query, current, entries) {
+            Response::Reply(message) => tell(message),
+            Response::Jump {
+                offset,
+                current,
+                target,
+                key,
+            } => {
+                if key.is_some() || !history_go(query.id, offset, current, target) {
+                    notice("Page history changed. Try again.");
+                }
+            }
+            Response::Stale => notice("Page history changed. Try again."),
+            Response::Ignored => {}
+        }
     }
     fn command(&mut self, m: Value) {
         let cmd = m["cmd"].as_str().unwrap_or("");
@@ -588,6 +687,7 @@ impl App {
                 return;
             }
             "dismiss" => {
+                self.page_history.clear();
                 self.panel = None;
                 tell(json!({"kind":"dismiss"}));
                 self.size();
@@ -598,7 +698,7 @@ impl App {
                 if let Some(at) = m["id"].as_u64().and_then(|anchor| {
                     crate::tab_order::right_of(&self.tabs, anchor, |t| (t.id, t.pinned))
                 }) {
-                    self.open_at(at, None);
+                    self.open_at(at, None, false);
                 }
                 return;
             }
@@ -623,22 +723,24 @@ impl App {
                 }
                 return;
             }
+            "pageHistory" | "jumpHistory" | "dismissPageHistory" => {
+                return self.history_command(&m, i)
+            }
             "recentTabs" => return tell(self.closed.list(&m)),
             "reopen" | "reopenRecent" => {
-                if let Some(s) = self.closed.reopen(&m) {
-                    self.open(Some(s))
+                if let Some(entry) = self.closed.reopen(&m, &self.tabs, self.seq + 1) {
+                    self.open_at(entry.index, Some(entry.url), entry.pinned);
                 }
                 return;
             }
             "closeOthers" | "closeRight" | "closeMarked" => {
                 let Some((fallback, removed)) =
-                    crate::tab_order::take_batch(&mut self.tabs, self.active, &m)
+                    crate::tab_order::take_batch(&mut self.tabs, self.active, &m, &mut self.closed)
                 else {
                     return;
                 };
                 for t in removed.into_iter().rev() {
                     native("close", t.id, "");
-                    self.closed.push(&t.url);
                 }
                 if self.index(self.active).is_none() {
                     return self.select(fallback);
@@ -686,6 +788,27 @@ impl App {
                     native("mute", id, if t.muted { "1" } else { "0" });
                 }
             }
+            "saveSiteSearch" if self.ready => {
+                let saved = crate::profile::save_site_search(&self.dir, &mut self.db, &m);
+                if saved.is_ok() {
+                    self.library();
+                }
+                tell(json!({"kind":"siteSearchResult","ok":saved.is_ok(),"error":saved.err()}));
+                if saved == Ok(false) {
+                    notice("Could not update the settings backup");
+                }
+                return;
+            }
+            "siteSearch" if self.ready => {
+                match (
+                    m["other"].as_bool(),
+                    crate::site_search::resolve(&self.db.site_search, &m),
+                ) {
+                    (Some(true), Some(url)) => return self.open(Some(url)),
+                    (Some(false), Some(url)) => return self.navigate(&url),
+                    _ => notice("Check the search shortcut and try again."),
+                }
+            }
             "go" | "open" => {
                 if let Some(s) = resolve(url, &self.db.engine) {
                     if cmd == "open" {
@@ -707,6 +830,7 @@ impl App {
             "back" | "forward" | "reload" | "reloadBypass" | "stop"
                 if !self.current().home && self.current().loaded =>
             {
+                self.page_history.clear();
                 native(cmd, self.active, "")
             }
             "find" if !self.current().home => self.action("find"),
@@ -884,6 +1008,7 @@ impl App {
                     &m,
                 ) {
                     Ok(change) => {
+                        self.page_history.clear();
                         self.closed.retain(|url| !change.forgotten.contains(url));
                         for t in &mut self.tabs {
                             if change.forgotten.contains(&t.url) {
@@ -906,6 +1031,7 @@ impl App {
                 }
             }
             "forget" | "clearHistory" => {
+                self.page_history.clear();
                 let clear = cmd == "clearHistory";
                 if clear && self.session_file == SessionFile::Unreadable {
                     self.session_file = SessionFile::NeedsWrite;
@@ -1199,6 +1325,117 @@ mod tests {
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
     }
 
+    #[test]
+    fn history_callback_copies_exact_addresses_and_rejects_invalid_utf8() {
+        fn collect(url: &[u8], title: &[u8]) -> Option<Entry> {
+            let mut item = None;
+            let url = CString::new(url).unwrap();
+            let title = CString::new(title).unwrap();
+            unsafe {
+                push_history(
+                    std::ptr::from_mut(&mut item).cast(),
+                    url.as_ptr(),
+                    title.as_ptr(),
+                );
+            }
+            item
+        }
+        let raw = "https://Example.org:443/page?q=%2f#part";
+        let entry = collect(raw.as_bytes(), "Résumé".as_bytes()).unwrap();
+        assert_eq!(entry.url, raw);
+        assert_eq!(entry.title, "Résumé");
+        assert!(entry.key.is_none());
+        assert!(collect(raw.as_bytes(), b"").unwrap().title.is_empty());
+        assert!(collect(b"\xff", b"title").is_none());
+        assert!(collect(raw.as_bytes(), b"\xff").is_none());
+    }
+
+    #[test]
+    fn unavailable_page_history_returns_only_an_empty_reply() {
+        let mut app = background_tabs();
+        let original = app.current().url.clone();
+        for (request, direction, loaded, home, busy) in [
+            (1, "back", true, false, false), // No native history in a unit test.
+            (2, "forward", true, false, true),
+            (3, "back", false, false, false),
+            (4, "forward", true, true, false),
+        ] {
+            let index = app.index(app.active).unwrap();
+            let tab = &mut app.tabs[index];
+            tab.loaded = loaded;
+            tab.home = home;
+            tab.busy = busy;
+            let sent = messages(|| {
+                app.command(
+                    json!({"cmd":"pageHistory","requestId":request,"id":3,"direction":direction}),
+                );
+            });
+            assert_eq!(
+                sent,
+                vec![json!({"kind":"pageHistory","requestId":request,"id":3,
+                "direction":direction,"ok":false,"items":[]})]
+            );
+            assert!(messages(|| app.command(json!({"cmd":"dismissPageHistory",
+                "requestId":request,"id":3,"direction":direction})))
+            .is_empty());
+            assert_eq!(app.current().id, 3);
+            assert_eq!(app.current().url, original);
+        }
+    }
+
+    #[test]
+    fn page_history_is_revoked_on_switch_or_load_but_not_on_title_changes() {
+        fn seed(app: &mut App, request: u64) -> Value {
+            let current = app.current().url.clone();
+            let mut message =
+                json!({"cmd":"pageHistory","id":3,"requestId":request,"direction":"back"});
+            let query = app.page_history.begin(&message, app.active).unwrap();
+            let entries = [current.clone(), "https://example.org/previous".to_owned()]
+                .into_iter()
+                .map(|url| Entry {
+                    url,
+                    title: String::new(),
+                    key: None,
+                })
+                .collect();
+            assert!(matches!(
+                app.page_history.finish(query, &current, entries),
+                Response::Reply(_)
+            ));
+            message["cmd"] = json!("jumpHistory");
+            message["offset"] = json!(-1);
+            message
+        }
+        let mut app = background_tabs();
+        let current = app.current().url.clone();
+        let jump = seed(&mut app, 1);
+        app.select(4);
+        app.select(3);
+        assert!(messages(|| app.command(jump)).is_empty());
+
+        let jump = seed(&mut app, 2);
+        app.page(
+            3,
+            current.clone(),
+            "Updated".into(),
+            false,
+            true,
+            true,
+            false,
+        );
+        // The menu survives a title change. Rechecking its path against the
+        // empty native test stub must yield a stale notice, never a URL load.
+        let sent = messages(|| app.command(jump));
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["kind"], "notice");
+
+        let jump = seed(&mut app, 3);
+        app.page(3, current.clone(), String::new(), true, true, true, false);
+        assert!(messages(|| app.command(jump)).is_empty());
+        assert_eq!(app.current().url, current);
+        assert!(app.current().busy);
+    }
+
     fn recent_list(app: &mut App) -> Value {
         let sent = messages(|| app.command(json!({"cmd":"recentTabs"})));
         assert_eq!(sent.len(), 1);
@@ -1248,6 +1485,85 @@ mod tests {
     }
 
     #[test]
+    fn pinned_reopen_publishes_the_restored_position_in_the_first_snapshot() {
+        let mut app = background_tabs();
+        app.tabs[1].pinned = true;
+        app.ready = true;
+        app.sync();
+        app.command(json!({"cmd":"close","id":1}));
+        let list = recent_list(&mut app);
+        let choice = json!({"cmd":"reopenRecent","revision":list["revision"],"index":0,
+                            "pinned":false,"url":"https://ignored.invalid/"});
+        let state = one_tab_update(&mut app, choice.clone());
+        assert_eq!(state["kind"], "state");
+        assert_eq!(state["active"], 6);
+        assert_eq!(state["tabs"][0]["id"], 6);
+        assert_eq!(state["tabs"][0]["pinned"], true);
+        assert_eq!(state["tabs"][0]["url"], "https://example.org/1");
+        assert_eq!(state["tabs"][0]["busy"], true);
+        assert_eq!(state["reopen"], false);
+        assert_eq!(
+            order(&app),
+            [(6, true), (2, true), (3, false), (4, false), (5, false)]
+        );
+
+        app.close(6);
+        let newer = recent_list(&mut app);
+        assert_eq!(list["urls"], newer["urls"]);
+        assert_ne!(list["revision"], newer["revision"]);
+        assert!(messages(|| app.command(choice)).is_empty());
+        assert_eq!(recent_list(&mut app), newer);
+        assert_eq!(app.seq, 6);
+        app.command(json!({"cmd":"reopen"}));
+        assert_eq!(app.active, 7);
+        assert!(app.current().pinned);
+        assert_eq!(app.index(7), Some(0));
+    }
+
+    #[test]
+    fn reverse_batch_reopen_uses_fresh_ids_and_keeps_the_original_strip_order() {
+        let mut app = background_tabs();
+        for tab in &mut app.tabs {
+            tab.url = format!("https://example.org/{}", tab.id);
+        }
+        let targets = marked_targets(&app, &[2, 3, 5]);
+        app.ready = true;
+        app.sync();
+        app.command(json!({"cmd":"closeMarked","id":3,"targets":targets}));
+        assert_eq!(order(&app), [(1, true), (4, false)]);
+        for (index, old_id, fresh, position) in [(2, 5, 6, 2), (1, 3, 7, 1), (0, 2, 8, 1)] {
+            let list = recent_list(&mut app);
+            let update = one_tab_update(
+                &mut app,
+                json!({"cmd":"reopenRecent","revision":list["revision"],"index":index}),
+            );
+            assert_eq!(update["kind"], "tabInserted");
+            assert_eq!(update["index"], position);
+            assert_eq!(update["active"], fresh);
+            assert_eq!(app.current().url, format!("https://example.org/{old_id}"));
+        }
+        assert_eq!(
+            order(&app),
+            [(1, true), (8, false), (7, false), (4, false), (6, false)]
+        );
+        assert!(app.closed.is_empty());
+    }
+
+    #[test]
+    fn closing_home_with_forward_history_or_quitting_never_records_an_address() {
+        let mut app = background_tabs();
+        app.tabs[2].back = false;
+        app.command(json!({"cmd":"back"}));
+        assert!(app.current().home && !app.current().url.is_empty());
+        app.close(3);
+        assert!(app.closed.is_empty());
+        app.tabs.truncate(1);
+        app.active = 1;
+        app.close(1);
+        assert!(app.closed.is_empty());
+    }
+
+    #[test]
     fn history_commands_discard_all_closed_copies_and_invalidate_choices() {
         let dir = crate::profile::tests::Temp::new();
         let mut app = background_tabs();
@@ -1255,7 +1571,11 @@ mod tests {
         let remove = "https://example.org/1";
         let keep = "https://example.org/0";
         for url in [remove, keep, remove] {
-            app.closed.push(url);
+            app.open(Some(url.to_owned()));
+            if url == remove {
+                app.command(json!({"cmd":"togglePinned"}));
+            }
+            app.close(app.active);
         }
         let old = recent_list(&mut app);
         app.command(json!({"cmd":"forget","url":remove}));
@@ -1267,6 +1587,7 @@ mod tests {
         let cleared = recent_list(&mut app);
         assert_eq!(cleared["urls"], json!([]));
         assert_ne!(cleared["revision"], updated["revision"]);
+        assert!(messages(|| app.command(json!({"cmd":"reopen"}))).is_empty());
         assert_eq!(app.tabs.len(), 5);
     }
 
@@ -1341,7 +1662,8 @@ mod tests {
         let address = |n: u64| format!("https://example.org/{n}");
         app.db.history = (0..=2).map(|n| Link::new("Test", &address(n))).collect();
         for i in 0..=2 {
-            app.closed.push(&address(i));
+            app.open(Some(address(i)));
+            app.close(app.active);
         }
         let closed = recent_list(&mut app);
         app.previous = Some(Snapshot {
@@ -1434,6 +1756,8 @@ mod tests {
     #[test]
     fn single_tab_changes_publish_one_row_or_removal_with_the_final_selection() {
         let mut app = background_tabs();
+        // The compact insertion protocol is only used for unpinned tabs.
+        app.tabs[0].pinned = false;
         app.ready = true;
         app.sync();
         let right = messages(|| app.command(json!({"cmd":"newRight","id":1})));
@@ -2285,6 +2609,58 @@ mod tests {
         assert_eq!(app.revision.get(), 2);
         assert_eq!(app.db.stars[0].folders, ["Work", "Drafts"]);
         assert_eq!(order(&app), [(1, false)]);
+    }
+
+    #[test]
+    fn site_shortcuts_use_the_confirmed_template_and_never_fall_back_to_web_search() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.start();
+        let template = "https://library.invalid/search?q=%s&lang=en";
+        let sites = json!([{"keyword":"books","template":template}]);
+        let save = json!({"cmd":"saveSiteSearch","previous":[],"sites":sites});
+        let sent = messages(|| app.command(save.clone()));
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["kind"], "library");
+        assert_eq!(sent[0]["data"]["site_search"], sites);
+        assert_eq!(sent[1]["kind"], "siteSearchResult");
+        assert_eq!(sent[1]["ok"], true);
+        let stale = messages(|| app.command(save));
+        assert_eq!(stale.len(), 1);
+        assert_eq!(stale[0]["ok"], false);
+
+        let mut search = json!({"cmd":"siteSearch","keyword":"books","template":template,
+            "query":"C++ & Rust #1","other":false,"url":"https://ignored.invalid/"});
+        for (key, value) in [
+            ("template", json!("https://other.invalid/?q=%s")),
+            ("keyword", json!("missing")),
+            ("other", json!(1)),
+            ("query", json!(" ")),
+        ] {
+            let mut invalid = search.clone();
+            invalid[key] = value;
+            let sent = messages(|| app.command(invalid));
+            assert_eq!(sent[0]["kind"], "notice");
+            assert!(app.current().home);
+            assert_eq!(app.tabs.len(), 1);
+        }
+        app.command(search.clone());
+        assert_eq!(app.tabs.len(), 1);
+        let actual = url::Url::parse(&app.current().url).unwrap();
+        assert_eq!(actual.host_str(), Some("library.invalid"));
+        let params: std::collections::HashMap<_, _> = actual.query_pairs().collect();
+        assert_eq!(params["q"], "C++ & Rust #1");
+        assert_eq!(params["lang"], "en");
+
+        search["other"] = json!(true);
+        app.command(search.clone());
+        assert_eq!(app.tabs.len(), 2);
+        assert_eq!(app.current().url, actual.as_str());
+        app.command(json!({"cmd":"saveSiteSearch","previous":sites,"sites":[]}));
+        let rejected = messages(|| app.command(search));
+        assert_eq!(rejected[0]["kind"], "notice");
+        assert_eq!(app.tabs.len(), 2);
+        assert!(app.db.site_search.is_empty());
     }
 
     #[test]

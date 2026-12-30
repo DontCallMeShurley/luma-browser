@@ -96,7 +96,8 @@ class Sequence(navigation.Sequence):
         if step == 0:
             self.first_index, self.first_length = index, length
         if index != self.first_index + page or length != self.first_length + min(step, 4):
-            raise ValueError("Unexpected browser entry index or history length")
+            raise ValueError(f"Unexpected browser entry index or history length, got {index}/{length}, "
+                             f"expected {self.first_index + page}/{self.first_length + min(step, 4)}")
         if step < 5:
             if kind != "navigate" or restored or key in self.keys:
                 raise ValueError("Expected a fresh history entry during setup")
@@ -174,12 +175,13 @@ class Handler(navigation.Handler):
             self.send_error(400)
 
 
-def run(name, exe, sample):
+def run(name, exe, sample, *, cache_trial=False):
     seq = Sequence()
     sample.update(traversal_ms=seq.timings, restored=seq.restored, fetched=seq.fetched,
                   navigation_type=seq.types, extra_wait_ms=seq.extra_waits,
                   not_restored_reasons=seq.diagnostics)
-    navigation.launch(name, exe, sample, seq, Handler, "--benchmark-traversal")
+    options = {"cache_trial": True} if cache_trial else {}
+    navigation.launch(name, exe, sample, seq, Handler, "--benchmark-traversal", **options)
     sample.update(median_ms=median(seq.timings), back_median_ms=median(seq.timings[:4]),
                   forward_median_ms=median(seq.timings[4:]), restores=sum(seq.restored),
                   back_restores=sum(seq.restored[:4]), forward_restores=sum(seq.restored[4:]))

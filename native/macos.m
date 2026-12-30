@@ -489,6 +489,7 @@ static BOOL checkFailedReload(void) {
 - (void)find:(NSString *)query backwards:(BOOL)backwards;
 - (void)endFind;
 - (BOOL)canUnload:(NSString *)expectedURL;
+- (BOOL)canTraverseHistory;
 - (void)close;
 @end
 
@@ -531,6 +532,13 @@ static NSArray<NSString *> *observations(void) {
 - (BOOL)canUnload:(NSString *)expectedURL {
     return _tab && self.hidden && !_navigation && !_requested && !_error && !_web.loading &&
            webURL(_web.URL) && [_web.URL.absoluteString isEqualToString:expectedURL];
+}
+
+- (BOOL)canTraverseHistory {
+    // A failed provisional load may leave the previous document in WebKit.
+    return _tab && !self.hidden && !_web.hidden && !_navigation && !_requested &&
+           !_downloadNavigation && !_error && !_web.loading && webURL(_web.URL) &&
+           [_web.URL.absoluteString isEqualToString:_web.backForwardList.currentItem.URL.absoluteString];
 }
 
 - (void)close {
@@ -805,6 +813,7 @@ static NSArray<NSString *> *observations(void) {
 - (int)run:(NSString *)html testing:(BOOL)testing;
 - (int)chooseBookmarks:(BOOL)saving path:(char **)path;
 - (BOOL)unload:(uint64_t)tab expectedURL:(NSString *)expectedURL;
+- (WKWebView *)historyViewForTab:(uint64_t)tab offset:(int)offset;
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value;
 @end
 
@@ -1174,6 +1183,12 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     return YES;
 }
 
+- (WKWebView *)historyViewForTab:(uint64_t)tab offset:(int)offset {
+    if (_stopped || !tab || tab != _selected || offset < -12 || offset > 12) return nil;
+    LumaPage *page = _pages[@(tab)];
+    return [page canTraverseHistory] ? page.web : nil;
+}
+
 - (void)perform:(NSString *)action tab:(uint64_t)tab value:(NSString *)value {
     if (_stopped) return;
     LumaPage *page = _pages[@(tab)];
@@ -1290,6 +1305,43 @@ void luma_free_path(char *path) {
 
 int luma_unload(uint64_t tab, const char *expected_url) {
     return tab && expected_url && [application unload:tab expectedURL:[NSString stringWithUTF8String:expected_url]];
+}
+
+// Reject failed conversion and embedded NULs before passing borrowed strings
+// across the ABI or comparing a live item to the popup's saved URL.
+static BOOL wholeUTF8(NSString *text, const char *bytes) {
+    return bytes && strlen(bytes) == [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
+
+int luma_history_item(uint64_t tab, int offset, void *ctx,
+                      void (*push)(void *, const char *, const char *)) {
+    if (!push || ![NSThread isMainThread]) return 0;
+    @autoreleasepool {
+        WKWebView *web = [application historyViewForTab:tab offset:offset];
+        WKBackForwardListItem *item = [web.backForwardList itemAtIndex:offset];
+        if (!webURL(item.URL)) return 0;
+        NSString *url = item.URL.absoluteString;
+        NSString *title = item.title ?: @"";
+        const char *address = url.UTF8String, *label = title.UTF8String;
+        if (!wholeUTF8(url, address) || !wholeUTF8(title, label)) return 0;
+        push(ctx, address, label);
+        return 1;
+    }
+}
+
+int luma_history_go(uint64_t tab, int offset, const char *current, const char *target) {
+    if (!offset || !current || !target || ![NSThread isMainThread]) return 0;
+    @autoreleasepool {
+        WKWebView *web = [application historyViewForTab:tab offset:offset];
+        WKBackForwardList *list = web.backForwardList;
+        WKBackForwardListItem *item = [list itemAtIndex:offset];
+        if (!webURL(item.URL)) return 0;
+        NSString *from = list.currentItem.URL.absoluteString, *to = item.URL.absoluteString;
+        const char *source = from.UTF8String, *destination = to.UTF8String;
+        if (!wholeUTF8(from, source) || !wholeUTF8(to, destination) ||
+            strcmp(source, current) || strcmp(destination, target)) return 0;
+        return [web goToBackForwardListItem:item] != nil;
+    }
 }
 
 void luma_native(const char *action, uint64_t tab, const char *value) {

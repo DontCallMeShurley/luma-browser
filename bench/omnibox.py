@@ -1,4 +1,4 @@
-"""Compare address-bar suggestion layout in Luma 0.16.0 and the workspace, offline."""
+"""Compare address-bar suggestion layout in Luma 0.30.0 and the workspace, offline."""
 import argparse
 import hashlib
 import importlib.metadata
@@ -7,15 +7,16 @@ import math
 import os
 from pathlib import Path
 from statistics import median
+import subprocess
 
 import psutil
 from playwright.sync_api import sync_playwright
 
-from bookmarks import shell
+from bookmarks import ROOT, shell
 from tabs import BRIDGE
 
 
-BASELINE = "985e31d49d8d9b12057958e3013fc5cf7b311e8d"
+BASELINE = "89d355debbb5b1e31622f54b3f9f548d300eb855"
 VIEWPORT = {"width": 1280, "height": 900}
 QUERIES = {"early": "Reading 1", "late": "Visit 399", "absent": "NoMatch42"}
 METRICS = [f"{name}_ms" for name in QUERIES] + ["total_ms"]
@@ -180,7 +181,9 @@ def main():
     os.environ["GIT_NO_LAZY_FETCH"] = "1"
     source = {"baseline": shell(BASELINE), "candidate": shell(None)}
     packets, expected = workload()
-    report = dict(baseline=BASELINE, candidate="workspace", viewport=VIEWPORT, pairs=args.pairs,
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True,
+                                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).strip()
+    report = dict(baseline=BASELINE, candidate="workspace", revision=revision, viewport=VIEWPORT, pairs=args.pairs,
                   warmup_pairs=1, bookmarks=5000, history=400, queries=QUERIES, inputs_per_case=9,
                   expected_counts={k: list(map(len, rows)) for k, rows in expected.items()},
                   playwright=importlib.metadata.version("playwright"), engines={},

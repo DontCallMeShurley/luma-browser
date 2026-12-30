@@ -950,6 +950,54 @@ int luma_unload(uint64_t id, const char *expected_url)
     return g_hash_table_remove(app.pages, &id);
 }
 
+// WebKit owns the list and its entries. Resolve the signed offset afresh on
+// each call, including when the user chooses a previously displayed entry.
+static WebKitBackForwardListItem *history_entry(uint64_t id, int offset, const char *expected)
+{
+    Page *page = app.selected;
+    if (!app.running || !id || !page || page->id != id || page->view == app.shell ||
+        offset < -12 || offset > 12 || !page->committed || page->failed ||
+        webkit_web_view_is_loading(page->view))
+        return NULL;
+
+    WebKitBackForwardList *list = webkit_web_view_get_back_forward_list(page->view);
+    WebKitBackForwardListItem *current = list ? webkit_back_forward_list_get_current_item(list) : NULL;
+    const char *uri = current ? webkit_back_forward_list_item_get_uri(current) : NULL;
+    if (!uri || g_strcmp0(uri, webkit_web_view_get_uri(page->view)) ||
+        (expected && strcmp(uri, expected)) || !g_utf8_validate(uri, -1, NULL) || !website(uri))
+        return NULL;
+    if (!offset)
+        return current;
+
+    WebKitBackForwardListItem *item = webkit_back_forward_list_get_nth_item(list, offset);
+    const char *url = item ? webkit_back_forward_list_item_get_uri(item) : NULL;
+    return url && g_utf8_validate(url, -1, NULL) && website(url) ? item : NULL;
+}
+
+int luma_history_item(uint64_t id, int offset, void *ctx,
+                      void (*push)(void *, const char *, const char *))
+{
+    WebKitBackForwardListItem *item = history_entry(id, offset, NULL);
+    if (!item || !push)
+        return 0;
+    const char *title = webkit_back_forward_list_item_get_title(item);
+    if (title && !g_utf8_validate(title, -1, NULL))
+        return 0;
+    push(ctx, webkit_back_forward_list_item_get_uri(item), title ? title : "");
+    return 1;
+}
+
+int luma_history_go(uint64_t id, int offset, const char *current, const char *target)
+{
+    if (!offset || !current || !target)
+        return 0;
+    WebKitBackForwardListItem *item = history_entry(id, offset, current);
+    if (!item || strcmp(webkit_back_forward_list_item_get_uri(item), target))
+        return 0;
+    webkit_web_view_go_to_back_forward_list_item(app.selected->view, item);
+    return 1;
+}
+
 void luma_native(const char *action, uint64_t id, const char *value)
 {
     if (!app.running)

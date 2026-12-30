@@ -359,8 +359,8 @@ impl View {
         let settings = web.Settings()?;
         settings.SetAreHostObjectsAllowed(false)?;
         settings.SetIsWebMessageEnabled(id == 0)?;
-        if let Ok(c) = ctl.cast::<ICoreWebView2Controller2>() {
-            if id == 0 {
+        if id == 0 {
+            if let Ok(c) = ctl.cast::<ICoreWebView2Controller2>() {
                 let _ = c.SetDefaultBackgroundColor(COREWEBVIEW2_COLOR {
                     A: 255,
                     R: 32,
@@ -578,7 +578,7 @@ impl View {
             bounds: Applied::default(),
         })
     }
-    pub unsafe fn can_unload(&self, url: &str) -> bool {
+    pub unsafe fn has_committed_url(&self, url: &str) -> bool {
         matches!(self.navigation.get(), Navigation::Succeeded(_))
             && read_str(|s| self.web.Source(s)) == url
     }
@@ -664,6 +664,41 @@ impl View {
         if let Ok(json) = serde_json::to_string(&message) {
             let _ = self.web.PostWebMessageAsJson(&HSTRING::from(json));
         }
+    }
+    pub unsafe fn history_list(
+        &self,
+        query: crate::page_history::Query,
+    ) -> windows::core::Result<()> {
+        let send = sender(&self.navigation);
+        self.web.CallDevToolsProtocolMethod(
+            w!("Page.getNavigationHistory"),
+            w!("{}"),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |result, response| {
+                    let entries = if result.is_ok() {
+                        crate::page_history::from_protocol(query, &response)
+                    } else {
+                        Vec::new()
+                    };
+                    send(Event::PageHistory(query, entries));
+                    Ok(())
+                },
+            )),
+        )
+    }
+    pub unsafe fn history_jump(&self, id: u64, key: i32) -> windows::core::Result<()> {
+        let send = sender(&self.navigation);
+        // Only a key just returned by this controller may reach this call.
+        self.web.CallDevToolsProtocolMethod(
+            w!("Page.navigateToHistoryEntry"),
+            &HSTRING::from(format!(r#"{{"entryId":{key}}}"#)),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+                if result.is_err() {
+                    send(Event::HistoryUnavailable(id));
+                }
+                Ok(())
+            })),
+        )
     }
     pub unsafe fn reload_bypass(&self) -> windows::core::Result<()> {
         // Fixed, page-scoped request. Never retry on cancellation of a form repost.

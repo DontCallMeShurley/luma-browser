@@ -144,7 +144,9 @@ def run(name, exe, sample):
     sample["median_ms"] = median(seq.timings)
 
 
-def launch(name, exe, sample, seq, handler, flag):
+def launch(name, exe, sample, seq, handler, flag, *, cache_trial=False):
+    if cache_trial and (name != "luma" or flag != "--benchmark-traversal"):
+        raise ValueError("Cache experiment requires a Luma traversal test")
     with (
         isolated_profile("luma-navigation-") as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), handler) as server,
@@ -154,6 +156,9 @@ def launch(name, exe, sample, seq, handler, flag):
         args, env = command(name, exe, folder, server.server_port)
         if name == "luma":
             args.append(flag)
+            if cache_trial:
+                # This copy belongs to one disposable child, never to the app or OS.
+                env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += " --enable-features=BackForwardCache"
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE

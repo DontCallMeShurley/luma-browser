@@ -20,6 +20,51 @@ LIBRARY = dict(kind="library", revision=1, historyRevision=1,
                data=dict(stars=[], history=[], pins=[], show_bar=False, theme="system", engine="Google"))
 
 
+def filter_controls(page):
+    field = page.locator("#recentFilter")
+    press = page.keyboard.press
+    # These edits match every row. Repeated writes also disturb live-region announcements.
+    assert page.evaluate("""() => {
+        const watch = new MutationObserver(() => {});
+        watch.observe($("#recentRows"), {attributes:true, childList:true, subtree:true});
+        watch.observe($("#recentStatus"), {characterData:true, childList:true, subtree:true});
+        const field = $("#recentFilter");
+        for (const text of ["h", "Ht", "https", " HTTPS:// ", ""]) {
+            field.value = text;
+            field.dispatchEvent(new Event("input", {bubbles:true}));
+        }
+        const count = watch.takeRecords().length;
+        watch.disconnect();
+        return count;
+    }""") == 0, "Unchanged search matches rewrote buttons or status"
+
+    page.locator("#recentRows").evaluate("""el => {
+        el.scrollTop = el.scrollHeight;
+        return new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    }""")
+    field.fill("https")
+    expect(page.locator("#recentRows button").first).to_be_in_viewport(ratio=0.99)
+    field.fill("example.invalid")
+    matches = page.locator("#recentRows button:visible")
+    press("ArrowDown")
+    expect(matches.first).to_be_focused()
+    step = matches.first.evaluate("el => Math.floor(el.parentElement.clientHeight / el.offsetHeight)")
+    assert step >= 3, "Compact results should fit three complete addresses"
+    press("PageDown")
+    expect(matches.nth(step)).to_be_focused()
+    expect(matches.nth(step)).to_be_in_viewport(ratio=0.99)
+    press("PageUp")
+    expect(matches.first).to_be_focused()
+    press("End")
+    press("PageDown")
+    expect(matches.last).to_be_focused()
+    press("ArrowDown")
+    expect(field).to_be_focused()
+    expect(matches.first).to_be_in_viewport(ratio=0.99)
+    field.fill("")
+    assert not commands(page)
+
+
 def exercise(page, host):
     deliver(page, LIBRARY, STATE)
     menu = page.locator("#menu")
@@ -76,6 +121,7 @@ def exercise(page, host):
     fits()
     expect(rows.nth(1)).to_contain_text(SPECIAL)
     assert not page.locator("#recentRows [data-fake], #recentRows [data-go]").count()
+    filter_controls(page)
     press("ArrowDown")
     expect(rows.first).to_be_focused()
     press("End")

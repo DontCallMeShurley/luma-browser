@@ -273,6 +273,20 @@ pub fn save_startup(
     Ok(snapshot(dir, library, &bytes).is_ok())
 }
 
+pub fn save_site_search(
+    dir: &Path,
+    library: &mut Library,
+    message: &serde_json::Value,
+) -> Result<bool, &'static str> {
+    let sites = crate::site_search::replacement(&library.site_search, message)?;
+    let prior = std::mem::replace(&mut library.site_search, sites);
+    let Ok(bytes) = write_primary(dir, library) else {
+        library.site_search = prior;
+        return Err("Could not save search shortcuts. Check the profile folder.");
+    };
+    Ok(snapshot(dir, library, &bytes).is_ok())
+}
+
 pub struct RemovedHistory {
     // A malformed or imported history can include a URL more than once.
     // Retain recovery entries if another row still references the same URL.
@@ -485,6 +499,62 @@ pub(crate) mod tests {
                 .startup_pages,
             ["https://work.example/"]
         );
+    }
+
+    #[test]
+    fn search_shortcuts_commit_atomically_and_survive_history_free_recovery() {
+        let dir = Temp::new();
+        let mut db = LiveLibrary::from(Library::default());
+        let primary = dir.0.join(PRIMARY);
+        let backup = dir.0.join(BACKUP);
+        let first = json!({"keyword":"books","template":"https://library.invalid/search?q=%s"});
+        let second = json!({"keyword":"shop","template":"https://store.invalid/?item=%s"});
+        let add = json!({"cmd":"saveSiteSearch","previous":[],"sites":[first]});
+        check_visit(
+            &dir.0,
+            &mut db,
+            Link::new("Private", "https://history.invalid/"),
+        );
+        assert_eq!(save_site_search(&dir.0, &mut db, &add), Ok(true));
+        assert_eq!(
+            json!(open(&dir.0).unwrap().library.site_search),
+            json!([first])
+        );
+        assert_recovery(&dir.0, &db);
+        let edit = json!({"cmd":"saveSiteSearch","previous":[first],"sites":[second]});
+        let before = fs::read(&primary).unwrap();
+        assert!(save_site_search(&dir.0, &mut db, &add).is_err());
+        let mut invalid = edit.clone();
+        invalid["sites"][0]["template"] = json!("https://%s.invalid/");
+        assert!(save_site_search(&dir.0, &mut db, &invalid).is_err());
+        assert!(save_site_search(&primary, &mut db, &edit).is_err());
+        assert_eq!(json!(db.site_search), json!([first]));
+        assert_eq!(fs::read(&primary).unwrap(), before);
+        assert_recovery(&dir.0, &db);
+
+        fs::remove_file(&backup).unwrap();
+        fs::create_dir(&backup).unwrap();
+        let result = save_site_search(&dir.0, &mut db, &edit);
+        fs::remove_dir(&backup).unwrap();
+        assert_eq!(result, Ok(false));
+        assert_eq!(json!(db.site_search), json!([second]));
+        assert_eq!(load(&primary).unwrap().site_search, db.site_search);
+        check_visit(
+            &dir.0,
+            &mut db,
+            Link::new("Second", "https://history.invalid/next"),
+        );
+        fs::write(&primary, b"{").unwrap();
+        let restored = open(&dir.0).unwrap();
+        assert!(restored.recovered && restored.library.history.is_empty());
+        assert_eq!(restored.library.site_search, db.site_search);
+        let clear = json!({"cmd":"saveSiteSearch","previous":[second],"sites":[]});
+        let mut library = restored.library;
+        assert_eq!(save_site_search(&dir.0, &mut library, &clear), Ok(true));
+        for file in [primary, backup] {
+            let data: serde_json::Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+            assert!(data.get("site_search").is_none());
+        }
     }
 
     #[test]
@@ -1157,6 +1227,10 @@ pub(crate) mod tests {
         rebuild(&mut db);
         let mode = json!({"value":"pages","pages":["https://example.org/"]});
         assert_eq!(save_startup(&tmp.0, &mut db, &mode, None), Ok(true));
+        rebuild(&mut db);
+        let search = json!({"cmd":"saveSiteSearch","previous":[],
+            "sites":[{"keyword":"wiki","template":"https://wiki.invalid/?q=%s"}]});
+        assert_eq!(save_site_search(&tmp.0, &mut db, &search), Ok(true));
         rebuild(&mut db);
         let before = db.stars.len();
         assert!(append_bookmarks(&tmp.0.join(PRIMARY), &mut db, vec![visit.clone()]).is_err());

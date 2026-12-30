@@ -8,6 +8,12 @@ void luma_native(const char *action, uint64_t id, const char *value);
 // Release an idle background page only if its live URL still matches.
 int luma_unload(uint64_t id, const char *expected_url);
 
+// Read a signed offset in the active page's native history. The callback is
+// synchronous and receives borrowed URL and title strings, in that order.
+int luma_history_item(uint64_t id, int offset, void *ctx,
+                      void (*push)(void *, const char *, const char *));
+int luma_history_go(uint64_t id, int offset, const char *current, const char *target);
+
 // Choose a local bookmarks HTML file to open (0) or save (1). Returns 1
 // with an owned UTF-8 path, 0 on cancel, -1 on failure. Rust owns file I/O
 // and must create new files exclusively. Release a returned path once.
