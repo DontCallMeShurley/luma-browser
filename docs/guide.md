@@ -33,7 +33,11 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
 | Print | Ctrl+P | ⌘P |
 
-Use the arrow at the left of the tab strip to search tabs. Right-click a tab for more actions.
+Use the arrow at the left of the tab strip to search tabs. When tabs overflow, scroll the strip with the mouse wheel. Selecting a tab brings it into view.
+
+Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
+
+**Close other tabs** and **Close tabs to the right** show how many tabs will close and ask for confirmation. Both keep pinned tabs. Luma cancels the action if the set of affected tabs changes before you confirm.
 
 **Find in page** searches the current page as you type. Use the arrow buttons or Enter and Shift+Enter to move between matches. Escape closes the search. Windows shows the number of matches when available. WebKit reports whether a match was found.
 
@@ -49,7 +53,7 @@ Under **Settings → On startup**, choose a behavior.
 
 Both recovery modes ask before opening anything after an interruption. Dismiss the prompt to decide later under **Menu → Restore tabs**, or choose **Discard**. Close the window to keep tabs for the next launch. Closing the last tab explicitly excludes it.
 
-The plain-text `tabs.json` file holds up to 64 eligible HTTPS addresses, an active position and an exit flag. Queries, fragments, nonstandard ports, common login and payment paths, and many opaque identifiers are excluded. The filter cannot identify every sensitive address. The snapshot excludes form contents, titles and passwords. Clearing history or choosing **New tab** removes the list.
+The plain-text `tabs.json` file holds up to 64 eligible HTTPS addresses, the number of pinned pages, an active position and an exit flag. Pins return only when their pages are eligible for recovery. Queries, fragments, nonstandard ports, common login and payment paths, and many opaque identifiers are excluded. The filter cannot identify every sensitive address. The snapshot excludes form contents, titles and passwords. Clearing history or choosing **New tab** removes the list.
 
 ## Local data
 

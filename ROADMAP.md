@@ -2,8 +2,9 @@
 
 Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and the [Chromium command index](docs/chromium-commands.md) for individual actions. Track functionality alongside [performance](docs/benchmarks.md).
 
-## Available in 0.6.0
+## Available in 0.7.0
 
+- Pinned tabs, a scrollable tab strip and confirmed actions to close other tabs or tabs to the right.
 - Find on the current page with previous and next controls, plus native print dialogs.
 - English by default, with optional Spanish and Russian translations.
 - A shared shell, bookmark folders, browsing history, search, shortcuts and themes.
@@ -17,7 +18,6 @@ Use [feature coverage](docs/feature-coverage.md) for the workflow checklist and 
 ## Next
 
 - [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
-- [ ] Add pinned tabs and keep the active tab visible in narrow windows.
 - [ ] Add a retry action to failed navigations.
 - [ ] Improve bookmark editing, folder management and history filters.
 - [ ] Add file selection, cancellation, progress and reveal controls to WebKit downloads.

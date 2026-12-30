@@ -36,11 +36,11 @@ Google account integration has separate [access requirements](https://www.chromi
 | --- | --- | --- | --- | --- |
 | Create, select, duplicate and close a tab | Route | Route | Route | [Windows](../src/browser.rs) and [WebKit](../src/desktop.rs) have independent tab models. |
 | Reopen closed tabs | Partial | Partial | Partial | Reopens a URL. Session history and form state are separate work. |
-| Reorder and search tabs | Route | Route | Route | Check the first, last and active tab in narrow windows. |
-| Pin tabs in the strip | Gap | Gap | Gap | New-tab shortcuts are separate. Check pinning, ordering and restore. |
+| Reorder and search tabs | Route | Route | Route | [Test](../bench/tabs.py) the first, last and active tab in narrow windows. |
+| Pin tabs in the strip | Route | Route | Route | [Tab order](../src/tab_order.rs) preserves the pinned prefix. Recovery applies the same URL filters to both groups. |
 | Multi-select tabs | Gap | Gap | Gap | Range selection, nonadjacent selection and batch actions. |
 | Tab groups | Gap | Gap | Gap | Create, rename, collapse, move, remove and save groups. |
-| Close other tabs and tabs to the right | Gap | Gap | Gap | Protect pinned tabs and support undo. |
+| Close other tabs and tabs to the right | Route | Route | Route | [Group close](../src/tab_order.rs) checks the confirmed targets and skips pins. Reopen eligible URLs one at a time. |
 | Side-by-side tabs | Gap | Gap | Gap | Verify independent focus, navigation and split resizing. |
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
 | New window | Gap | Gap | Gap | The current profile has a single writer. |

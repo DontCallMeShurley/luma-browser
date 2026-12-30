@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows include the 0.6.0 work. See also [features outside this header](feature-coverage.md).
+Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -178,14 +178,14 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [134](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L134 "IDC_MANAGE_PASSWORDS_FOR_PAGE") | Manage passwords for this site | Partial | Gap | Gap | [Passwords][passwords] · [Windows][w-vault] Windows can access matching imported logins. |
 | [135](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L135 "IDC_ROUTE_MEDIA") | Cast or route media | Gap | Gap | Gap | — |
 | [136](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L136 "IDC_WINDOW_MUTE_SITE") | Mute the current site | Partial | Gap | Partial | [Tabs][context] · [Windows][w-mute] · [Linux][l-mute] Mute applies to one tab. |
-| [137](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L137 "IDC_WINDOW_PIN_TAB") | Pin the current tab | Gap | Gap | Gap | — |
+| [137](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L137 "IDC_WINDOW_PIN_TAB") | Pin the current tab | Mapped | Mapped | Mapped | [Order][pins] · [Menus][tab-checks] · [Recovery][pin-state] |
 | [138](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L138 "IDC_WINDOW_GROUP_TAB") | Group the current tab | Gap | Gap | Gap | — |
 | [139](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L139 "IDC_SEND_TAB_TO_SELF") | Send this tab to another device | External | External | External | Requires a device-sharing service. |
 | [140](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L140 "IDC_FOCUS_THIS_TAB") | Focus this tab | Review | Review | Review | Focus semantics need verification. |
 | [141](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L141 "IDC_FAKE_PAGE_ACTION_FOR_DEBUG") | Simulate a page action for debugging | Internal | Internal | Internal | Developer fixture. |
 | [142](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L142 "IDC_QRCODE_GENERATOR") | Generate a QR code | Gap | Gap | Gap | — |
-| [143](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L143 "IDC_WINDOW_CLOSE_TABS_TO_RIGHT") | Close tabs to the right | Gap | Gap | Gap | — |
-| [144](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L144 "IDC_WINDOW_CLOSE_OTHER_TABS") | Close all other tabs | Gap | Gap | Gap | — |
+| [143](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L143 "IDC_WINDOW_CLOSE_TABS_TO_RIGHT") | Close tabs to the right | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
+| [144](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L144 "IDC_WINDOW_CLOSE_OTHER_TABS") | Close all other tabs | Mapped | Mapped | Mapped | [Confirm][group-close] · [Windows][w-close-many] · [WebKit][k-close-many] Pinned tabs stay open. |
 | [145](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L145 "IDC_NEW_TAB_TO_RIGHT") | Insert a tab on the right | Gap | Gap | Gap | — |
 
 ## Forms, payments and targeted tabs
@@ -695,3 +695,9 @@ python scripts/check-commands.py --header chrome_command_ids.h
 [w-print]: https://github.com/DontCallMeShurley/luma-browser/blob/c20e3b3c6815d08e67799298161a62f98352b49d/src/browser.rs#L833-L844
 [m-print]: https://github.com/DontCallMeShurley/luma-browser/blob/c20e3b3c6815d08e67799298161a62f98352b49d/native/macos.m#L618-L633
 [l-print]: https://github.com/DontCallMeShurley/luma-browser/blob/c20e3b3c6815d08e67799298161a62f98352b49d/native/linux.c#L524-L532
+[pins]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/tab_order.rs
+[tab-checks]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/bench/tabs.py
+[pin-state]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/session.rs
+[group-close]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/ui/app.js#L805-L822
+[w-close-many]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/browser.rs#L745-L776
+[k-close-many]: https://github.com/DontCallMeShurley/luma-browser/blob/f33ebf0461f1931f2e6378d854e3abd36fc839e4/src/desktop.rs#L407-L437
