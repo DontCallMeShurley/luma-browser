@@ -70,6 +70,8 @@ python bench/selection.py --pairs 6 --output selection.json
 python bench/downloads.py
 python bench/history_filters.py
 python bench/history_groups.py
+python bench/marked_tabs.py
+python bench/folder_jump.py --pairs 6 --output folder-jump.json
 python bench/history_list.py --pairs 6 --output history-list.json
 python bench/history_delta.py --pairs 6 --output history-updates.json
 python bench/bookmark_edit.py

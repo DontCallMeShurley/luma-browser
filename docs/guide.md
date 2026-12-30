@@ -46,6 +46,8 @@ Right-click a tab and choose **New tab to the right** to open a blank tab beside
 
 Right-click any tab and choose **Pin tab** to keep it at the front. Drag within the pinned or regular group to reorder. Choose **Unpin tab** to put it back with regular tabs. Pinned tabs have no close button, but you can close one from its menu or with the keyboard.
 
+Use **Ctrl+Click** (**⌘+Click** on Mac) to mark tabs or **Shift+Click** for a range. With the tab strip focused, use **Shift+Space** or **Shift+Arrow**. Right-click a marked tab to bookmark the selection or unload its eligible background pages. Escape in the strip clears the marks.
+
 Right-click the active tab and choose **Unload background tabs**, or choose **Unload tab** on a single background tab. Luma asks for confirmation and skips pinned and loading tabs. Save your work first. Unloading stops playback and discards unsaved changes and back and forward history. Select a tab to reload it.
 
 **Close other tabs** and **Close tabs to the right** show how many tabs will close and ask for confirmation. Both keep pinned tabs. Luma cancels the action if the set of affected tabs changes before you confirm.
@@ -62,7 +64,7 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
-Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Choose **Rename** to change its name and keep the contents in place. **Open all** asks for confirmation and loads only the first page until you select another tab.
+Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested folders. Choose **Rename** to change its name and keep the contents in place. **Open all** asks for confirmation and loads only the first page until you select another tab. For folders with more than 80 bookmarks, search by title, URL or subfolder, or use **Last page**. Home and End jump to the first and last links when a link has focus.
 
 ## History
 

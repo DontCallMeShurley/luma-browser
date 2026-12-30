@@ -343,7 +343,9 @@ def check_launch_pair(report):
     require(pair["mode"] == "relaunch" and pair["pairs"] == 12 and pair["warmup_pairs"] == 1,
             "paired relaunch protocol")
     require(pair["binary_sha256"] == {
-        "baseline": "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3",
+        "baseline": ("df8619f0568e39fafe3bdb9c0c5f55a0a5a5bdb71c65094135d19f85e3495ba3"
+                     if machine["luma"] == "0.22.0" else
+                     "3ae00249117e9d9421280903c91f28994cbfdaf6e1fc754c491edcfb88d5d6e3"),
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
     timings = {
@@ -433,6 +435,77 @@ def check_history_claims(message, section):
                     "history first layout gain")
 
 
+def check_folder_jump(report):
+    data = report["folder_jump"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "05a3103977ac6302ac89ba672c11c4678f703883"
+            and (data["pairs"], data["warmup_pairs"], data["size"], data["batch"]) == (6, 1, 5000, 80),
+            "folder comparison scope")
+    for key, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][key]
+        require(engine["host"] == host, "folder platform")
+        validate_pairs(engine, ("open_ms", "reach_ms", "rows", "actions"))
+        for row in engine["warmup"] + engine["samples"]:
+            expected = (5000, 62) if row["variant"] == "baseline" else (40, 1)
+            require((row["rows"], row["actions"]) == expected and
+                    0 < row["open_ms"] <= row["reach_ms"] < math.inf, "folder reach")
+    return data["engines"]["chromium"]
+
+
+def check_navigation_pair(report):
+    data = report["navigation_pair"]
+    require(data["binary_sha256"] == report["launch_pair"]["binary_sha256"], "navigation binaries")
+    require((data["pairs"], data["warmup_pairs"], data["clicks"], data["poll_ms"],
+             data["settle_ms"], data["marker_grace_ms"], data["marker_timeout_ms"]) ==
+            (6, 1, 8, 1, 220, 2000, 5000), "navigation workload")
+    metrics = ("layout_ms", "visit_ms", "both_ms", "navigation_ms")
+    bounds = {"both_ms": "both_lower_ms", "visit_ms": "visit_lower_ms"}
+    samples = data["samples"]
+    for row in data["warmup"] + samples:
+        require(row["shutdown"] == "browser" and len(row["extra_wait_ms"]) == 9
+                and all(0 <= t < 2000 for t in row["extra_wait_ms"]), "navigation process")
+        for key in metrics:
+            times = row[key]
+            require(len(times) == 8 and all(0 < t < math.inf for t in times)
+                    and row["median_ms"][key] == median(times), "navigation click medians")
+        require(all(click <= wall + 1 for click, wall in zip(row["navigation_ms"], row["layout_ms"]))
+                and max(row["visit_ms"]) <= data["marker_timeout_ms"], "navigation clock bounds")
+        for key, name in bounds.items():
+            lower = row[name]
+            require(len(lower) == 8 and all(0 <= a <= b for a, b in zip(lower, row[key]))
+                    and row["median_interval_ms"][key] ==
+                    dict(lower=median(lower), upper=row["median_ms"][key]), "polling interval")
+        for both, visit in [("both_ms", "visit_ms"), ("both_lower_ms", "visit_lower_ms")]:
+            require(row[both] == list(map(max, row["layout_ms"], row[visit])), "both signals")
+    # Classify each pair by the observed upper bound, never by the poll midpoint.
+    normalized = [dict(pair=r["pair"], variant=r["variant"], **r["median_ms"]) for r in samples]
+    validate_pairs(dict(data, samples=normalized), metrics)
+    for variant in ("baseline", "candidate"):
+        for key, lower in bounds.items():
+            lows = [median(r[lower]) for r in samples if r["variant"] == variant]
+            require(data["median_interval_ms"][variant][key] ==
+                    dict(lower=median(lows), upper=data["summary"][variant][key]["median"]),
+                    "navigation interval summary")
+    for key in metrics:
+        wins = {"baseline": [], "candidate": [], "tie": []}
+        for a, b in zip(normalized[::2], normalized[1::2]):
+            winner = min((a, b), key=lambda r: r[key])["variant"]
+            wins["tie" if a[key] == b[key] else winner].append(a["pair"])
+        require(data["wins"][key] == wins, "navigation wins")
+
+
+def check_folder_claims(message, engine):
+    intro = message.splitlines()[0]
+    require(all(label in intro for label in ("0.21.0", "Chromium", "5,000", "62", "Last page")),
+            "last bookmark comparison scope")
+    before, after = (engine["summary"][v]["reach_ms"]["median"] for v in ("baseline", "candidate"))
+    require(f"{before:.2f} → {after:.2f} ms" in intro, "time to last bookmark")
+    if "× faster" in intro:
+        require(before > after and f"**{before / after:.2f}× faster**" in intro and
+                engine["summary"]["baseline"]["reach_ms"]["min"] >
+                engine["summary"]["candidate"]["reach_ms"]["max"], "time to last bookmark gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -449,7 +522,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -459,7 +532,11 @@ def main():
     if version == "0.21.0":
         check_launch_pair(report)
         history = check_history(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0"):
+    if version == "0.22.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        jump = check_folder_jump(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -539,6 +616,8 @@ def main():
             check_launch_claims(message, launch)
         if version == "0.21.0":
             check_history_claims(message, history)
+        if version == "0.22.0":
+            check_folder_claims(message, jump)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

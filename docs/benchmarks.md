@@ -1,8 +1,8 @@
-# Luma 0.21.0 benchmarks
+# Luma 0.22.0 benchmarks
 
-[Run 52698893351](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52698893351) · [Raw samples](../bench/windows-0.21.0.json) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.20.0/docs/benchmarks.md)
+[Run 52701590703](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52701590703) · [Raw samples](../bench/windows-0.22.0.json) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.21.0/docs/benchmarks.md)
 
-The [table](../README.md#benchmarks) compares hidden Luma (WebView2 158.0.4370.61) with headless Chrome 159.0.8154.59 on one Microsoft Windows Server 2025 Datacenter VM (AMD EPYC 9V74 80-Core Processor, 4 logical processors, 16379 MiB). Each test alternates browser order after one warm-up pair. The results cover local pages and exclude visible paint.
+The [table](../README.md#benchmarks) compares hidden Luma (WebView2 158.0.4370.61) with headless Chrome 159.0.8154.59 on one Microsoft Windows Server 2025 Datacenter VM (INTEL(R) XEON(R) PLATINUM 8573C, 4 logical processors, 16379 MiB). Each test alternates browser order after one warm-up pair. The results cover local pages and exclude visible paint.
 
 ## Memory
 
@@ -10,14 +10,14 @@ The [memory test](../bench/memory.py) opens one page, then seven more on the sam
 
 Each value is the median of six runs. Each run sums private bytes across the process tree at 0.5, 1 and 1.5 seconds per stage and takes the median. Private bytes include committed memory that may be outside physical RAM. Luma used less with all eight tabs loaded in 6 of six pairs.
 
-Luma then unloads seven pages through its tab menu. The drop from 451.07 to 164.16 MiB compares Luma’s own medians. Individual runs released 283.52–293.51 MiB. All tab IDs must survive and the first page must reload. Chrome keeps all eight pages loaded as an idle control (524.46 MiB).
+Luma then unloads seven pages through its tab menu. The drop from 464.54 to 165.00 MiB compares Luma’s own medians. Individual runs released 295.62–309.11 MiB. All tab IDs must survive and the first page must reload. Chrome keeps all eight pages loaded as an idle control (533.19 MiB).
 
 ## Timing
 
 - [Launch](../bench/compare.py) covers process start through load, font readiness and layout. Twelve fresh pairs also run the JavaScript loop and DOM task. Six relaunch pairs reuse the disposable profiles from warm-up. Launch tests skip history writes.
 - [Navigation](../bench/navigation.py) uses six pairs and the median of eight same-tab clicks through layout per run. Address and history checks can finish after layout.
 
-Luma reached layout first in 4/12 launches, 0/6 relaunches and 6/6 navigation runs. Reproduce with the [Performance workflow](../.github/workflows/performance.yml) on tag `v0.21.0`.
+Luma reached layout first in 5/12 launches, 0/6 relaunches and 6/6 navigation runs. Reproduce with the [Performance workflow](../.github/workflows/performance.yml) on tag `v0.22.0`.
 
 ## Back and Forward
 
@@ -25,42 +25,36 @@ The [test](../bench/traversal.py) opens five cacheable pages, then calls `histor
 
 | Browser | Back, ms | Forward, ms | Restores from memory |
 | --- | ---: | ---: | ---: |
-| Luma | 11.20 | 10.93 | 0/48 |
-| Chrome | 3.40 | 3.45 | 48/48 |
+| Luma | 13.00 | 12.78 | 0/48 |
+| Chrome | 3.85 | 3.73 | 48/48 |
 
-## Windows relaunch vs Luma 0.19.0
+## Windows relaunch vs Luma 0.21.0
 
-The [paired test](../bench/launch_pair.py) runs the published 0.19.0 EXE and this candidate on the same Windows VM. Each uses a separate temporary profile. We discard one warm-up pair and alternate the order for 12 pairs. The [raw data](../bench/windows-0.21.0.json) includes both binary hashes, phase timestamps and every sample.
+The [paired test](../bench/launch_pair.py) runs the published 0.21.0 EXE and this candidate on the same Windows VM. Each uses a separate temporary profile. We discard one warm-up pair and alternate the order for 12 pairs. The [raw data](../bench/windows-0.22.0.json) includes both binary hashes, phase timestamps and every sample.
 
 Full relaunch ends when the local page and browser controls have both reported layout. The interface interval starts when WebView2 navigates the controls and ends when the selected tab and address bar have layout. The intervals overlap. The Chrome table uses only the page endpoint for both browsers.
 
-| Interval | 0.19.0 → 0.21.0 | Wins out of 12 |
+| Interval | 0.21.0 → 0.22.0 | Wins out of 12 |
 | --- | ---: | ---: |
-| Interface | 163.13 → 124.68 ms | 10 |
-| Full relaunch | 483.15 → 430.40 ms | 11 |
-| Local page | 454.00 → 412.70 ms | 8 |
-| Interface to ready | 138.22 → 113.71 ms | 10 |
-| Ready to layout | 24.18 → 10.45 ms | 12 |
+| Interface | 138.96 → 135.11 ms | 4 |
+| Full relaunch | 432.40 → 435.55 ms | 3 |
+| Local page | 400.90 → 408.20 ms | 4 |
+| Interface to ready | 127.22 → 123.67 ms | 4 |
+| Ready to layout | 10.83 → 11.75 ms | 4 |
 
-## History vs Luma 0.20.0
+## Last bookmark vs Luma 0.21.0
 
-The [offline test](../bench/history_list.py) runs both versions on Linux in Playwright. It measures the time from a command to layout, excluding native startup and paint. Search starts with all 400 rows displayed. Full times include the first layout and a simulated **Show all** click in 0.21.0. Earlier versions showed all rows at once. Six alternating pairs follow a warm-up pair per engine.
+In a [folder with 5,000 links](../bench/folder_jump.py), 0.21.0 needs 62 clicks on **Show more** after opening the folder. One click on **Last page** now shows the final 40 links. Both timings start at the folder click. The second includes scrolling and focusing the last link. It measures two different paths to the same result.
 
-| History | Chromium | WebKit |
+The offline test runs six alternating pairs per engine on Linux after a warm-up. Scripted clicks force layout at each step. It excludes paint, human delays and loading the destination.
+
+| Folder | Chromium | WebKit |
 | --- | ---: | ---: |
-| First results, 400 → 32 rows | 29.45 → 13.40 ms | 50.00 → 26.00 ms |
-| All 400 visits | 29.45 → 30.10 ms | 50.00 → 52.50 ms |
-| Search, 134 → 32 rows | 8.30 → 3.30 ms | 14.00 → 6.50 ms |
-| All 134 matches | 8.30 → 7.80 ms | 14.00 → 14.00 ms |
+| First 80 links | 4.00 → 5.10 ms | 11.00 → 15.00 ms |
+| Reach link 5,000 | 343.60 → 7.75 ms | 1971.50 → 19.00 ms |
 
-## Recovery snapshot cost
+## Same-tab navigation vs Luma 0.21.0
 
-The [Rust test](../src/session.rs) compares the previous and current code in one binary on the Windows VM. Medians cover 20 alternating pairs after two warm-ups. Each batch checks 1,000 snapshots in memory. This excludes disk writes and page loading.
+The [Windows comparison](../bench/navigation_pair.py) uses the same two builds as the relaunch test. Six alternating pairs follow a warm-up. Each fresh profile contributes the median of eight local navigations. The browser clock measures click to layout (14.10 → 14.25 ms).
 
-| Snapshot | Previous | Current |
-| --- | ---: | ---: |
-| 8 tabs unchanged | 405.85 µs | 85.30 µs |
-| 64 tabs unchanged | 3189.20 µs | 538.10 µs |
-| Active tab past the limit | 3250.40 µs | 547.95 µs |
-| Pending recovery | 2982.35 µs | 459.70 µs |
-| Selection changed | 2800.45 µs | 2497.15 µs |
+A separate clock starts before releasing the preceding response. It includes loopback dispatch, layout reporting and confirmation that the shell and history updated. File checks request 1 ms waits. The median interval between the last negative check and the first successful check, bounded below by the layout report, was 25.79–27.79 ms in 0.21.0 and 24.30–26.96 ms in 0.22.0. These ranges cover polling uncertainty only.
