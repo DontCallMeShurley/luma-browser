@@ -359,6 +359,7 @@ def check_launch_pair(report, populated=False):
             "0.27.0": "7bbe09e1255b84d629e522cb079df89c65cb87f7aa0ad6f362470e1899dc898e",
             "0.28.0": "da009e0c299be17b6b672d40177265357603e9774cf1831a1a300d104b358b00",
             "0.29.0": "dd1738b701481afd2ba4c3d1f8be3efc40f2efd2b659cf72e5827e88123b33d5",
+            "0.30.0": "78896a704673b0c773b7c78d5f7d5730b16800ec9126cbe2f00edfe7777b3a30",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -890,6 +891,68 @@ def check_visit_saves(report):
     return data["scenarios"]
 
 
+def check_tab_opening(memory):
+    for row in memory["warmup"] + memory["samples"]:
+        offsets, steps = row["tab_layout_ms"], row["tab_step_ms"]
+        total = row["one_to_eight_ms"]
+        require(len(offsets) == len(steps) == 7 and all(math.isfinite(x) and x > 0 for x in steps)
+                and all(math.isclose(sum(steps[:i]), t, abs_tol=1e-6) for i, t in enumerate(offsets, 1))
+                and math.isclose(total, offsets[-1]) and 0 < total < 39000,
+                "seven consecutive tab openings through layout")
+        if row["browser"] == "luma":
+            native = row.get("native_tab_phases_ms", [])
+            require(len(native) == 7, "timings for seven new WebView2 controllers")
+            prior = 0
+            for tab in native:
+                require(prior < tab["request"] < tab["controller"] <= tab["navigate"] < tab["complete"]
+                        and math.isfinite(tab["complete"]), "controller and navigation timing order")
+                prior = tab["complete"]
+        else:
+            require("native_tab_phases_ms" not in row, "unexpected engine timings for Chrome")
+    for name in ("luma", "chrome"):
+        times = [s["one_to_eight_ms"] for s in memory["samples"] if s["browser"] == name]
+        require(memory["summary"][name]["one_to_eight_ms"] ==
+                dict(median=median(times), min=min(times), max=max(times)), "tab opening summary")
+    return paired(memory["samples"], 6, "one_to_eight_ms")
+
+
+def check_tab_scope(report):
+    data = report["tab_scope"]
+    require(data["revision"] == report["machine"]["revision"]
+            and data["baseline"] == "6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42"
+            and (data["pairs"], data["warmup_pairs"], data["sizes"], data["prefix"]) == (6, 1, [64, 5000], "@tabs ")
+            and data["keys"] == [*"finances", "Backspace", "Backspace", *"ial"],
+            "tab search source and input sequence")
+    for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+        engine = data["engines"][name]
+        require(engine["host"] == host, "tab search platform")
+        for size in ("64", "5000"):
+            section = engine["scenarios"][size]
+            validate_pairs(section, ("search_ms",))
+            for row in section["warmup"] + section["samples"]:
+                times = row["input_ms"]
+                require(row["result_counts"] ==
+                        [12, 11, 9, 7, 5, 5, 2, 1, 2, 5, 2, 1, 1], "tab search results")
+                require(len(times) == 13 and all(math.isfinite(t) and t >= 0 for t in times)
+                        and row["search_ms"] > 0 and math.isclose(sum(times), row["search_ms"]),
+                        "tab search event timings")
+    return data["engines"]["chromium"]["scenarios"]
+
+
+def check_tab_scope_claims(message, scenarios):
+    intro = message.splitlines()[0]
+    require(all(word in intro for word in ("0.29.0", "Chromium", "5,000", "64", "@tabs", "13")),
+            "tab search scope")
+    for size in ("5000", "64"):
+        section = scenarios[size]["summary"]
+        before, after = (section[v]["search_ms"] for v in ("baseline", "candidate"))
+        a, b = before["median"], after["median"]
+        require(f"{a:.2f} → {b:.2f} ms" in intro, "tab search time")
+        if size == "5000" and "× faster" in intro:
+            require(before["min"] > after["max"] and a / b > 1.05
+                    and f"**{a / b:.2f}× faster**" in intro, "tab search gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -906,7 +969,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -956,7 +1019,13 @@ def main():
         check_launch_pair(report, populated=True)
         visit_saves = check_visit_saves(report)
         check_star_lookup(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0"):
+    if version == "0.30.0":
+        check_launch_pair(report)
+        check_navigation_pair(report)
+        check_launch_pair(report, populated=True)
+        check_startup_launch(report)
+        tab_scope = check_tab_scope(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -982,6 +1051,7 @@ def main():
         memory_rows = [("Private memory", "private_mib")]
     for title, metric in [
         *memory_rows,
+        ("Open 7 more tabs to layout", "one_to_eight_ms"),
         ("Launch to local page layout", "page_ms"),
         ("Relaunch to local page layout", "relaunch_ms"),
         ("Same-tab link to layout", "navigation_ms"),
@@ -991,6 +1061,10 @@ def main():
     ]:
         if metric in ("one", "eight"):
             numbers = memory[metric]
+        elif metric == "one_to_eight_ms":
+            if tuple(map(int, version.split("."))) < (0, 30, 0):
+                continue
+            numbers = check_tab_opening(report["memory"])
         elif metric == "relaunch_ms":
             if "relaunch" not in report:
                 continue
@@ -1052,6 +1126,8 @@ def main():
             check_tab_move_claims(message, tab_moves)
         if version == "0.29.0":
             check_visit_claims(message, visit_saves)
+        if version == "0.30.0":
+            check_tab_scope_claims(message, tab_scope)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

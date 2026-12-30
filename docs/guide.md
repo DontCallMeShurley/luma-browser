@@ -40,7 +40,7 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 | Next / previous match | Enter / Shift+Enter | Return / Shift+Return |
 | Print | Ctrl+P | ⌘P |
 
-Type `@tabs`, `@bookmarks` or `@history` and a search term in the address bar or on a new tab. The search stays local. Use the arrow keys and Enter to pick a match. Alt+Enter opens a link in a new tab.
+Type `@` to choose a local search. Use `@tabs`, `@bookmarks`, `@history` or `@reading` followed by a search term. Arrow keys and Enter pick a result. Alt+Enter opens a link in a new tab.
 
 Search tabs from the left arrow on the tab strip. Filter by **Duplicates**, **Pinned** or **Sleeping**. Duplicates must share the entire web address, including the query and fragment. Use the mouse wheel to scroll the strip.
 
