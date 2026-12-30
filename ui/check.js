@@ -598,8 +598,15 @@ async function checkHomeControl(wait, url) {
   await wait("use the configured Home address in this tab", () => current().title === "Luma First" &&
     state.active === added && !state.home && !current().busy && state.tabs.length === count + 1);
   if (state.tabs !== newRows || addr.value !== current().url) throw Error("Custom Home tab update");
+  $("#site").click();
+  $('#panel [data-action="sharePage"]').click();
+  if ($("#shareAddress").value !== current().url.split(/[?#]/)[0] || $("#pageQr"))
+    throw Error("Check the address before creating a QR code");
+  $("#createQr").click();
+  await wait("generate the page QR code locally", () => $("#pageQr")?.width > 0 &&
+    document.activeElement === $("#pageQr") && state.active === added);
   send("select", {id:original});
-  await wait("reselect the original page after testing Home", () => state.active === original);
+  await wait("reselect the original page after testing Home", () => state.active === original && !$("#pageQr"));
   send("close", {id:added});
   await wait("return to the original page after testing Home", () => state.active === original &&
     state.tabs.length === count && current().title === "Luma Second");

@@ -5,6 +5,7 @@ mod bookmarks;
 mod i18n;
 mod library;
 mod page_history;
+mod page_qr;
 mod profile;
 mod reading;
 mod recent;

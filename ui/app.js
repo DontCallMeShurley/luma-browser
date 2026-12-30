@@ -123,6 +123,7 @@ const ico = {
   pin: "M8 3h8m-7 0v6l-4 5v1h14v-1l-4-5V3m-3 12v6",
   edit: "M4 16L16 4l4 4L8 20H4zM14 6l4 4",
   duplicate: "M8 8h12v12H8zM4 16V4h12",
+  qr: "M3 3h6v6H3zM15 3h6v6h-6zM3 15h6v6H3zM14 14h3v3h4m-7 4h3m4 0h.1m0-7h.1",
   speaker: "M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
   mute: "M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6",
   bin: "M3 6h18m-16 0 1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7",
@@ -959,7 +960,14 @@ function refresh(selection = false, change = null, toolbar = true) {
   if (measure) tabSize();
   if (panel === "tabs" && !selection) refreshTabSearch();
   if (toolbar && panel === "readingList") $("#readingList").updateAdd();
-  if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
+  if (panel === "menu" && $("#percent")) {
+    $("#percent").textContent = state.zoom + "%";
+    const share = $('#panel [data-action="sharePage"]');
+    if (share) {
+      share.hidden = !!state.home;
+      share.disabled = !shareSource();
+    }
+  }
 }
 // Replacing a draft in code doesn't fire the input event that clears its shortcut.
 function resetSearchField(field, value = "") {
@@ -1147,6 +1155,7 @@ function menu() {
       item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
       item("tabs", tr("Bookmark all tabs"), "bookmarkAll", "Ctrl+Shift+D", state.tabs.some(t => t.url) ? "" : "disabled") +
       item("book", tr("Reading list"), "readingList", "", 'aria-haspopup="dialog"') +
+      shareItem() +
       `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
       item("reload", tr("Reload without cache"), "reloadBypass", isMac ? "⇧⌘R" : "Ctrl+Shift+R", disabled) +
       item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
@@ -1329,6 +1338,147 @@ function showReadingList(term = "") {
   };
   dialog.reload();
   field.focus();
+}
+function shareSource() {
+  const {id, url, busy, sleeping} = current();
+  if (state.home || busy || sleeping || !Number.isSafeInteger(id) || id <= 0 || id !== state.active ||
+      typeof url !== "string" || !/^https?:\/\/[^/?#]/i.test(url) || /^https?:\/\/[^/?#]*@/i.test(url) ||
+      /[\s\\\x00-\x1f\x7f-\x9f]|%(?![\da-f]{2})/i.test(url)) return null;
+  try {
+    const page = new URL(url);
+    if (!page.hostname || page.username || page.password) return null;
+    page.search = page.hash = "";
+    return {id, url, origin:page.origin, address:page.href, trimmed:/[?#]/.test(url)};
+  } catch { return null; }
+}
+function shareItem(page = shareSource()) {
+  return state.home ? "" : item("qr", tr("Share page"), "sharePage", "",
+    'aria-haspopup="dialog"' + (page ? "" : " disabled"));
+}
+function shareCurrent(page) {
+  const tab = current();
+  return page && state.active === page.id && !state.home && tab.id === page.id &&
+    !tab.busy && !tab.sleeping && tab.url === page.url;
+}
+// Never select the address bar here. It may contain an unrelated draft.
+function copyPageAddress(value) {
+  const field = document.createElement("textarea");
+  field.className = "copyPageAddress";
+  field.readOnly = true;
+  field.value = value;
+  document.body.append(field);
+  try {
+    field.focus({preventScroll:true});
+    field.select();
+    return document.activeElement === field && document.execCommand("copy");
+  } catch { return false; }
+  finally { field.remove(); }
+}
+function qrCanvas(size, bits) {
+  const canvas = document.createElement("canvas");
+  canvas.id = "pageQr";
+  canvas.tabIndex = 0;
+  canvas.setAttribute("role", "img");
+  canvas.setAttribute("aria-label", tr("QR code for the displayed address"));
+  // Paint whole modules at the display scale, including four white modules on each edge.
+  const modules = size + 8, compact = innerHeight <= 520;
+  const side = Math.min(compact ? 198 : 288, innerWidth - 52);
+  const scale = Math.max(1, Math.floor(side * devicePixelRatio / modules));
+  canvas.width = canvas.height = modules * scale;
+  canvas.style.width = canvas.width / devicePixelRatio + "px";
+  const ctx = canvas.getContext("2d");
+  ctx.fillStyle = "#fff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "#000";
+  for (let i = 0; i < bits.length; i++) {
+    if (bits[i] === "1") ctx.fillRect((i % size + 4) * scale, (Math.floor(i / size) + 4) * scale, scale, scale);
+  }
+  return canvas;
+}
+let qrRequest = 0;
+function sharePage(origin) {
+  const source = shareSource();
+  if (!source) return;
+  const {id, url, address, trimmed} = source, title = tr("Share page");
+  show("sharePage", '<div id="sharePage" role="dialog" aria-label="' + esc(title) + '" aria-describedby="shareReview">' +
+    heading(title) + '<div id="shareBody"><div id="shareDetails">' +
+    '<label for="shareAddress">' + esc(tr("Page address")) + '</label>' +
+    '<textarea class="input" id="shareAddress" dir="ltr" rows="3" readonly spellcheck="false" ' +
+    'aria-describedby="shareReview' + (trimmed ? ' shareTrimmed' : '') + '"></textarea>' +
+    '<p id="shareTrimmed" class="note"' + (trimmed ? "" : " hidden") + '>' +
+    esc(tr("The link excludes the query and fragment.")) + '</p>' +
+    '<p id="shareReview">' + esc(tr("Check for private details before showing the code. Luma creates it on this device.")) + '</p>' +
+    '<p id="shareStatus" role="status"></p><div class="actions">' +
+    '<button id="copyShare">' + esc(tr("Copy address")) + '</button>' +
+    '<button id="createQr" class="primary">' + esc(tr("Create QR code")) + '</button>' +
+    '</div></div></div></div>', {width:420});
+  const dialog = $("#sharePage"), field = $("#shareAddress"), status = $("#shareStatus");
+  const create = $("#createQr"), copy = $("#copyShare"), close = dialog.querySelector("[data-action=hide]");
+  field.value = address;
+  field.focus();
+  let pending = 0;
+  dialog.current = () => dialog.isConnected && shareCurrent(source) && field.value === address;
+  function feedback(text, error = false) {
+    status.setAttribute("role", error ? "alert" : "status");
+    status.textContent = text;
+    pop.style.top = Math.max(8, Math.min(85, innerHeight - pop.offsetHeight - 8)) + "px";
+    bounds();
+  }
+  const unavailable = tr("QR code unavailable for this address.");
+  if (siteSize(address) > 512 || siteSize(url) > 8192) {
+    create.disabled = true;
+    create.setAttribute("aria-describedby", "shareStatus");
+    feedback(unavailable, true);
+  }
+  copy.onclick = () => {
+    if (!dialog.current()) return;
+    const ok = copyPageAddress(address);
+    feedback(ok ? tr("Address copied.") : tr("Select and copy the address."), !ok);
+    if (ok) copy.focus();
+    else { field.focus(); field.select(); }
+  };
+  create.onclick = () => {
+    if (!dialog.current() || create.disabled || pending) return;
+    pending = ++qrRequest;
+    create.disabled = true;
+    field.focus();
+    feedback(tr("Loading…"));
+    send("pageQr", {id, url, request:pending});
+  };
+  dialog.reply = m => {
+    if (!dialog.current()) return hide();
+    if (!pending || m.request !== pending || m.id !== id) return;
+    pending = 0;
+    const {size, bits} = m;
+    if (m.error != null || m.address !== address || !Number.isInteger(size) || size < 21 || size > 89 ||
+        size % 4 !== 1 || typeof bits !== "string" || bits.length !== size * size || /[^01]/.test(bits)) {
+      create.disabled = false;
+      feedback(unavailable, true);
+      create.focus();
+      return;
+    }
+    create.hidden = $("#shareReview").hidden = true;
+    const canvas = qrCanvas(size, bits);
+    $("#shareBody").append(canvas);
+    feedback("");
+    canvas.focus({preventScroll:true});
+  };
+  function dismiss(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    hide();
+    origin.focus();
+  }
+  close.onclick = dismiss;
+  dialog.onkeydown = e => {
+    if (e.key === "Escape") return dismiss(e);
+    if (e.key !== "Tab" || e.altKey || e.ctrlKey || e.metaKey) return;
+    const last = $("#pageQr") || (create.disabled ? copy : create);
+    if (e.target === (e.shiftKey ? close : last)) {
+      e.preventDefault();
+      (e.shiftKey ? last : close).focus();
+    }
+  };
 }
 // Entries belong to the native back/forward list of one live page. Only
 // the signed offset in that snapshot can be used to navigate.
@@ -3548,6 +3698,7 @@ function downloads() {
   bounds();
 }
 function action(cmd, id) {
+  if (cmd === "sharePage") return sharePage(panel === "site" ? $("#site") : $("#menu"));
   if (panel === "downloads") {
     if (cmd === "clearDownloads") {
       outcomes.splice(0).forEach(discardTransfer);
@@ -4241,19 +4392,25 @@ $("#site").onclick = () => {
     addr.select();
     return;
   }
-  const u = current().url;
+  const page = shareSource();
   show(
     "site",
-    heading(tr("Page address")) +
-      `<p>${esc(u.split("/").slice(0, 3).join("/"))}</p>` +
-      item("duplicate", tr("Copy address"), "copy"),
+    '<div id="pageAddress">' + heading(tr("Page address")) +
+      '<p dir="ltr">' + esc(page?.origin || tr("Address unavailable")) + '</p>' +
+      item("duplicate", tr("Copy address"), "copy", "", page ? "" : "disabled") + shareItem(page) + '</div>',
     { left: $("#omni").offsetLeft },
   );
-  pop.querySelector("[data-action=copy]").onclick = () => {
-    addr.focus();
-    addr.select();
-    document.execCommand("copy");
+  const info = $("#pageAddress");
+  info.current = () => info.isConnected && shareCurrent(page);
+  const copy = info.querySelector("[data-action=copy]");
+  (copy.disabled ? info.querySelector("[data-action=hide]") : copy).focus();
+  copy.onclick = e => {
+    e.stopPropagation();
+    if (!info.current()) return;
+    const ok = copyPageAddress(page.url);
     hide();
+    $("#site").focus();
+    notify(ok ? tr("Address copied.") : tr("Could not copy the address."));
   };
 };
 document.addEventListener("keydown", (e) => {
@@ -4593,7 +4750,14 @@ function receive(m) {
   const selection = m.kind === "selection", update = m.kind === "tabUpdated", move = m.kind === "tabMoved";
   const insert = m.kind === "tabInserted", remove = m.kind === "tabRemoved";
   const compact = selection || update || move || insert || remove;
-  if (compact && !validCompactState(m)) return send("syncTabs");
+  if (compact && !validCompactState(m)) {
+    if (panel === "sharePage" || panel === "site") hide();
+    return send("syncTabs");
+  }
+  if (m.kind === "pageQr") {
+    if (panel === "sharePage") $("#sharePage").reply(m);
+    return;
+  }
   if (m.kind === "pageHistory") {
     if (panel === "pageHistory") $("#pageHistory").reply(m);
     return;
@@ -4690,6 +4854,8 @@ function receive(m) {
       notify(tr("Open tabs changed. Try again."));
     }
     if (panel === "pageHistory" && !$("#pageHistory").current()) hide();
+    if (panel === "sharePage" && !$("#sharePage").current()) hide();
+    if (panel === "site" && !$("#pageAddress").current()) hide();
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection, compact && !selection ? m : null, toolbar);
     if (scopeView) refreshSuggestions("state");

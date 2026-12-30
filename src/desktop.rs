@@ -679,6 +679,14 @@ impl App {
         }
         match cmd {
             "ready" if !self.ready => return self.start(),
+            "pageQr" if self.ready => {
+                let tab = &self.tabs[i];
+                let page = (!tab.home && !tab.busy && tab.loaded).then_some(tab.url.as_str());
+                if let Some(response) = crate::page_qr::reply(&m, self.active, page) {
+                    tell(response);
+                }
+                return;
+            }
             "syncTabs" => return self.sync(),
             "syncHistory" if self.ready => {
                 return tell(self.history_revision.snapshot(&self.db.history))
@@ -1385,6 +1393,32 @@ mod tests {
             .is_none());
         run();
         TEST_MESSAGES.with(|cell| cell.take().unwrap())
+    }
+
+    #[test]
+    fn page_qr_requires_a_loaded_current_page_and_leaves_history_untouched() {
+        let mut app = background_tabs();
+        let req = json!({"cmd":"pageQr","id":3,"request":1,"url":app.current().url});
+        assert!(messages(|| app.command(req.clone())).is_empty());
+        app.ready = true;
+        let result = messages(|| app.command(req.clone()));
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0]["kind"], "pageQr");
+        assert_eq!(result[0]["address"], "https://example.org/1");
+        for (home, busy, loaded) in [
+            (true, false, true),
+            (false, true, true),
+            (false, false, false),
+        ] {
+            let tab = &mut app.tabs[2];
+            (tab.home, tab.busy, tab.loaded) = (home, busy, loaded);
+            let unavailable = messages(|| app.command(req.clone()));
+            assert_eq!(
+                unavailable,
+                [json!({"kind":"pageQr","id":3,"request":1,"error":"unavailable"})]
+            );
+        }
+        assert!(app.db.history.is_empty());
     }
 
     #[test]

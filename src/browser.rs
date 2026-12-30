@@ -1317,6 +1317,19 @@ impl Browser {
                     self.open_at(entry.index, Some(entry.url), entry.pinned)?
                 }
             }
+            "pageQr" if self.ready => {
+                let tab = &self.tabs[i];
+                let page = (!tab.home
+                    && !tab.busy
+                    && tab
+                        .view
+                        .as_ref()
+                        .is_some_and(|view| view.has_committed_url(&tab.url)))
+                .then_some(tab.url.as_str());
+                if let Some(response) = crate::page_qr::reply(&m, self.active, page) {
+                    self.tell(response);
+                }
+            }
             "syncTabs" => self.sync(),
             "select" => self.choose_with(id, true, SyncMode::Selection),
             "next" | "prev" | "number" => {
