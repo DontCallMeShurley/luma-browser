@@ -786,6 +786,7 @@ pub struct Browser {
     idle_timer: bool,
     typing: Option<bool>,
     paste: bool,
+    home_paste: bool,
     prepared: Vec<bool>,
     pending_claims: Vec<bool>,
     blank: Option<(Reservation, BlankController)>,
@@ -805,6 +806,9 @@ impl Browser {
         loaded: profile::Opened,
     ) -> Outcome<Self> {
         let typing = testing.then(crate::visit_check::typing_mode).flatten();
+        let home_paste = typing.is_some()
+            && std::env::args_os()
+                .any(|a| a == "--benchmark-home-paste" || a == "--benchmark-home-paste-warm");
         let mut app = Self {
             startup_notice: None,
             startup_event: None,
@@ -839,9 +843,11 @@ impl Browser {
             idle_checks_left: 0,
             idle_timer: false,
             typing,
-            paste: typing.is_some()
-                && std::env::args_os()
-                    .any(|a| a == "--benchmark-paste" || a == "--benchmark-paste-warm"),
+            home_paste,
+            paste: home_paste
+                || (typing.is_some()
+                    && std::env::args_os()
+                        .any(|a| a == "--benchmark-paste" || a == "--benchmark-paste-warm")),
             prepared: Vec::new(),
             pending_claims: Vec::new(),
             blank: None,
@@ -878,7 +884,7 @@ impl Browser {
             app.idle_checks_left = 7;
         }
         if let Some(enabled) = app.typing {
-            app.db.prepare_new_tabs = enabled;
+            app.db.prepare_new_tabs = enabled && !home_paste;
         }
         if app.benchmark_url.is_some() {
             // The ordinary launch and memory comparisons never opt in.
@@ -886,6 +892,9 @@ impl Browser {
                 && app.typing.is_none()
                 && std::env::args_os().any(|a| a == "--benchmark-next-view");
             app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
+            if home_paste {
+                app.db.prepare_next_view = typing == Some(true);
+            }
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
@@ -1215,7 +1224,9 @@ impl Browser {
                 .map(|blank| (slot, blank));
     }
     unsafe fn prepare_next_view(&mut self, id: u64) {
-        if !self.db.prepare_next_view || self.active != id {
+        // The Home paste trial starts every new tab without a spare from
+        // the previous page, as if the reader had waited for it to expire.
+        if !self.db.prepare_next_view || self.active != id || self.home_paste {
             return;
         }
         let tab = self.active();
@@ -1566,6 +1577,9 @@ impl Browser {
                     if self.paste {
                         message["paste"] = json!(true);
                     }
+                    if self.home_paste {
+                        message["homePaste"] = json!(true);
+                    }
                     self.tell(message);
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
@@ -1651,12 +1665,23 @@ impl Browser {
                 {
                     return Err("Invalid typed navigation sequence".into());
                 }
-                let mut file = fs::File::create_new(self.dir.join("benchmark-typing.json"))?;
-                serde_json::to_writer(
-                    &mut file,
-                    &json!({"times":times, "delays":delays,
-                    "ids":ids,"prepared":self.prepared,"pending":self.pending_claims,"paste":self.paste}),
-                )?;
+                let mut trace = json!({"times":times, "delays":delays,
+                    "ids":ids,"prepared":self.prepared,"pending":self.pending_claims,"paste":self.paste});
+                if self.home_paste {
+                    let lead: [f64; 7] = serde_json::from_value(m["lead"].clone())?;
+                    let opening: [f64; 7] = serde_json::from_value(m["opening"].clone())?;
+                    if !(0..7).all(|i| {
+                        (110.0..2000.0).contains(&lead[i])
+                            && opening[i] < 39000.0
+                            && opening[i] + 0.001 >= lead[i] + times[i]
+                    }) {
+                        return Err("Invalid Home paste timings".into());
+                    }
+                    trace["lead"] = json!(lead);
+                    trace["opening"] = json!(opening);
+                }
+                let file = fs::File::create_new(self.dir.join("benchmark-typing.json"))?;
+                serde_json::to_writer(file, &trace)?;
             }
             "benchmarkSwitches" if self.memory_test && self.ready => {
                 let times: [f64; 14] = serde_json::from_value(m["times"].clone())?;

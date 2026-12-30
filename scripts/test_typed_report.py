@@ -10,7 +10,7 @@ DIGEST = "A3" * 32
 MODES = (None, False, True)
 
 
-def fixture(paste):
+def fixture(paste, *, home=False):
     """Measured pairs have simple arithmetic progressions. Pair zero is an outlier."""
     delay = 0 if paste else 300
 
@@ -33,6 +33,11 @@ def fixture(paste):
                    one=stage(100+step), eight=stage(500+step), after=stage(150+step))
         if paste is not None:
             row.update(paste=paste, pending=[False, warm, warm] + [False]*4, pending_count=2*int(warm))
+        if home:
+            row["draft_ms"] = [0]*7
+            row["lead_ms"] = [110, 120, 120, 121, 120, 130, 1999.9]
+            row["opening_ms"] = [a+b+2 for a, b in zip(row["lead_ms"], row["typing_ms"])]
+            medians.update(lead_ms=120, new_tab_to_ready_ms=123+t)
         if not paste:
             row["first_draft"] = dict(after_marker_ms=140, processes=2, private_bytes=100+2*step,
                                       working_set_bytes=700)
@@ -49,21 +54,26 @@ def fixture(paste):
                       after_private_bytes=spread(150))
         if paste is not None:
             totals["pending_count"] = 12 if warm else 0
+        if home:
+            totals.update(lead_ms=spread(120, 0), new_tab_to_ready_ms=spread(133 if warm else 153))
         if not paste:
             totals.update(draft_private_bytes=spread(100, 2), draft_growth_bytes=spread(0))
         return totals
 
     samples = [launch(i, name) for i in range(1, 7)
                for name in (("cold", "warm") if i % 2 else ("warm", "cold"))]
-    return dict(method="Synthetic", sha256=DIGEST.lower(), pairs=6, warmup_pairs=1,
-                offsets_ms=[500, 1000, 1500], rows_per_tab=1500, draft_target_ms=delay,
-                warmup=[launch(0, "warm"), launch(0, "cold")], samples=samples,
-                summary=dict(cold=summary(False), warm=summary(True)))
+    report = dict(method="Synthetic", sha256=DIGEST.lower(), pairs=6, warmup_pairs=1,
+                  offsets_ms=[500, 1000, 1500], rows_per_tab=1500, draft_target_ms=delay,
+                  warmup=[launch(0, "warm"), launch(0, "cold")], samples=samples,
+                  summary=dict(cold=summary(False), warm=summary(True)))
+    if home:
+        report["lead_target_ms"] = 120
+    return report
 
 
 class TypedReportTest(unittest.TestCase):
-    def reject_mutations(self, paste, changes):
-        source = fixture(paste)
+    def reject_mutations(self, paste, changes, *, home=False):
+        source = fixture(paste, home=home)
         for path, value in changes:
             with self.subTest(paste=paste, field=path, value=value):
                 report = deepcopy(source)
@@ -75,7 +85,40 @@ class TypedReportTest(unittest.TestCase):
                 else:
                     target[path[-1]] = value
                 with self.assertRaises(ValueError):
-                    validate(report, DIGEST, paste=paste)
+                    validate(report, DIGEST, paste=paste, home=home)
+
+    def test_home_paste_requires_its_own_mode_and_raw_clocks(self):
+        report = fixture(True, home=True)
+        self.assertEqual(validate(report, DIGEST, paste=True, home=True), report["summary"])
+        for paste, home in ((None, True), (False, True), (True, False), (True, 1)):
+            with self.subTest(paste=paste, home=home), self.assertRaises(ValueError):
+                validate(report, DIGEST, paste=paste, home=home)
+        with self.assertRaises(ValueError):
+            validate(fixture(True), DIGEST, paste=True, home=True)
+        self.reject_mutations(True, [
+            (("lead_target_ms",), ...), (("lead_target_ms",), 119), (("draft_target_ms",), 120),
+            (("warmup", 0, "lead_ms"), ...), (("samples", 1, "opening_ms"), ...),
+            (("samples", 0, "lead_ms"), [120]*6), (("warmup", 0, "opening_ms"), [300]*8),
+            (("samples", 2, "lead_ms", 0), 109.99), (("samples", 2, "lead_ms", 6), 2000),
+            (("samples", 3, "lead_ms", 2), True), (("samples", 3, "opening_ms", 2), float("nan")),
+            (("samples", 3, "opening_ms", 6), 39000), (("samples", 3, "opening_ms", 0), False),
+            (("samples", 0, "opening_ms", 0), 139.99), (("warmup", 0, "typing_ms", 6), 119),
+            (("samples", 4, "medians", "lead_ms"), 121),
+            (("samples", 4, "medians", "new_tab_to_ready_ms"), 156.1),
+            (("summary", "warm", "new_tab_to_ready_ms", "median"), 136),
+            (("summary", "cold", "lead_ms", "min"), 119),
+            (("samples", 2, "first_draft"), {}), (("samples", 0, "paste"), False),
+            (("samples", 0, "prepared", 4), True), (("samples", 1, "pending", 0), True),
+        ], home=True)
+
+    def test_home_paste_allows_one_microsecond_of_clock_rounding(self):
+        report = fixture(True, home=True)
+        first = report["samples"][0]
+        first["opening_ms"][0] = first["typing_ms"][0] + first["lead_ms"][0] - 0.001
+        self.assertEqual(validate(report, DIGEST, paste=True, home=True), report["summary"])
+        first["opening_ms"][0] -= 0.001
+        with self.assertRaisesRegex(ValueError, "Home paste"):
+            validate(report, DIGEST, paste=True, home=True)
 
     def test_reports_are_not_interchangeable(self):
         historical = fixture(None)

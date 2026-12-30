@@ -113,6 +113,12 @@ jobs:
           python -B bench/typed_tabs.py --luma dist/Luma.exe --paste --pairs 6 --output pasted-tabs.json
           if ($LASTEXITCODE) { throw "Pasted navigation failed" }
           python -B -c "import json, hashlib, pathlib, scripts.typed_report as check; digest = hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest(); check.validate(json.load(open('typed-tabs.json')), digest, paste=False); check.validate(json.load(open('pasted-tabs.json')), digest, paste=True)"
+      - name: Time a new tab and a paste without an earlier spare
+        shell: pwsh
+        run: |
+          python -B bench/typed_tabs.py --luma dist/Luma.exe --home-paste --pairs 6 --output home-paste.json
+          if ($LASTEXITCODE) { throw "New tab paste comparison failed" }
+          python -B -c "import json, hashlib, pathlib, scripts.typed_report as check; digest = hashlib.sha256(pathlib.Path('dist/Luma.exe').read_bytes()).hexdigest(); check.validate(json.load(open('home-paste.json')), digest, paste=True, home=True)"
       - name: Keep the exact EXE used for the Windows results
         uses: actions/upload-artifact@v4
         with:
@@ -141,6 +147,7 @@ jobs:
             cache-trial.json
             typed-tabs.json
             pasted-tabs.json
+            home-paste.json
             launch-pair.json
             populated-pair.json
             navigation-pair.json

@@ -53,15 +53,23 @@ fn launch_options(
             .starts_with(b"--benchmark-memory-idle=")
         {
             return Err("Idle memory mode takes no argument");
-        } else if arg == "--benchmark-typing" || arg == "--benchmark-paste" {
+        } else if arg == "--benchmark-typing"
+            || arg == "--benchmark-paste"
+            || arg == "--benchmark-home-paste"
+        {
             typing = Some(false);
-        } else if arg == "--benchmark-typing-warm" || arg == "--benchmark-paste-warm" {
+        } else if arg == "--benchmark-typing-warm"
+            || arg == "--benchmark-paste-warm"
+            || arg == "--benchmark-home-paste-warm"
+        {
             typing = Some(true);
         } else if [
             "--benchmark-typing=",
             "--benchmark-typing-warm=",
             "--benchmark-paste=",
             "--benchmark-paste-warm=",
+            "--benchmark-home-paste=",
+            "--benchmark-home-paste-warm=",
         ]
         .iter()
         .any(|flag| arg.as_encoded_bytes().starts_with(flag.as_bytes()))
@@ -245,6 +253,8 @@ mod tests {
             (warm, Some(true)),
             ("--benchmark-paste", Some(false)),
             ("--benchmark-paste-warm", Some(true)),
+            ("--benchmark-home-paste", Some(false)),
+            ("--benchmark-home-paste-warm", Some(true)),
             ("--benchmark-memory-idle", None),
             ("--benchmark-next-view", None),
         ] {
@@ -273,6 +283,8 @@ mod tests {
                 warm,
                 "--benchmark-paste",
                 "--benchmark-paste-warm",
+                "--benchmark-home-paste",
+                "--benchmark-home-paste-warm",
                 "--benchmark-memory-low",
                 "--benchmark-memory-idle",
                 "--benchmark-next-view",

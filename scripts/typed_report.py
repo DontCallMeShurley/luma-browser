@@ -43,12 +43,14 @@ def controller_count(row, name, variant):
     return sum(flags)
 
 
-def launch(row, pair, variant, paste):
+def launch(row, pair, variant, paste, home=False):
     fields = LAUNCH_FIELDS.copy()
     if paste is not None:
         fields.update(("paste", "pending", "pending_count"))
     if not paste:
         fields.add("first_draft")
+    if home:
+        fields.update(("lead_ms", "opening_ms"))
     require(isinstance(row, dict) and row.keys() == fields, "launch fields")
     require(type(row["pair"]) is int and row["pair"] == pair and row["variant"] == variant,
             "alternating launch order")
@@ -72,6 +74,15 @@ def launch(row, pair, variant, paste):
     require(array(delays, 7) and all(type(t) in (int, float) and minimum <= t < 5000 for t in delays),
             "draft timings")
     values = dict(enter_to_ready_ms=median(times), draft_ms=median(delays))
+    if home:
+        leads, openings = row["lead_ms"], row["opening_ms"]
+        require(array(leads, 7) and array(openings, 7)
+                and all(type(lead) in (int, float) and 110 <= lead < 2000
+                        and type(total) in (int, float) and 0 < total < 39000
+                        and total + 0.001 >= lead + typing
+                        for lead, total, typing in zip(leads, openings, times)),
+                "Home paste lead or new-tab duration")
+        values.update(lead_ms=median(leads), new_tab_to_ready_ms=median(openings))
     for stage in ("one", "eight", "after"):
         group = row[stage]
         require(isinstance(group, dict) and group.keys() == {*COUNTERS, "elapsed_ms"} and
@@ -92,11 +103,15 @@ def launch(row, pair, variant, paste):
     return values, counts
 
 
-def validate(report, digest, *, paste=None):
-    """Recompute summaries. None selects the historical schema, False typing, True paste."""
+def validate(report, digest, *, paste=None, home=False):
+    """Recompute summaries for legacy typing, typing, immediate paste or paste after Home."""
     try:
         require(paste is None or type(paste) is bool, "mode")
-        require(isinstance(report, dict) and report.keys() == REPORT_FIELDS, "report fields")
+        require(type(home) is bool and (not home or paste is True), "Home paste mode")
+        fields = REPORT_FIELDS | {"lead_target_ms"} if home else REPORT_FIELDS
+        require(isinstance(report, dict) and report.keys() == fields, "report fields")
+        if home:
+            require(type(report["lead_target_ms"]) is int and report["lead_target_ms"] == 120, "Home lead")
         require(re.fullmatch(r"[0-9A-Fa-f]{64}", digest) and report["sha256"] == digest.lower(),
                 "binary digest")
         require(isinstance(report["method"], str) and report["method"].strip() and
@@ -109,7 +124,7 @@ def validate(report, digest, *, paste=None):
         for index, row in enumerate(report["warmup"] + report["samples"]):
             pair = index // 2
             variant = "cold" if (pair + index) % 2 else "warm"
-            observation = launch(row, pair, variant, paste)
+            observation = launch(row, pair, variant, paste, home)
             if pair:
                 runs[variant].append(observation)
         summary = {}

@@ -29,6 +29,8 @@ TYPING_FLAGS = {
     "warm": "--benchmark-typing-warm",
     "paste-cold": "--benchmark-paste",
     "paste-warm": "--benchmark-paste-warm",
+    "paste-home-cold": "--benchmark-home-paste",
+    "paste-home-warm": "--benchmark-home-paste-warm",
 }
 SAMPLING = "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
 PSUTIL = "One psutil memory_info() call per process provides both private_bytes (private commit) and working_set_bytes (rss). "
@@ -444,12 +446,15 @@ def typed_tab_times(profile, ids, mode):
     """Require seven timed submissions to the same tabs observed at the native checkpoints."""
     require(isinstance(mode, str) and mode in TYPING_FLAGS, "Unknown typing mode")
     paste = mode.startswith("paste-")
+    home = mode.startswith("paste-home-")
     warm = mode.endswith("warm")
     try:
         trace = json.loads((profile / "benchmark-typing.json").read_bytes())
     except (OSError, ValueError):
         raise RuntimeError("Missing or invalid typing trace") from None
     vectors = {"times", "delays", "ids", "prepared", "pending"}
+    if home:
+        vectors.update(("lead", "opening"))
     require(isinstance(trace, dict) and set(trace) == vectors | {"paste"} and
             all(isinstance(trace[k], list) and len(trace[k]) == 7 for k in vectors), "Typing trace shape")
     require(trace["paste"] is paste, "Unexpected typing mode")
@@ -461,8 +466,17 @@ def typed_tab_times(profile, ids, mode):
     require(all(type(ready) is bool and type(pending) is bool and not (ready and pending) and
                 (warm or not (ready or pending)) for ready, pending in zip(trace["prepared"], trace["pending"])),
             "Unexpected controller preparation")
-    return dict(typing_ms=trace["times"], draft_ms=trace["delays"],
-                typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
+    result = dict(typing_ms=trace["times"], draft_ms=trace["delays"],
+                  typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
+    if home:
+        # Both intervals are inside the new-tab clock. Allow 1 µs for rounding.
+        require(all(type(lead) in (int, float) and 110 <= lead < 2000
+                    and type(total) in (int, float) and 0 < total < 39000
+                    and total + 0.001 >= lead + typing
+                    for lead, total, typing in zip(trace["lead"], trace["opening"], trace["times"])),
+                "Home paste lead or new-tab duration")
+        result.update(lead_ms=trace["lead"], opening_ms=trace["opening"])
+    return result
 
 
 def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
