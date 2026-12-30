@@ -10,6 +10,7 @@ case "$(uname -s)" in
     mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
     install -m 755 target/release/luma "$bundle/Contents/MacOS/Luma"
     cp LICENSE THIRD_PARTY.md "$bundle/Contents/Resources/"
+    python3 scripts/notices.py "$bundle/Contents/Resources/DEPENDENCIES.txt"
     version="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)"
     cat > "$bundle/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -40,6 +41,7 @@ PLIST
     mkdir -p dist/luma
     install -m 755 target/release/luma dist/luma/luma
     cp LICENSE THIRD_PARTY.md dist/luma/
+    python3 scripts/notices.py dist/luma/DEPENDENCIES.txt
     xvfb-run -a dist/luma/luma --self-test
     tar -C dist -czf dist/Luma-linux-x64.tar.gz luma
     tar -tzf dist/Luma-linux-x64.tar.gz

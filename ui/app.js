@@ -21,7 +21,9 @@ let translations = Object.create(null);
 
 function tr(key, values = {}, form = "") {
   const text = translations[key + "|" + form] ?? translations[key] ?? key;
-  return text.replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+  const label = text.replace(/\{(\w+)\}/g, (token, name) => values[name] ?? token);
+  return isMac ? label.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘")
+    .replace("Alt+F4", "⌘Q").replace("Alt+Left", "⌘[").replace("Alt+Right", "⌘]").replace("F11", "⌃⌘F") : label;
 }
 
 // Remember the shell's English labels. Never translate page titles, bookmarks or user input.
@@ -307,6 +309,7 @@ function updateStar() {
     star = $("#star");
   star.classList.toggle("saved", saved);
   star.title = (saved ? tr("Remove bookmark") : tr("Bookmark this tab")) + " (Ctrl+D)";
+  if (isMac) star.title = star.title.replace("Ctrl+D", "⌘D");
   star.setAttribute("aria-label", star.title);
   star.hidden = state.home;
 }
@@ -397,7 +400,9 @@ function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
   pop.style.top = top + "px";
   pop.innerHTML = html;
   if (isMac) for (const hint of pop.querySelectorAll("kbd")) {
-    hint.textContent = hint.textContent.replace("Ctrl+", "⌘").replace("Shift+", "⇧");
+    const macKeys = { "Ctrl+H": "⌘Y", "Alt+F4": "⌘Q" };
+    hint.textContent = macKeys[hint.textContent] ??
+      hint.textContent.replace("Ctrl+Shift+", "⇧⌘").replace("Ctrl+", "⌘");
   }
   pop.scrollTop = 0;
   const space = Math.max(5, Math.min(innerHeight - pop.offsetHeight - 8, top));

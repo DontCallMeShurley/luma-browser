@@ -244,6 +244,9 @@ impl App {
             tab.busy = true;
             tab.loaded = true;
             native("load", id, &tab.url);
+            if tab.muted {
+                native("mute", id, "1");
+            }
         }
         let display = if tab.home { 0 } else { id };
         native("select", display, "");
