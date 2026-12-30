@@ -361,6 +361,7 @@ def check_launch_pair(report, populated=False):
             "0.29.0": "dd1738b701481afd2ba4c3d1f8be3efc40f2efd2b659cf72e5827e88123b33d5",
             "0.30.0": "78896a704673b0c773b7c78d5f7d5730b16800ec9126cbe2f00edfe7777b3a30",
             "0.31.0": "74be8d19660c1a63472a499dcb87596576fd054ef42c44b2b8abd88269465038",
+            "0.32.0": "779e0f5d7e0491d36e65826bd669365e5bd9b865d037b339745e4a13d537cd8d",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1055,6 +1056,43 @@ def check_group_claims(message, report):
                 and f"**{a / b:.2f}× faster**" in intro, "group switching gain")
 
 
+def check_backup_buffer(report):
+    scenarios = check_visit_saves(report)
+    data = report["visit_saves"]
+    require(data["reference"] == "contiguous writes and full backup reads"
+            and data["candidate"] == "split writes and bounded backup reads",
+            "recovery benchmark methods")
+    for size, length in (("20", 3183), ("5000", 617545)):
+        require(scenarios[size]["recovery_bytes"] == length
+                and scenarios[size]["verify_buffer_bytes"] == min(length, 65536),
+                "history-free fixture and recovery buffer sizes")
+
+
+def check_typed_tabs(report):
+    from runpy import run_path
+    validate = run_path(str(Path(__file__).with_name("typed_report.py")))["validate"]
+    try:
+        return validate(report["typed_tabs"], report["machine"]["binary_sha256"])
+    except (ValueError, KeyError) as exc:
+        raise SystemExit(f"Invalid typing results: {exc}") from exc
+
+
+def check_typing_claims(message, timing):
+    cold, warm = timing["cold"], timing["warm"]
+    a, b = cold["enter_to_ready_ms"], warm["enter_to_ready_ms"]
+    ratio = a["median"] / b["median"]
+    intro = message.splitlines()[0]
+    require(all(s in intro for s in ("in Luma on Windows", "After Enter", "local pages", "300 ms typing pause",
+                                      f"{a['median']:.2f} → {b['median']:.2f} ms")), "typed tab timing scope")
+    if "× faster" in intro:
+        require(a["min"] > b["max"] and ratio >= 1.05 and f"**{ratio:.2f}× faster**" in intro,
+                "typed tab speedup")
+    delta = (warm["draft_growth_bytes"]["median"] - cold["draft_growth_bytes"]["median"]) / 1048576
+    direction = "more" if delta >= 0 else "less"
+    require(f"{abs(delta):.2f} MiB {direction} private memory" in message and "off by default" in message,
+            "draft memory scope")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1071,7 +1109,7 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
@@ -1127,7 +1165,7 @@ def main():
         check_launch_pair(report, populated=True)
         check_startup_launch(report)
         tab_scope = check_tab_scope(report)
-    if version == "0.31.0":
+    if version in ("0.31.0", "0.32.0"):
         check_launch_pair(report)
         check_navigation_pair(report)
         check_launch_pair(report, populated=True)
@@ -1136,7 +1174,10 @@ def main():
         check_cache_trial(report)
         check_group_switch(report)
         check_omnibox_current(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0"):
+    if version == "0.32.0":
+        check_backup_buffer(report)
+        typing = check_typed_tabs(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0", "0.26.0", "0.27.0", "0.28.0", "0.29.0", "0.30.0", "0.31.0", "0.32.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -1241,6 +1282,8 @@ def main():
             check_tab_scope_claims(message, tab_scope)
         if version == "0.31.0":
             check_group_claims(message, report)
+        if version == "0.32.0":
+            check_typing_claims(message, typing)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

@@ -18,6 +18,12 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 
 **Customize Luma** also controls themes, search engines, the bookmarks bar and shortcuts.
 
+**Settings → Show Home button** adds a button beside Reload. Leave its address blank for the New tab page or save a simple HTTPS address. The Home shortcut works even with the button hidden.
+
+Middle-click a bookmark or history link to open a background tab. The page loads when selected. Ctrl+click (⌘click on Mac) does the same. Add Shift to open it in front.
+
+On Windows, **Settings → Prepare new tabs while typing** can create one empty web view for up to ten seconds. It uses extra memory and waits for submission before loading a page. This setting starts off.
+
 On supported Windows systems, **Settings → Reduce background memory** asks WebView2 to use less memory for hidden tabs. They stay open and scripts can keep running. Switching back may take longer. The setting starts off.
 
 ## Everyday controls
@@ -29,6 +35,7 @@ On supported Windows systems, **Settings → Reduce background memory** asks Web
 | New tab / close tab | Ctrl+T / Ctrl+W | ⌘T / ⌘W |
 | Move the current tab left or right | Ctrl+Shift+Page Up / Page Down | Window → Move Tab Left / Right |
 | Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
+| Home | Alt+Home | ⇧⌘H |
 | Reload | Ctrl+R | ⌘R |
 | Reload without cache | Ctrl+Shift+R or Ctrl+F5 | ⇧⌘R |
 | Toggle bookmark | Ctrl+D | ⌘D |

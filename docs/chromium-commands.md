@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Selected rows include later changes through 0.29.0. See also [features outside this header](feature-coverage.md).
+Selected rows include later changes through 0.32.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 53 | 45 | 117 | 89 | 16 | 68 | 7 | 53 |
-| macOS | 53 | 35 | 129 | 87 | 16 | 68 | 7 | 53 |
-| Linux | 49 | 37 | 125 | 92 | 17 | 68 | 7 | 53 |
+| Windows | 54 | 44 | 117 | 89 | 16 | 68 | 7 | 53 |
+| macOS | 54 | 35 | 128 | 87 | 16 | 68 | 7 | 53 |
+| Linux | 50 | 36 | 125 | 92 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -81,7 +81,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [26](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L26 "IDC_BACK") | Go back | Mapped | Mapped | Mapped | [Windows][w-nav] · [WebKit][k-nav] · [Tests][navtest] · [Tests][k-doc] |
 | [27](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L27 "IDC_FORWARD") | Go forward | Mapped | Mapped | Mapped | [Windows][w-nav] · [WebKit][k-nav] · [Tests][navtest] |
 | [28](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L28 "IDC_RELOAD") | Reload the page | Mapped | Mapped | Mapped | [Windows][w-nav] · [WebKit][k-nav] |
-| [29](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L29 "IDC_HOME") | Navigate to the home page | Partial | Gap | Partial | [Windows][w-keys] · [Linux][l-keys] Alt+Home opens a new tab. |
+| [29](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L29 "IDC_HOME") | Navigate to the home page | Mapped | Mapped | Mapped | [Home][home32] uses the current tab. Alt+Home on Windows and Linux or ⇧⌘H on macOS. |
 | [30](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L30 "IDC_OPEN_CURRENT_URL") | Open the entered address | Mapped | Mapped | Mapped | [Input][search] · [Windows][w-go] · [WebKit][k-go] |
 | [31](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L31 "IDC_STOP") | Stop loading | Mapped | Mapped | Mapped | [Windows][w-nav] · [WebKit][k-nav] · [macOS][m-view] |
 | [32](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L32 "IDC_RELOAD_BYPASSING_CACHE") | Reload without using cached resources | Mapped | Partial | Mapped | [Windows][bypass-win] · [WebKit][bypass-host] · [Linux][bypass-linux] · [Test][bypass-test]. [macOS][bypass-mac] asks the origin to revalidate cached resources. |
@@ -740,3 +740,4 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [bm-edit]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/bench/bookmark_edit.py
 [groups29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/tab_groups.py
 [reading29]: https://github.com/DontCallMeShurley/luma-browser/blob/6eba1295f77ef27bc9a2b5fc484cfc9a3260ac42/bench/reading_list.py
+[home32]: https://github.com/DontCallMeShurley/luma-browser/blob/efcbafb060a2fc2c8a487ee0d8a55dc42f246fce/bench/home_control.py

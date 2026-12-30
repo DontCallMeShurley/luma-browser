@@ -71,7 +71,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Address autofill | Gap | Gap | Gap | Require consent and per-profile management. |
 | Payment methods and virtual cards | Service | Service | Service | Provider and availability constraints require separate review. |
 | Default browser registration | Gap | Gap | Gap | Only register through a deliberate user action. |
-| Custom home and startup URLs | Partial | Partial | Partial | [Open specific pages](../bench/startup_pages.py) on launch. No custom Home button URL. |
+| Custom home and startup URLs | Route | Route | Route | [Choose a Home address](../bench/home_control.py) independently of [startup pages](../bench/startup_pages.py). Both accept simple HTTPS addresses. |
 | New-tab shortcuts and themes | Route | Route | Route | Check add, edit, remove, system theme and custom colors. |
 | Toolbar customization | Partial | Partial | Partial | Bookmark bar visibility exists. No toolbar editor. |
 | Language preferences | Partial | Partial | Partial | English default, optional Spanish and Russian UI. Check page-language negotiation separately. |
