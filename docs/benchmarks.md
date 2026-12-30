@@ -1,23 +1,43 @@
 # Luma performance
 
-## Luma 0.9.0 and Chrome on Windows
+## Luma 0.10.0 and Chrome on Windows
 
-Luma took 1% longer to reach local page layout and used 24% less private memory at the median. Luma reached page layout sooner in 6 of 12 pairs and used less private memory in 12 of 12. This is a synthetic page on a single virtual machine.
+On one virtual machine Luma reached layout after a link click in 20% less time at the median and used 24% less private memory. It took 3% longer to launch. Luma reached layout sooner in all six navigation pairs and six of twelve launch pairs. It used less private memory in every launch pair. These synthetic results do not establish a speedup on live websites.
 
-| Median (minimum–maximum) | Luma 0.9.0 | Chrome 159 |
+| Median (minimum–maximum) | Luma 0.10.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Launch to local page layout, ms | 1465.15 (1343.5–1586.8) | 1446.05 (1078.4–1604.6) |
-| JavaScript integer loop, ms | 8.30 (7.9–8.7) | 8.25 (7.8–10.7) |
-| DOM creation and layout, ms | 71.90 (67.5–76.8) | 77.55 (70.2–84.7) |
-| Private memory, MiB | 209.35 (205.7–212.6) | 274.90 (269.7–280.7) |
+| Launch to local page layout, ms | 1320.35 (1258.3–1432.5) | 1282.80 (1125.1–1455.8) |
+| Same-tab link to layout, ms | 14.30 (13.25–15.05) | 17.90 (16.70–19.95) |
+| JavaScript integer loop, ms | 11.65 (10.3–12.0) | 11.15 (9.9–11.9) |
+| DOM creation and layout, ms | 101.25 (96.9–108.6) | 102.75 (96.9–122.0) |
+| Private memory, MiB | 210.70 (208.6–214.1) | 277.20 (269.5–282.3) |
 
-[Raw samples and machine details](../bench/windows-0.9.0.json) · [Performance run](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52657881646) · [Tested source](https://github.com/DontCallMeShurley/luma-browser/tree/6f1230a64e81871fee60cda48cd7348c2d73bfcb)
+[Windows samples and machine details](../bench/windows-0.10.0.json) · [Performance run](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52660561056) · [Tested source](https://github.com/DontCallMeShurley/luma-browser/tree/0cf7b01cf16c05b8d7cc6f22147995f67ae818f4)
 
-Both programs ran on the same GitHub-hosted Microsoft Windows Server 2025 Datacenter VM (build 26100, AMD EPYC 9V45 96-Core Processor, 4 logical processors, 16379 MiB RAM). The test used WebView2 158.0.4370.61 and Chrome 159.0.8154.59. The runner discarded a warm-up pair, then alternated launch order across 12 pairs. Each launch used a fresh temporary profile. The runner did not clear Windows file caches.
+The GitHub-hosted Windows Server 2025 Datacenter VM used build 26100, an Intel Xeon Platinum 8573C, four logical processors and 16,379 MiB RAM. The runner reported installed WebView2 158.0.4370.61 and Chrome 159.0.8154.59. The previous 0.9.0 run used a different CPU. Compare browsers within each run.
 
-Both programs loaded the same loopback page. The page signaled after load, font readiness and layout of visible text. Luma ran hidden and also reported its toolbar layout, reaching both signals at a median of 1465.25 ms. Headless Chrome has no comparable toolbar. The table uses the common page signal. No visible-window timing or live-site performance was measured.
+The launch test alternated the order of hidden Luma and headless Chrome across 12 pairs after a warm-up pair. Both used fresh profiles and the same loopback page. Windows file caches remained warm between trials. Luma's launch harness supplies a synthetic startup URL and skips normal visit persistence. The table uses the common page signal. Waiting for Luma's toolbar as well took 1320.50 ms at the median.
 
-After readiness, the page ran four million integer updates, created 1,500 two-column rows and forced five layouts. The runner verified the numeric and layout results, then sampled process-tree private bytes after 500 ms. This single sample excludes shared memory and says little about peak memory. Timing ranges overlap on some tasks.
+After readiness, the page ran four million integer updates, created 1,500 two-column rows and forced five layouts. The runner verified the results and sampled process-tree private bytes after 500 ms. This single sample excludes shared memory and cannot establish peak usage.
+
+## Following links in one tab
+
+The [navigation runner](../bench/navigation.py) starts a fresh process and profile for each browser. After one warm-up pair it alternates the launch order across six pairs. In each process a [loopback page](../bench/navigation.html) follows eight same-origin links in the same tab. The clock starts just before the script passes a timestamp through `window.name` and clicks a link. It stops after load, font readiness and a layout check on the next link. Each observation is the median of the eight correlated transitions in one process. The table gives the median and range of those six observations per browser.
+
+The runner waits at least 220 ms between reports and the next click. Luma takes its normal visit path, including zoom and history updates. Before the next click the runner requires confirmation of the selected tab, address and history. These checks can finish outside the timed interval. Chrome has no equivalent toolbar check. The test excludes startup, settling, network latency to remote sites and visible presentation. No visit needed extra time beyond the settling period. All six measured Luma processes exited themselves. The runner stopped all six isolated Chrome processes after successful completion because they stayed open after the final page.
+
+## Updating history in Luma
+
+With 5,000 bookmarks and 400 history entries, an ordinary visit now sends history without resending bookmarks. The [offline test](../bench/history_delta.py) compared the [0.9.0 shell](https://github.com/DontCallMeShurley/luma-browser/tree/2d4dd23fd5bc0f919cbb4eccb7fb46000d48f7b2) with 0.10.0 in Playwright 1.58.0 on Ubuntu 24.04. Each batch contains 16 visits with the bookmark bar visible. The total size of the simulated messages fell from 8,410,246 to 474,134 bytes.
+
+| Median per batch | Luma 0.9.0 | Luma 0.10.0 |
+| --- | ---: | ---: |
+| Chromium 145 | 43.9 ms | 9.3 ms |
+| WebKit 26 | 70.5 ms | 27.0 ms |
+
+The [six alternating pairs](../bench/history-updates-0.10.0.json) per engine follow a warm-up pair. Timings include JSON decoding, dispatch and forced layout. They exclude native serialization, transport, storage, network and paint. Both columns measure Luma code.
+
+On the Windows runner a [Rust test](../src/profile.rs) compared preparing an unchanged bookmark backup using the same library size. The median fell from 7.137 ms to 0.861 ms. Both paths serialize the primary library and compare the backup with prior bytes. The new path reuses serialized fields after the history array. The test verifies that both backups restore the same data with empty history. The `backup` object in the Windows samples contains 20 alternating pairs after two warm-ups in nanoseconds. File I/O is excluded.
 
 ## Run the current Windows comparison
 
@@ -43,11 +63,33 @@ of Luma](../CONTRIBUTING.md). Run from the repository root.
 ```powershell
 python -m pip install psutil==7.2.2
 python bench/compare.py --luma dist/Luma.exe --pairs 12 --output local-results.json
+python bench/navigation.py --luma dist/Luma.exe --pairs 6 --output local-navigation.json
 ```
 
 The runner looks for `Luma.exe` at the repository root and Chrome in Program
 Files. Use `--luma` and `--chrome` to select other executable paths. Omit
-`--output` to print results without writing a file.
+`--output` to print results without writing a file. Use `--check` with the navigation runner for one validation launch per browser.
+
+After [setting up Playwright](../CONTRIBUTING.md#feature-comparison), run `python bench/history_filters.py` and `python bench/history_delta.py --pairs 6` with the baseline commit available locally. On Windows, `.\build.ps1 -Package -MeasureBackups` reproduces the backup test.
+
+## Archive · Luma 0.9.0 and Chrome on Windows
+
+Luma took 1% longer to reach local page layout and used 24% less private memory at the median. Luma reached page layout sooner in 6 of 12 pairs and used less private memory in 12 of 12. This is a synthetic page on a single virtual machine.
+
+| Median (minimum–maximum) | Luma 0.9.0 | Chrome 159 |
+| --- | ---: | ---: |
+| Launch to local page layout, ms | 1465.15 (1343.5–1586.8) | 1446.05 (1078.4–1604.6) |
+| JavaScript integer loop, ms | 8.30 (7.9–8.7) | 8.25 (7.8–10.7) |
+| DOM creation and layout, ms | 71.90 (67.5–76.8) | 77.55 (70.2–84.7) |
+| Private memory, MiB | 209.35 (205.7–212.6) | 274.90 (269.7–280.7) |
+
+[Raw samples and machine details](../bench/windows-0.9.0.json) · [Performance run](https://github.com/DontCallMeShurley/luma-browser/actions/runs/52657881646) · [Tested source](https://github.com/DontCallMeShurley/luma-browser/tree/6f1230a64e81871fee60cda48cd7348c2d73bfcb)
+
+Both programs ran on the same GitHub-hosted Microsoft Windows Server 2025 Datacenter VM (build 26100, AMD EPYC 9V45 96-Core Processor, 4 logical processors, 16379 MiB RAM). The test used WebView2 158.0.4370.61 and Chrome 159.0.8154.59. The runner discarded a warm-up pair, then alternated launch order across 12 pairs. Each launch used a fresh temporary profile. The runner did not clear Windows file caches.
+
+Both programs loaded the same loopback page. The page signaled after load, font readiness and layout of visible text. Luma ran hidden and also reported its toolbar layout, reaching both signals at a median of 1465.25 ms. Headless Chrome has no comparable toolbar. The table uses the common page signal. No visible-window timing or live-site performance was measured.
+
+After readiness, the page ran four million integer updates, created 1,500 two-column rows and forced five layouts. The runner verified the numeric and layout results, then sampled process-tree private bytes after 500 ms. This single sample excludes shared memory and says little about peak memory. Timing ranges overlap on some tasks.
 
 ## Opening a large bookmarks list
 

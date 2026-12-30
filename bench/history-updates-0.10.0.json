@@ -1,0 +1,209 @@
+{
+  "revision": "0cf7b01cf16c05b8d7cc6f22147995f67ae818f4",
+  "run": "52660561056",
+  "baseline": "2d4dd23fd5bc0f919cbb4eccb7fb46000d48f7b2",
+  "candidate": "workspace",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "pairs": 6,
+  "playwright": "1.58.0",
+  "warmup_pairs": 1,
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "batch_ms": 44,
+          "bytes": 8410246
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "batch_ms": 8.900000000023283,
+          "bytes": 474134
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "batch_ms": 9.299999999988358,
+          "bytes": 474134
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "batch_ms": 43.5,
+          "bytes": 8410246
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "batch_ms": 43.70000000001164,
+          "bytes": 8410246
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "batch_ms": 9.5,
+          "bytes": 474134
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "batch_ms": 9.399999999965075,
+          "bytes": 474134
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "batch_ms": 43.79999999998836,
+          "bytes": 8410246
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "batch_ms": 44,
+          "bytes": 8410246
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "batch_ms": 9.299999999988358,
+          "bytes": 474134
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "batch_ms": 9,
+          "bytes": 474134
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "batch_ms": 44.5,
+          "bytes": 8410246
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median_ms": 43.89999999999418,
+          "min_ms": 43.5,
+          "max_ms": 44.5
+        },
+        "candidate": {
+          "median_ms": 9.299999999988358,
+          "min_ms": 8.900000000023283,
+          "max_ms": 9.5
+        }
+      },
+      "html_sha256": {
+        "baseline": "54813210a7ba8810e8abdea98da3707fb7ad6664342a26e628225c9f4bf556b8",
+        "candidate": "c819c5def0af1468f9e10b008c42dfba3632557fcc432a6614f5702e9c2765f6"
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "batch_ms": 69,
+          "bytes": 8410246
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "batch_ms": 27,
+          "bytes": 474134
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "batch_ms": 28,
+          "bytes": 474134
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "batch_ms": 68,
+          "bytes": 8410246
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "batch_ms": 72,
+          "bytes": 8410246
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "batch_ms": 27,
+          "bytes": 474134
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "batch_ms": 25,
+          "bytes": 474134
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "batch_ms": 86,
+          "bytes": 8410246
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "batch_ms": 75,
+          "bytes": 8410246
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "batch_ms": 25,
+          "bytes": 474134
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "batch_ms": 27,
+          "bytes": 474134
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "batch_ms": 69,
+          "bytes": 8410246
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "median_ms": 70.5,
+          "min_ms": 68,
+          "max_ms": 86
+        },
+        "candidate": {
+          "median_ms": 27,
+          "min_ms": 25,
+          "max_ms": 28
+        }
+      },
+      "html_sha256": {
+        "baseline": "4d10e83ba2d795177927a4bf56879835ab193fd32fc3183786a83a6a6fb8f7c2",
+        "candidate": "eb390696a53fc9ca9e3ce737d02e419d9920fb77fcab9e56cc9347c60bd21e65"
+      }
+    }
+  },
+  "metric": "Per batch: JSON decode, dispatch and forced layout of visit + state events",
+  "excludes": "Native serialization, IPC, persistence, network and paint",
+  "visits_per_batch": 16,
+  "bookmarks": 5000,
+  "history": 400,
+  "show_bar": true
+}

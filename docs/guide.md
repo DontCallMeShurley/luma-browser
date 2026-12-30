@@ -53,6 +53,14 @@ Use **Add bookmark** or the pencil next to an entry to set its name, address and
 
 **Bookmark all tabs** saves the open web pages in tab order to a new folder. It includes duplicate addresses, pinned pages and sleeping tabs without loading them. Blank tabs are skipped. If the list changes before you save, reopen the dialog. These are normal bookmarks. Full addresses, including query strings, are saved in the local library and its backup.
 
+## History
+
+Open **Menu → History** with **Ctrl+H** on Windows and Linux or **⌘Y** on macOS. Search titles and URLs, then narrow the results by exact hostname and date. `example.com` and `www.example.com` are separate sites. **Today**, **Last 7 days** and **Last 30 days** count local calendar days, including today.
+
+Luma keeps up to 400 distinct HTTP or HTTPS URLs, newest first. Revisiting a URL moves it to the top. Luma skips URLs over 4,096 bytes or containing a username or password.
+
+**Remove** deletes one URL from history, recently closed tabs and tab recovery. **Clear history** becomes **Clear all history** when filters are active. Confirming empties all three lists, including entries outside the filter. Open tabs and bookmarks stay in place.
+
 ## Downloads
 
 On Windows, use the download arrow or **Ctrl+J** to open the WebView2 download dialog.

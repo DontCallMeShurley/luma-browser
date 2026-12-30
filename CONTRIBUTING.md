@@ -15,6 +15,8 @@ The first command runs Rust tests and the hidden browser scenario against a loop
 
 A normal launch uses the real Luma profile. For a test launch use `--self-test`. Never use real logins, browser profiles or password exports in a test. See [Windows benchmarks](docs/benchmarks.md) for the separate performance harness.
 
+Run `python scripts/check-benchmarks.py` on any platform to check the README table against the published samples. Use `.\build.ps1 -Package -MeasureBackups` to time backup preparation with synthetic data. It writes `backup.json` in the repository root.
+
 ## macOS
 
 Use Xcode Command Line Tools. Apple Silicon and Intel builds use Cocoa and WKWebView. Run the following commands from the project root.
@@ -56,6 +58,8 @@ python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
 python bench/downloads.py
+python bench/history_filters.py
+python bench/history_delta.py --pairs 6 --output history-updates.json
 python bench/bookmark_edit.py
 python bench/bookmark_list.py --pairs 6 --output bookmark-list.json
 ~~~

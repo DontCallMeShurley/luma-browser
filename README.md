@@ -19,13 +19,12 @@ Experimental builds. Windows needs WebView2. Linux needs GTK 3 and WebKitGTK 4.1
 
 ## Benchmarks
 
-| Windows Server 2025 · 12 paired runs | Luma 0.9.0 | Chrome 159 |
+| Windows Server 2025 | Luma 0.10.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Launch to local page layout | 1465.15 ms | 1446.05 ms |
-| JavaScript integer loop | 8.30 ms | 8.25 ms |
-| DOM creation and layout | 71.90 ms | 77.55 ms |
-| Private memory | 209.35 MiB | 274.90 MiB |
+| Launch to local page layout | 1320.35 ms | 1282.80 ms |
+| Same-tab link to layout | 14.30 ms | 17.90 ms |
+| JavaScript integer loop | 11.65 ms | 11.15 ms |
+| DOM creation and layout | 101.25 ms | 102.75 ms |
+| Private memory | 210.70 MiB | 277.20 MiB |
 
-Medians on one GitHub runner with fresh profiles, hidden Luma and headless Chrome. [Method and raw data](docs/benchmarks.md)
-
-With 5,000 bookmarks, Luma’s list opened in 10.5 ms in Chromium, down from 340.2 ms in Luma 0.8.0. It now shows 80 results at a time. [List benchmark](docs/benchmarks.md#opening-a-large-bookmarks-list)
+Medians from 12 launch pairs and 6 navigation pairs on one Windows VM. Hidden Luma and headless Chrome used fresh profiles and local pages. [Method and raw data](docs/benchmarks.md)

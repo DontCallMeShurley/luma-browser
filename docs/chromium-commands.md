@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. See also [features outside this header](feature-coverage.md).
+Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. History filters arrived in 0.10.0. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -264,7 +264,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 | [215](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L215 "IDC_DEV_TOOLS_DEVICES") | Inspect connected devices | Review | Review | Review | Check developer tool entry points in each engine. |
 | [216](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L216 "IDC_FEEDBACK") | Send browser feedback | External | External | External | Chrome feedback channel. |
 | [217](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L217 "IDC_SHOW_BOOKMARK_BAR") | Toggle the bookmarks bar | Mapped | Mapped | Mapped | [Windows][w-bar] · [WebKit][k-bar] · [Tests][bar-test] |
-| [218](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L218 "IDC_SHOW_HISTORY") | Open browsing history | Mapped | Mapped | Mapped | [List][list] · [Tests][history-test] |
+| [218](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L218 "IDC_SHOW_HISTORY") | Open browsing history | Mapped | Mapped | Mapped | [List][list] · [Tests][history-test] · [Site and date filters][filters-test] |
 | [219](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L219 "IDC_SHOW_BOOKMARK_MANAGER") | Manage bookmarks | Partial | Partial | Partial | [Editor][bm-form] · [Tests][bm-edit] Add, edit, find, move and remove entries. Folder renaming is missing. |
 | [220](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L220 "IDC_SHOW_DOWNLOADS") | Show downloads | Partial | Partial | Partial | [Windows][w-download] opens WebView2. [Mac][m-download] and [Linux][l-download] share a [session list][download-panel] with [tests][download-tests]. No WebKit resume or retry. |
 | [221](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L221 "IDC_CLEAR_BROWSING_DATA") | Clear browsing data | Partial | Partial | Partial | [History][clear] · [Windows][w-hist] · [WebKit][k-hist] Clears local history and recovery data. |
@@ -637,6 +637,7 @@ python scripts/check-commands.py --header chrome_command_ids.h
 [exit]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L474-L481
 [faq]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L766-L774
 [history-test]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L1235-L1244
+[filters-test]: https://github.com/DontCallMeShurley/luma-browser/blob/0cf7b01cf16c05b8d7cc6f22147995f67ae818f4/bench/history_filters.py#L20-L120
 [import]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L688-L701
 [k-bar]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/desktop.rs#L502-L507
 [k-close]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/desktop.rs#L285-L304
