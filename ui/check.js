@@ -616,7 +616,14 @@ async function checkUnloadBackground(wait, url) {
   send("back");
   await wait("Home has a forward page", () => state.home && state.forward && state.active === homeId);
   send("close", {id:homeId});
-  await wait("close Home with a hidden page", () => state.active === original && state.tabs.length === before.length);
+  // Unpinning can move the original page ahead of another tab. Closing
+  // the rightmost tab selects its neighbor, regardless of previous focus.
+  await wait("close Home with a hidden page", () => state.active === before.at(-1) &&
+    state.tabs.length === before.length && state.tabs.every((t, i) => t.id === before[i]));
+  if (state.active !== original) {
+    send("select", {id:original});
+    await wait("return to the original page after closing Home", () => state.active === original);
+  }
   action("recentTabs");
   await wait("exclude Home's hidden page from recently closed", () =>
     !$("#recentRows").hasAttribute("aria-busy") && $("#recentRows").firstElementChild?.title === url);
