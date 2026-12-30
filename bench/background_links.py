@@ -54,14 +54,16 @@ def exercise(page, host):
         else:
             link.click(modifiers=[modifier])
         sent(dict(cmd="openBackground", id=active["id"], url=target["url"]))
-        assert focus(field) == before
+        after = focus(field)
+        assert after == before, (host, "gesture", target["url"], before, after)
         # Native accepts the request and appends a sleeping row, without a dismiss.
         row = dict(id=70000 + len(tabs), title=target["title"], url=target["url"],
                    pinned=False, sleeping=True, busy=False, mute=False, icon="")
         tabs.append(row)
         publish(None if full else row)
         sent()
-        assert focus(field) == before
+        after = focus(field)
+        assert after == before, (host, "append", target["url"], before, after)
         assert page.evaluate("state.tabs.at(-1)") == row
         expect(find('#tabs [aria-selected="true"]')).to_have_attribute("data-tab", str(active["id"]))
         if len(tabs) <= 128:
@@ -138,6 +140,8 @@ def exercise(page, host):
     # Scope result handlers must not bubble to the shared data-go handler.
     for scope, item in (("bookmarks", SAVED), ("reading", READ), ("history", VISIT)):
         address.fill("@" + scope + " " + item["title"].split()[0])
+        # Use a known caret position independent of fill/ArrowDown platform behavior.
+        address.evaluate("el => el.setSelectionRange(el.value.length, el.value.length)")
         press("ArrowDown")
         chosen = find("#scopeResults [aria-selected=true]")
         background(chosen, item, address, middle=scope == "history")

@@ -2853,6 +2853,7 @@ function backgroundClick(e, row) {
   return row?.dataset.go && !row.hasAttribute("data-query");
 }
 function followLink(e, row, url = row.dataset.go) {
+  e.preventDefault();
   if (!backgroundClick(e, row)) return go(url, newTabClick(e));
   // Raw search text stays on the regular navigation path. Never turn a
   // malformed stored link into a search, or blur a draft to open a background tab.
@@ -4182,6 +4183,11 @@ document.addEventListener("click", (e) => {
     return;
   }
   if (data.action) action(data.action, data.onid ? +data.onid : undefined);
+});
+// Linux can paste the primary selection at middle-button release even
+// when mousedown did not focus the link. The draft must stay untouched.
+document.addEventListener("mouseup", (e) => {
+  if (e.button === 1 && backgroundClick(e, e.target.closest("button,[data-go]"))) e.preventDefault();
 });
 document.addEventListener("auxclick", (e) => {
   const el = e.target.closest("button,[data-go]");
