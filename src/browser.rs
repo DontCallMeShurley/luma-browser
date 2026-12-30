@@ -136,7 +136,7 @@ pub struct Browser {
     test_origin: Option<String>,
     benchmark_url: Option<String>,
     startup_notice: Option<&'static str>,
-    deferred_page: Option<Event>,
+    page_controller: Option<Event>,
 }
 impl Browser {
     pub unsafe fn new(
@@ -149,7 +149,7 @@ impl Browser {
         create(&env, frame.bar, 0)?;
         let mut app = Self {
             startup_notice: None,
-            deferred_page: None,
+            page_controller: None,
             frame,
             find: find::PageFind::default(),
             env,
@@ -253,26 +253,12 @@ impl Browser {
             }
         }
     }
-    // Only the active page of an accepted, clean session can overlap initial UI load.
-    fn can_start_early(&self, id: u64) -> bool {
-        let tab = self.active();
-        self.ui.is_some()
-            && !(self.testing && std::env::args_os().any(|s| s == "--benchmark-serial"))
-            && self.pending.is_none()
-            && id == tab.id
-            && !tab.home
-            && self
-                .last_session
-                .as_ref()
-                .is_some_and(|s| s.clean && s.active.and_then(|i| s.urls.get(i)) == Some(&tab.url))
-    }
     unsafe fn startup(&mut self) {
         if let Some(notice) = self.startup_notice.take() {
             self.notify(notice);
         }
-        // The active tab may have completed before the shell installed its listeners.
-        // Its live title, loading state and icon are part of the initial sync below.
-        if let Some(event) = self.deferred_page.take() {
+        // The controller may be ready early, but start navigation only when the UI is ready.
+        if let Some(event) = self.page_controller.take() {
             post(event);
         }
         self.resize();
@@ -281,10 +267,6 @@ impl Browser {
             self.ui_cmd("recovery");
         } else if self.active().home {
             self.ui_cmd("address");
-        } else if !self.testing {
-            if let Some(v) = &self.active().view {
-                v.focus();
-            }
         }
     }
     fn checkpoint(&mut self, clean: bool) {
@@ -1097,20 +1079,9 @@ impl Browser {
                     .unwrap()
                     .web
                     .NavigateToString(&HSTRING::from(html))?;
-                // The two asynchronous controller callbacks can arrive in either order.
-                if let Some(event) = self
-                    .deferred_page
-                    .take_if(|e| matches!(e, Event::Created(..)))
-                {
-                    post(event);
-                }
             }
-            Event::Created(id, _) if !self.ready && !self.can_start_early(id) => {
-                self.deferred_page = Some(e);
-            }
-            // Deliver errors and the final visit after the UI can receive history and notices.
-            Event::Error(1.., _) | Event::Visit(_) if !self.ready => {
-                self.deferred_page = Some(e);
+            Event::Created(1.., _) | Event::Error(1.., _) if !self.ready => {
+                self.page_controller = Some(e);
             }
             Event::Created(id, c) => {
                 let Some(i) = self.index(id) else {
@@ -1132,7 +1103,7 @@ impl Browser {
                 if v.web.Navigate(&HSTRING::from(url)).is_err() {
                     post(Event::Error(id, "Address unavailable".into()))
                 }
-                if self.ready && self.active == id && !self.testing && !self.active().home {
+                if self.active == id && !self.testing && !self.active().home {
                     v.focus()
                 }
             }
@@ -1175,13 +1146,13 @@ impl Browser {
                     self.sync()
                 }
             }
-            Event::FocusPage(id) if self.ready && id == self.active && !self.find.on_tab(id) => {
+            Event::FocusPage(id) if id == self.active && !self.find.on_tab(id) => {
                 self.tell(json!({"kind":"dismiss"}));
                 if self.rect.take().is_some() {
                     self.resize();
                 }
             }
-            Event::Video(id, on) if self.ready && id == self.active && !self.testing => {
+            Event::Video(id, on) if id == self.active && !self.testing => {
                 if on && !self.frame.full() {
                     self.video = true;
                     self.frame.fullscreen(true)

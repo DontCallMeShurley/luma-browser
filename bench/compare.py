@@ -2,7 +2,6 @@
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from itertools import permutations
 import json
 import math
 import os
@@ -125,7 +124,7 @@ def measure(server, root, name, folder):
     return sample
 
 
-def run(name, exe, *, serial=False):
+def run(name, exe):
     with (
         tempfile.TemporaryDirectory(prefix="luma-bench-") as folder,
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
@@ -135,10 +134,6 @@ def run(name, exe, *, serial=False):
         server.loaded, server.measured, server.finished = Event(), Event(), Event()
         server.result = None
         args, env = command(name, exe, folder, server.server_port)
-        if serial:
-            if name != "luma":
-                raise ValueError("Only Luma has a serial control")
-            args.append("--benchmark-serial")
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
@@ -172,24 +167,17 @@ def main():
     parser.add_argument("--chrome", type=Path, default=default_chrome)
     parser.add_argument("--pairs", type=int, default=6, help="Recorded pairs after warm-up (default 6)")
     parser.add_argument("--output", type=Path, help="Save measured samples as JSON")
-    parser.add_argument("--serial-control", action="store_true",
-                        help="Add a matched Luma control that waits for the shell before navigation")
     args = parser.parse_args()
     if os.name != "nt":
         parser.error("This benchmark requires Windows")
     browsers = {"luma": args.luma.resolve(), "chrome": args.chrome.resolve()}
     if args.pairs < 1 or not all(exe.is_file() for exe in browsers.values()):
         parser.error("Provide both browser executables and a positive number of pairs")
-    if args.serial_control:
-        browsers["serial"] = browsers["luma"]
-    orders = list(permutations(browsers))
-    if args.pairs % len(orders):
-        parser.error(f"Use a multiple of {len(orders)} rounds to balance all launch orders")
     samples = []
     for pair in range(args.pairs + 1):
-        for name in orders[(pair - 1) % len(orders)]:
-            serial = name == "serial"
-            result = run("luma" if serial else name, browsers[name], serial=serial)
+        order = list(browsers) if pair % 2 else list(reversed(browsers))
+        for name in order:
+            result = run(name, browsers[name])
             print(pair or "warm-up", name, result, flush=True)
             if pair:
                 samples.append(dict(pair=pair, browser=name, **result))
