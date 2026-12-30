@@ -26,6 +26,7 @@ FLAGS = [
 METRICS = ("startup_ms", "page_ms", "script_ms", "dom_ms", "private_mib")
 SHELL = "benchmark-shell-ready"
 PHASES = "benchmark-phases.json"
+SHUTDOWN_TIMEOUT = 20
 # These are timestamps since Rust main. The two controller paths can overlap.
 PHASE_TRACKS = (
     ("profile_ready", "engine_start", "frame_ready", "engine_ready"),
@@ -250,7 +251,13 @@ def run(name, exe, profile=None):
         ) as process:
             try:
                 sample, children = measure(server, psutil.Process(process.pid), name, folder, slot)
-                if process.wait(timeout=5) != 0:
+                # The sample is complete. Allow slow hosts time to flush the profile.
+                try:
+                    status = process.wait(timeout=SHUTDOWN_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    # TimeoutExpired includes the entire command and local paths.
+                    raise TimeoutError(f"{name} did not exit within {SHUTDOWN_TIMEOUT}s after /finish") from None
+                if status != 0:
                     raise RuntimeError(f"{name} failed during shutdown")
             finally:
                 server.release.set()

@@ -27,6 +27,12 @@ def require(condition, message):
         raise RuntimeError(message)
 
 
+class MemoryServer(ThreadingHTTPServer):
+    # Eight tabs can reply to the same broadcast together, alongside the
+    # foreground hold request and speculative browser connections.
+    request_queue_size = max(32, ThreadingHTTPServer.request_queue_size)
+
+
 class Sequence:
     def __init__(self, browser):
         self.luma = browser == "luma"
@@ -82,6 +88,13 @@ class Sequence:
             return True
         required = {0} if stage == "one" else {7} if stage == "finish" and self.luma else set(range(8))
         return self.verified[stage].keys() == required
+
+    def stopped(self, stage, waiting, running):
+        # Keep failure reports limited to fixture indices. No URLs or paths.
+        with self.lock:
+            seen = sorted(self.verified.get(stage, {}))
+            return (f"{'Deadline' if running else 'Browser exit'} at {stage} waiting for {waiting}, "
+                    f"loads={len(self.loaded)}, held={stage in self.held}, verified={seen}")
 
     def checkpoint(self, folder, stage):
         path = folder / f"benchmark-memory-{stage}"
@@ -156,11 +169,12 @@ def measure(seq, root, folder, children):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
-    def wait(stage, check):
+    def wait(stage, check, waiting="page reports"):
         while not check():
             require(not seq.error, seq.error)
-            require(root.is_running() and time.monotonic() < deadline,
-                    f"Stopped at {stage} after {len(seq.loaded)} loads")
+            running = root.is_running()
+            if not running or time.monotonic() >= deadline:
+                raise RuntimeError(seq.stopped(stage, waiting, running))
             time.sleep(0.02)
 
     result = {}
@@ -169,12 +183,12 @@ def measure(seq, root, folder, children):
         if stage != "finish":
             if seq.luma:
                 name = "released" if stage == "after" else stage
-                wait(name, lambda: seq.checkpoint(profile, name))
+                wait(name, lambda: seq.checkpoint(profile, name), "native checkpoint")
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
             result[stage] = snapshots(root, engine, children)
         seq.release[stage].set()
     if seq.luma:
-        wait("reload", lambda: seq.checkpoint(profile, "restored"))
+        wait("reload", lambda: seq.checkpoint(profile, "restored"), "native checkpoint")
     require(not seq.error, seq.error)
     require(seq.loaded == list(range(8)) + ([0] if seq.luma else []), "Incomplete sequence")
     result.update(loads=seq.loaded, visible={
@@ -184,7 +198,7 @@ def measure(seq, root, folder, children):
 
 def run(browser, exe):
     with (isolated_profile("luma-memory-") as folder,
-          ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server):
+          MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser)
         server.host = f"127.0.0.1:{server.server_port}"
         args, env = command(browser, exe, folder, server.server_port)

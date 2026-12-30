@@ -39,6 +39,21 @@ class MemoryTest(unittest.TestCase):
         for i in range(1, 8):
             self.load(i)
 
+    def test_slow_report_is_not_a_completed_stage(self):
+        self.load_tabs()
+        self.seq.receive("hold/eight", layout(7))
+        for i in [7, 0, 1, 3, 4, 5, 6]:
+            self.seq.receive("verify/eight", layout(i, i == 7))
+        self.assertFalse(self.seq.complete("eight"))
+        self.assertEqual(self.seq.stopped("eight", "page reports", True),
+                         "Deadline at eight waiting for page reports, loads=8, held=True, "
+                         "verified=[0, 1, 3, 4, 5, 6, 7]")
+        self.seq.receive("verify/eight", layout(2, False))
+        self.assertTrue(self.seq.complete("eight"))
+        self.assertEqual(self.seq.stopped("eight", "native checkpoint", False),
+                         "Browser exit at eight waiting for native checkpoint, loads=8, held=True, "
+                         "verified=[0, 1, 2, 3, 4, 5, 6, 7]")
+
     def test_multiple_tabs_reload_one(self):
         self.load_tabs()
         self.stage("eight", 7)

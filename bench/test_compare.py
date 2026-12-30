@@ -3,8 +3,9 @@
 from contextlib import ExitStack
 import json
 from pathlib import Path
+import subprocess
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import compare
 
@@ -24,6 +25,7 @@ class LaunchTest(unittest.TestCase):
         self.ps = stack.enter_context(patch.object(compare, "psutil"))
         self.ps.wait_procs.return_value = ([], [])
         self.sub = stack.enter_context(patch.object(compare, "subprocess"))
+        self.sub.TimeoutExpired = subprocess.TimeoutExpired
         self.process = self.sub.Popen.return_value.__enter__.return_value
         self.process.pid = 1234
         self.process.wait.return_value = self.process.poll.return_value = 0
@@ -78,6 +80,35 @@ class LaunchTest(unittest.TestCase):
             rows = compare.compare(BROWSERS, 1, False)
             self.assertEqual(rows[0].get("phases_ms"), self.phases)
         self.assertEqual(len(set(self.folders)), 8)
+
+    def test_slow_clean_exit_preserves_measurements_and_order(self):
+        def wait(*, timeout):
+            if timeout < 12:
+                raise subprocess.TimeoutExpired(["synthetic"], timeout)
+            return 0
+
+        self.process.wait.side_effect = wait
+        rows = compare.compare(BROWSERS, 2, True)
+        self.assertEqual(self.process.wait.call_args_list, [call(timeout=20)] * 6)
+        self.process.kill.assert_not_called()
+        self.assertEqual(self.ps.wait_procs.call_count, 6)
+        self.assertEqual([(r["pair"], r["browser"], r["startup_ms"]) for r in rows],
+                         [(1, "luma", 3), (1, "chrome", 4), (2, "chrome", 5), (2, "luma", 6)])
+
+    def test_late_shutdown_timeout_aborts_without_retry_or_command_leak(self):
+        # Warm-up and ten pairs, then Luma exits and Chrome stalls in pair 11.
+        expired = subprocess.TimeoutExpired(["fake-chrome", "--user-data-dir=private-path"], 20)
+        self.process.wait.side_effect = [0] * 23 + [expired, -1]
+        self.process.poll.side_effect = [0] * 23 + [None]
+        with self.assertRaises(TimeoutError) as failure:
+            compare.compare(BROWSERS, 12, False)
+        self.assertEqual(str(failure.exception), "chrome did not exit within 20s after /finish")
+        self.assertTrue(failure.exception.__suppress_context__)
+        self.assertEqual(self.sub.Popen.call_count, 24)
+        self.assertEqual(compare.print.call_count, 23)
+        self.process.kill.assert_called_once_with()
+        self.assertEqual(self.process.wait.call_args_list, [call(timeout=20)] * 24 + [call()])
+        self.assertFalse(any(path.exists() for path in self.folders))
 
     def test_missing_or_inconsistent_phases(self):
         for self.phases in (None, {}, dict(PHASES, extra=1), dict(PHASES, engine_ready=True),
