@@ -54,6 +54,7 @@ try {
     }
     if($MeasureTabState){
         Write-LumaMeasurement 'tab_state::tests::measure_tab_state' 'TAB_STATE_MEASUREMENT ' 'tab-state.json'
+        Write-LumaMeasurement 'tab_state::tests::measure_tab_lookup' 'TAB_LOOKUP_MEASUREMENT ' 'tab-lookup.json'
     }
     if($MeasureProfile){
         Write-LumaMeasurement 'profile::tests::measure_profile_load' 'PROFILE_LOAD_MEASUREMENT ' 'profile-load.json'
