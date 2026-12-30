@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Search and print rows cover 0.6.0. Pinned tabs and group closing cover 0.7.0. Download controls cover 0.8.0. Bookmark edits and saving open tabs cover 0.9.0. History filters arrived in 0.10.0. Tab insertion and one-step moves cover 0.11.0. See also [features outside this header](feature-coverage.md).
+Rows updated through 0.12.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 48 | 41 | 126 | 89 | 16 | 68 | 7 | 53 |
-| macOS | 49 | 30 | 138 | 87 | 16 | 68 | 7 | 53 |
-| Linux | 44 | 33 | 134 | 92 | 17 | 68 | 7 | 53 |
+| Windows | 49 | 41 | 125 | 89 | 16 | 68 | 7 | 53 |
+| macOS | 50 | 30 | 137 | 87 | 16 | 68 | 7 | 53 |
+| Linux | 45 | 33 | 133 | 92 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -475,7 +475,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 
 | Line | Command or entry | Windows | macOS | Linux | Evidence and limits |
 | ---: | --- | --- | --- | --- | --- |
-| [412](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L412 "IDC_BOOKMARK_BAR_OPEN_ALL") | Open all bookmarks in a folder | Gap | Gap | Gap | — |
+| [412](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L412 "IDC_BOOKMARK_BAR_OPEN_ALL") | Open all bookmarks in a folder | Mapped | Mapped | Mapped | [Folders][folder-open] · [Windows][folder-w] · [WebKit][folder-k] · [Tests][folder-test] Loads the first tab and defers the rest. |
 | [413](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L413 "IDC_BOOKMARK_BAR_OPEN_ALL_NEW_WINDOW") | Open the folder in a new window | Gap | Gap | Gap | — |
 | [414](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L414 "IDC_BOOKMARK_BAR_OPEN_ALL_INCOGNITO") | Open the folder privately | Gap | Gap | Gap | — |
 | [415](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L415 "IDC_BOOKMARK_BAR_OPEN_INCOGNITO") | Open one bookmark privately | Gap | Gap | Gap | — |
@@ -723,5 +723,9 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [download-panel]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/ui/app.js#L820-L919
 [download-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/fe9d84e375a9ef3bb25977c80d81f219cad97811/bench/downloads.py
 [bm-code]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/src/bookmarks.rs
+[folder-open]: https://github.com/DontCallMeShurley/luma-browser/blob/92ac21b01feae8610ffbcebc907b86a6bff1a0ef/src/bookmarks.rs#L146-L174
+[folder-w]: https://github.com/DontCallMeShurley/luma-browser/blob/92ac21b01feae8610ffbcebc907b86a6bff1a0ef/src/browser.rs#L972-L993
+[folder-k]: https://github.com/DontCallMeShurley/luma-browser/blob/92ac21b01feae8610ffbcebc907b86a6bff1a0ef/src/desktop.rs#L600-L620
+[folder-test]: https://github.com/DontCallMeShurley/luma-browser/blob/92ac21b01feae8610ffbcebc907b86a6bff1a0ef/bench/bookmark_folder.py#L91-L169
 [bm-form]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/ui/app.js#L514-L658
 [bm-edit]: https://github.com/DontCallMeShurley/luma-browser/blob/adbe0d5a288d6d64103723255839e8e442a78ead/bench/bookmark_edit.py

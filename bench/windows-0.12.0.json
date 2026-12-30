@@ -1,0 +1,810 @@
+{
+  "machine": {
+    "revision": "1121d0e83d78842a7fd967f794abcb57ae1e37c0",
+    "run": "52666518672",
+    "luma": "0.12.0",
+    "binary_sha256": "AB2B99AD2C3B76DA900F7A7B07A62459A2306D06A0E14DDE9C1AD6888C791908",
+    "chrome": "159.0.8154.59",
+    "webview2": "158.0.4370.61",
+    "os": "Microsoft Windows Server 2025 Datacenter",
+    "build": "26100",
+    "cpu": "AMD EPYC 7763 64-Core Processor",
+    "logical_processors": 4,
+    "memory_mib": 16379
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "browser": "luma",
+      "startup_ms": 1523,
+      "page_ms": 1522.6,
+      "script_ms": 10.1,
+      "dom_ms": 110,
+      "private_mib": 211.4,
+      "page_fcp_from_navigation_ms": 804
+    },
+    {
+      "pair": 1,
+      "browser": "chrome",
+      "startup_ms": 1355.2,
+      "page_ms": 1355.2,
+      "script_ms": 11.1,
+      "dom_ms": 158.6,
+      "private_mib": 275.9,
+      "page_fcp_from_navigation_ms": 1100
+    },
+    {
+      "pair": 2,
+      "browser": "chrome",
+      "startup_ms": 1538.3,
+      "page_ms": 1538.3,
+      "script_ms": 11.2,
+      "dom_ms": 118.8,
+      "private_mib": 271.8,
+      "page_fcp_from_navigation_ms": 1284
+    },
+    {
+      "pair": 2,
+      "browser": "luma",
+      "startup_ms": 1569.4,
+      "page_ms": 1569.2,
+      "script_ms": 10.6,
+      "dom_ms": 106.4,
+      "private_mib": 209.9,
+      "page_fcp_from_navigation_ms": 1140
+    },
+    {
+      "pair": 3,
+      "browser": "luma",
+      "startup_ms": 1493.9,
+      "page_ms": 1493.7,
+      "script_ms": 10,
+      "dom_ms": 117.7,
+      "private_mib": 210.6,
+      "page_fcp_from_navigation_ms": 928
+    },
+    {
+      "pair": 3,
+      "browser": "chrome",
+      "startup_ms": 1402.5,
+      "page_ms": 1402.5,
+      "script_ms": 10.6,
+      "dom_ms": 135,
+      "private_mib": 274.3,
+      "page_fcp_from_navigation_ms": 1120
+    },
+    {
+      "pair": 4,
+      "browser": "chrome",
+      "startup_ms": 1553.6,
+      "page_ms": 1553.6,
+      "script_ms": 10.9,
+      "dom_ms": 107.2,
+      "private_mib": 275.3,
+      "page_fcp_from_navigation_ms": 1280
+    },
+    {
+      "pair": 4,
+      "browser": "luma",
+      "startup_ms": 1540.7,
+      "page_ms": 1540.5,
+      "script_ms": 10.2,
+      "dom_ms": 107.3,
+      "private_mib": 207.9,
+      "page_fcp_from_navigation_ms": 936
+    },
+    {
+      "pair": 5,
+      "browser": "luma",
+      "startup_ms": 1479.4,
+      "page_ms": 1479.1,
+      "script_ms": 11.8,
+      "dom_ms": 103.1,
+      "private_mib": 214.3,
+      "page_fcp_from_navigation_ms": 964
+    },
+    {
+      "pair": 5,
+      "browser": "chrome",
+      "startup_ms": 1535.8,
+      "page_ms": 1535.8,
+      "script_ms": 10.1,
+      "dom_ms": 105.5,
+      "private_mib": 269.5,
+      "page_fcp_from_navigation_ms": 1284
+    },
+    {
+      "pair": 6,
+      "browser": "chrome",
+      "startup_ms": 1555.9,
+      "page_ms": 1555.9,
+      "script_ms": 10,
+      "dom_ms": 106.7,
+      "private_mib": 276.9,
+      "page_fcp_from_navigation_ms": 1280
+    },
+    {
+      "pair": 6,
+      "browser": "luma",
+      "startup_ms": 1439.7,
+      "page_ms": 1439.5,
+      "script_ms": 9.7,
+      "dom_ms": 105,
+      "private_mib": 211.6,
+      "page_fcp_from_navigation_ms": 824
+    },
+    {
+      "pair": 7,
+      "browser": "luma",
+      "startup_ms": 2000,
+      "page_ms": 1999.8,
+      "script_ms": 9.9,
+      "dom_ms": 105.4,
+      "private_mib": 212.9,
+      "page_fcp_from_navigation_ms": 1528
+    },
+    {
+      "pair": 7,
+      "browser": "chrome",
+      "startup_ms": 1793.4,
+      "page_ms": 1793.4,
+      "script_ms": 10.2,
+      "dom_ms": 107.1,
+      "private_mib": 274.7,
+      "page_fcp_from_navigation_ms": 1516
+    },
+    {
+      "pair": 8,
+      "browser": "chrome",
+      "startup_ms": 1722.5,
+      "page_ms": 1722.5,
+      "script_ms": 10.2,
+      "dom_ms": 133.2,
+      "private_mib": 277.2,
+      "page_fcp_from_navigation_ms": 1440
+    },
+    {
+      "pair": 8,
+      "browser": "luma",
+      "startup_ms": 1549.9,
+      "page_ms": 1549.7,
+      "script_ms": 11.5,
+      "dom_ms": 105.2,
+      "private_mib": 210.1,
+      "page_fcp_from_navigation_ms": 1088
+    },
+    {
+      "pair": 9,
+      "browser": "luma",
+      "startup_ms": 1554.2,
+      "page_ms": 1554,
+      "script_ms": 10.2,
+      "dom_ms": 103.5,
+      "private_mib": 207.9,
+      "page_fcp_from_navigation_ms": 1000
+    },
+    {
+      "pair": 9,
+      "browser": "chrome",
+      "startup_ms": 1460.3,
+      "page_ms": 1460.3,
+      "script_ms": 11.2,
+      "dom_ms": 141.2,
+      "private_mib": 275.6,
+      "page_fcp_from_navigation_ms": 1160
+    },
+    {
+      "pair": 10,
+      "browser": "chrome",
+      "startup_ms": 1533,
+      "page_ms": 1533,
+      "script_ms": 10.6,
+      "dom_ms": 104.1,
+      "private_mib": 274.3,
+      "page_fcp_from_navigation_ms": 1264
+    },
+    {
+      "pair": 10,
+      "browser": "luma",
+      "startup_ms": 1949.6,
+      "page_ms": 1949.4,
+      "script_ms": 11.6,
+      "dom_ms": 133.8,
+      "private_mib": 211.4,
+      "page_fcp_from_navigation_ms": 1384
+    },
+    {
+      "pair": 11,
+      "browser": "luma",
+      "startup_ms": 2591.4,
+      "page_ms": 2591.2,
+      "script_ms": 11.2,
+      "dom_ms": 141.5,
+      "private_mib": 211.4,
+      "page_fcp_from_navigation_ms": 1940
+    },
+    {
+      "pair": 11,
+      "browser": "chrome",
+      "startup_ms": 1653.6,
+      "page_ms": 1653.6,
+      "script_ms": 11,
+      "dom_ms": 122.4,
+      "private_mib": 273.2,
+      "page_fcp_from_navigation_ms": 1392
+    },
+    {
+      "pair": 12,
+      "browser": "chrome",
+      "startup_ms": 1476.2,
+      "page_ms": 1476.2,
+      "script_ms": 12.4,
+      "dom_ms": 111.6,
+      "private_mib": 275.6,
+      "page_fcp_from_navigation_ms": 1208
+    },
+    {
+      "pair": 12,
+      "browser": "luma",
+      "startup_ms": 4608.9,
+      "page_ms": 4608.6,
+      "script_ms": 11.7,
+      "dom_ms": 129.3,
+      "private_mib": 212.7,
+      "page_fcp_from_navigation_ms": 2012
+    }
+  ],
+  "navigation": {
+    "method": "Programmatic same-tab anchor click to load, font readiness and verified link layout. Includes passing the timestamp in window.name. Excludes startup, layout reporting and settling. Hidden Luma and headless Chrome do not measure visible presentation. Each process has a fresh profile. The eight navigations share that profile and are correlated. Summaries use one median per process.",
+    "settle_ms": 220,
+    "marker_grace_ms": 2000,
+    "warmup": [
+      {
+        "pair": 0,
+        "browser": "chrome",
+        "navigation_ms": [
+          22.8,
+          23.1,
+          22,
+          21,
+          22.2,
+          22.8,
+          22.4,
+          22
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 22.299999999999997
+      },
+      {
+        "pair": 0,
+        "browser": "luma",
+        "navigation_ms": [
+          16.6,
+          15.8,
+          15.8,
+          17.2,
+          19.9,
+          17.7,
+          17.5,
+          18.1
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 17.35
+      }
+    ],
+    "samples": [
+      {
+        "pair": 1,
+        "browser": "luma",
+        "navigation_ms": [
+          16.6,
+          15.9,
+          16.9,
+          16.9,
+          16.3,
+          16.2,
+          16.8,
+          16.5
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 16.55
+      },
+      {
+        "pair": 1,
+        "browser": "chrome",
+        "navigation_ms": [
+          22.7,
+          21.2,
+          20.4,
+          21.5,
+          21.2,
+          21.6,
+          22.1,
+          25.1
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.55
+      },
+      {
+        "pair": 2,
+        "browser": "chrome",
+        "navigation_ms": [
+          26.3,
+          21.4,
+          21.3,
+          21.2,
+          21.3,
+          21.7,
+          22.2,
+          22
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.549999999999997
+      },
+      {
+        "pair": 2,
+        "browser": "luma",
+        "navigation_ms": [
+          17.4,
+          17.7,
+          18.5,
+          17,
+          17.1,
+          16.7,
+          16.9,
+          18.8
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 17.25
+      },
+      {
+        "pair": 3,
+        "browser": "luma",
+        "navigation_ms": [
+          19.7,
+          16.7,
+          17.6,
+          18.5,
+          16.2,
+          16.1,
+          18,
+          17.4
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 17.5
+      },
+      {
+        "pair": 3,
+        "browser": "chrome",
+        "navigation_ms": [
+          22.5,
+          20.7,
+          20.4,
+          21.3,
+          21,
+          23.8,
+          21.8,
+          21.7
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.5
+      },
+      {
+        "pair": 4,
+        "browser": "chrome",
+        "navigation_ms": [
+          22.3,
+          20.7,
+          20.9,
+          22.2,
+          22.1,
+          21,
+          20.6,
+          21.7
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.35
+      },
+      {
+        "pair": 4,
+        "browser": "luma",
+        "navigation_ms": [
+          18.1,
+          16.9,
+          16.3,
+          16.6,
+          15.7,
+          17.2,
+          17.7,
+          17.4
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 17.049999999999997
+      },
+      {
+        "pair": 5,
+        "browser": "luma",
+        "navigation_ms": [
+          16.4,
+          18.4,
+          16.1,
+          16,
+          16.9,
+          18.4,
+          16.9,
+          16.2
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 16.65
+      },
+      {
+        "pair": 5,
+        "browser": "chrome",
+        "navigation_ms": [
+          24.2,
+          21.2,
+          21.6,
+          21.6,
+          21.4,
+          22,
+          21.4,
+          22.8
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.6
+      },
+      {
+        "pair": 6,
+        "browser": "chrome",
+        "navigation_ms": [
+          24.1,
+          19.9,
+          21.1,
+          21.2,
+          21.8,
+          20.8,
+          20,
+          21.7
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 21.15
+      },
+      {
+        "pair": 6,
+        "browser": "luma",
+        "navigation_ms": [
+          16.7,
+          17.4,
+          17.3,
+          16,
+          16.7,
+          16.9,
+          17.2,
+          16.3
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 16.799999999999997
+      }
+    ],
+    "failures": [],
+    "summary": {
+      "luma": {
+        "median_ms": 16.924999999999997,
+        "min_ms": 16.55,
+        "max_ms": 17.5
+      },
+      "chrome": {
+        "median_ms": 21.525,
+        "min_ms": 21.15,
+        "max_ms": 21.6
+      }
+    }
+  },
+  "tab_state": {
+    "cases": [
+      {
+        "bytes": 341,
+        "current": [
+          608000,
+          607400,
+          589300,
+          588000,
+          592800,
+          591900,
+          593000,
+          623800,
+          615200,
+          596100,
+          590800,
+          655800,
+          629500,
+          595300,
+          592000,
+          590900,
+          661500,
+          610100,
+          622500,
+          586900
+        ],
+        "messages_per_batch": 1000,
+        "previous": [
+          3701700,
+          3686500,
+          3697200,
+          3687400,
+          3710500,
+          3679700,
+          3751900,
+          3649600,
+          3880000,
+          3695200,
+          4127000,
+          3687000,
+          3715600,
+          3725300,
+          3677700,
+          3672800,
+          3778400,
+          3666500,
+          3635500,
+          3671500
+        ],
+        "tabs": 1
+      },
+      {
+        "bytes": 11720,
+        "current": [
+          288000,
+          285100,
+          584100,
+          604200,
+          568700,
+          606000,
+          294100,
+          285000,
+          286200,
+          282200,
+          288200,
+          281300,
+          288000,
+          284300,
+          292800,
+          283900,
+          311500,
+          284400,
+          327100,
+          283600
+        ],
+        "messages_per_batch": 20,
+        "previous": [
+          3537400,
+          5349600,
+          6223300,
+          6272500,
+          6263100,
+          6081200,
+          6486500,
+          3581000,
+          3662100,
+          3625300,
+          4072900,
+          3480700,
+          3423900,
+          3423300,
+          3510100,
+          3668500,
+          3353900,
+          3306300,
+          2985900,
+          2847200
+        ],
+        "tabs": 64
+      },
+      {
+        "bytes": 931842,
+        "current": [
+          1994300,
+          1409700,
+          2152800,
+          1689500,
+          1988500,
+          1377600,
+          2128200,
+          2057400,
+          1979800,
+          1780600,
+          3368400,
+          3069300,
+          2140800,
+          2013100,
+          2204700,
+          1678900,
+          2002900,
+          2042800,
+          2002500,
+          1654000
+        ],
+        "messages_per_batch": 1,
+        "previous": [
+          25184200,
+          17931000,
+          19841100,
+          17603800,
+          19717100,
+          17575900,
+          19248100,
+          18852200,
+          19431400,
+          19070100,
+          22657300,
+          25623400,
+          19867100,
+          19828000,
+          19741800,
+          19415200,
+          19812100,
+          19364000,
+          23101700,
+          18434800
+        ],
+        "tabs": 5000
+      }
+    ],
+    "unit": "ns_per_batch",
+    "warmup_pairs": 2
+  }
+}

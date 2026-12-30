@@ -15,7 +15,7 @@ The first command runs Rust tests and the hidden browser scenario against a loop
 
 A normal launch uses the real Luma profile. For a test launch use `--self-test`. Never use real logins, browser profiles or password exports in a test. See [Windows benchmarks](docs/benchmarks.md) for the separate performance harness.
 
-Run `python scripts/check-benchmarks.py` on any platform to check the README table against the published samples. Use `.\build.ps1 -Package -MeasureBackups` to time backup preparation with synthetic data. It writes `backup.json` in the repository root.
+Run `python scripts/check-benchmarks.py` on any platform to check the README table against the published samples. Use `.\build.ps1 -Package -MeasureBackups -MeasureTabState` for synthetic backup and tab measurements in `backup.json` and `tab-state.json`.
 
 ## macOS
 
@@ -62,12 +62,13 @@ python bench/downloads.py
 python bench/history_filters.py
 python bench/history_delta.py --pairs 6 --output history-updates.json
 python bench/bookmark_edit.py
+python bench/bookmark_folder.py --pairs 6 --output folder-list.json
 python bench/bookmark_list.py --pairs 6 --output bookmark-list.json
 ~~~
 
 ## Releases
 
-[Desktop CI](.github/workflows/desktop.yml) tests pushes and pull requests on Windows x64, Ubuntu x64 and macOS Intel. The same Mac app includes Intel and Apple Silicon code. Select **Run workflow → Run the Universal 2 app on Apple Silicon** to run the native tests on arm64 when a runner is available. Only a push to `main` can publish. Set a new numeric version in `Cargo.toml` and `Cargo.lock` and write brief English notes under `.github/releases/vX.Y.Z.md`. Once the matrix passes, CI verifies the packages and creates a release with checksums. Existing releases are skipped.
+[Desktop CI](.github/workflows/desktop.yml) tests all three platforms. Use **Run workflow → Run the Universal 2 app on Apple Silicon** for an extra native check. For a new version, update Cargo and the measured README table. Write the opening paragraph in `.github/releases/vX.Y.Z.md`. Preview with `python scripts/check-benchmarks.py --notes X.Y.Z`. A push to `main` publishes the packages with that intro, the verified comparison and download links.
 
 ## Contributions
 

@@ -59,7 +59,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Workflow | Windows | macOS | Linux | Check or missing behavior |
 | --- | --- | --- | --- | --- |
 | Add, show and remove bookmarks | Route | Route | Route | [Tests](../bench/bookmark_edit.py) cover duplicate URLs, editing, nested folders and stale tab lists. The [list benchmark](../bench/bookmark_list.py) checks filtering across batches. |
-| Manage bookmark folders | Partial | Partial | Partial | [Edit or move an entry](../src/bookmarks.rs) to an existing path, create a new bar folder or bookmark all tabs. Folder renaming and manual reordering are missing. |
+| Manage bookmark folders | Partial | Partial | Partial | [Open folders](../bench/bookmark_folder.py), edit and move entries or bookmark all tabs. Folder renaming and manual reordering are missing. |
 | Import and export bookmarks | Gap | Gap | Gap | Provide an explicit file picker and an import preview. |
 | History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
 | Filter history by date, site or visit group | Partial | Partial | Partial | [Tests](../bench/history_filters.py) cover exact hostnames and local dates. Related visits are not grouped. |

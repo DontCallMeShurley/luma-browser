@@ -1,0 +1,306 @@
+{
+  "revision": "1121d0e83d78842a7fd967f794abcb57ae1e37c0",
+  "run": "52666518672",
+  "baseline": "801552ddf40a9ec105960728b4124047c9d0c086",
+  "candidate": "workspace",
+  "method": "One programmatic bar folder click through synchronous popup layout per fresh offline context. The baseline constructs all rows. The candidate initially constructs 80. Library setup, paint, native processing, expanding subsequent batches and checking every row are outside the timer. Both variants use the same generated links, viewport and mocked bridge within each engine.",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "size": 5000,
+  "batch": 80,
+  "pairs": 6,
+  "warmup_pairs": 1,
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "checked_hosts": [
+        "windows"
+      ],
+      "html_sha256": {
+        "baseline": "b04a367735698fedd058f05d6d3f451f250ea3bf78a2e9ccf00549a1294542b2",
+        "candidate": "d99f0d40c96022e84a5099af935fd059f5dbf4c9fa108251ce30ceec098506df"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "open_ms": 5.099999999976717,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "open_ms": 157.5,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "open_ms": 155.60000000000582,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "open_ms": 5.399999999994179,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "open_ms": 5.2000000000116415,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "open_ms": 157.70000000001164,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "open_ms": 158,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "open_ms": 5.100000000005821,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "open_ms": 6,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "open_ms": 158,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "open_ms": 154.89999999999418,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "open_ms": 5,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "open_ms": 5.2999999999883585,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "open_ms": 156.20000000001164,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "open_ms": {
+            "median": 156.95000000001164,
+            "min": 154.89999999999418,
+            "max": 158
+          }
+        },
+        "candidate": {
+          "open_ms": {
+            "median": 5.25,
+            "min": 5,
+            "max": 6
+          }
+        }
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "checked_hosts": [
+        "linux",
+        "macos"
+      ],
+      "html_sha256": {
+        "baseline": "b73cdcd67316d72dc57e9f4947bd45eb2c0d17db79e627bb6607eb6bd3216bec",
+        "candidate": "e193c9bb4a9167a130b303de7acb12a33102ea476bb4e5e434d2078d532c018b"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "open_ms": 15.999999999999972,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "open_ms": 620,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "open_ms": 632,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "open_ms": 16,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "open_ms": 14.999999999999972,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "open_ms": 623,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "open_ms": 620,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "open_ms": 15,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "open_ms": 14.999999999999972,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "open_ms": 621,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "open_ms": 623,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "open_ms": 15,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "open_ms": 16,
+          "initial_rows": 80,
+          "total_rows": 5000,
+          "expansions": 62
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "open_ms": 616,
+          "initial_rows": 5000,
+          "total_rows": 5000,
+          "expansions": 0
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "open_ms": {
+            "median": 622,
+            "min": 616,
+            "max": 632
+          }
+        },
+        "candidate": {
+          "open_ms": {
+            "median": 15,
+            "min": 14.999999999999972,
+            "max": 16
+          }
+        }
+      }
+    }
+  },
+  "playwright": "1.58.0",
+  "fixture_sha256": "ece3aefd5fd12388955c4c9985cd5431f25d2c100a8f5714cfe89724e78b403c"
+}

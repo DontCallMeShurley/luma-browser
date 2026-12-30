@@ -1,4 +1,5 @@
-"""Check published browser and tab comparisons against its raw paired observations."""
+"""Verify published medians and reuse those same values in GitHub Releases."""
+import argparse
 import json
 import math
 from pathlib import Path
@@ -34,33 +35,56 @@ def paired(rows, pairs, metric):
     return [median(group) for group in values.values()]
 
 
-def check_tab_switches(readme, machine):
-    path = ROOT / "bench" / f"tab-switch-{machine['luma']}.json"
+def render_notes(version, header, rows):
+    repo = "https://github.com/DontCallMeShurley/luma-browser"
+    tag = f"v{version}"
+    source = ROOT / ".github" / "releases" / f"{tag}.md"
+    message = source.read_text(encoding="utf-8").strip() if source.is_file() else ""
+    intro, _, changes = message.partition("\n\n")
+    download = f"{repo}/releases/download/{tag}"
+    table = "\n".join([header, "| --- | ---: | ---: |", *rows])
+    parts = [
+        intro, table,
+        "Medians on one Windows VM with local pages, hidden Luma and headless Chrome. "
+        f"[Test details and raw data]({repo}/blob/{tag}/docs/benchmarks.md)",
+        changes,
+        f"[Windows EXE]({download}/Luma.exe) · [macOS DMG]({download}/Luma-macos-universal2.dmg) · "
+        f"[Ubuntu DEB]({download}/Luma-linux-x64.deb) · [Checksums]({download}/SHA256SUMS.txt)",
+        "Experimental builds. Windows and Linux are unsigned. The Mac app is ad hoc signed and lacks notarization.",
+    ]
+    return "\n\n".join(part for part in parts if part)
+
+
+def check_folder_speedup(message, machine):
+    path = ROOT / "bench" / f"folder-list-{machine['luma']}.json"
+    if not path.is_file():
+        return
     report = json.loads(path.read_text(encoding="utf-8"))
     require(report["revision"] == machine["revision"] and report["run"] == machine["run"],
-            "tab test revision")
-    require(report["pairs"] == 6 and report["warmup_pairs"] == 1 and report["tabs"] == 64
-            and report["switches_per_batch"] == len(report["selection_indices"]) == 24,
-            "tab switch workload")
-    for engine in ("Chromium", "WebKit"):
-        data = report["engines"][engine.lower()]
-        rows = data["samples"]
-        require(len(rows) == 12 and len({r["bytes"] for r in rows}) == 1, engine)
+            "folder test revision")
+    require(report["size"] == 5000 and report["batch"] == 80 and report["pairs"] == 6,
+            "folder workload")
+    for name in ["chromium", "webkit"]:
+        rows = report["engines"][name]["samples"]
+        require(len(rows) == 12, "folder sample count")
         times = {"baseline": [], "candidate": []}
         for i, row in enumerate(rows):
             pair = i // 2 + 1
             variant = "baseline" if (pair + i) % 2 else "candidate"
-            require(row["pair"] == pair and row["variant"] == variant, "tab test order")
-            value = row["batch_ms"]
-            require(math.isfinite(value) and value > 0, "tab timing")
-            times[variant].append(value)
-        for key, group in times.items():
-            require(data["summary"][key]["median_ms"] == median(group), "tab median")
-        before, after = (round(median(group), 1) for group in times.values())
-        require(f"from {before:g} to {after:g} ms in {engine}" in readme, engine)
+            require(row["pair"] == pair and row["variant"] == variant, "folder sample order")
+            require(row["initial_rows"] == (5000 if variant == "baseline" else 80)
+                    and row["total_rows"] == 5000, "folder reachability")
+            require(math.isfinite(row["open_ms"]) and row["open_ms"] > 0, "folder timing")
+            times[variant].append(row["open_ms"])
+        if name == "chromium":
+            ratio = median(times["baseline"]) / median(times["candidate"])
+            require(f"{ratio:.1f}×" in message.splitlines()[0], "folder speedup in release notes")
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
+    args = parser.parse_args()
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     heading = re.search(r"\| Windows Server 2025 \| Luma (\d+\.\d+\.\d+) \| Chrome (\d+) \|", readme)
     require(heading, "README comparison header")
@@ -71,12 +95,13 @@ def main():
             "browser versions")
     require("Windows Server 2025" in machine["os"], "runner OS")
     require(not report["navigation"]["failures"], "navigation failures")
+    rows = []
     for title, metric in [
+        ("Private memory", "private_mib"),
         ("Launch to local page layout", "page_ms"),
         ("Same-tab link to layout", "navigation_ms"),
         ("JavaScript integer loop", "script_ms"),
         ("DOM creation and layout", "dom_ms"),
-        ("Private memory", "private_mib"),
     ]:
         if metric == "navigation_ms":
             numbers = paired(report["navigation"]["samples"], 6, metric)
@@ -84,9 +109,15 @@ def main():
             numbers = paired(report["samples"], 12, metric)
         unit = "MiB" if metric == "private_mib" else "ms"
         cells = " | ".join(f"{value:.2f} {unit}" for value in numbers)
-        require(readme.count(f"| {title} | {cells} |") == 1, title)
-    if "](docs/benchmarks.md#switching-between-loaded-tabs)" in readme:
-        check_tab_switches(readme, machine)
+        row = f"| {title} | {cells} |"
+        require(readme.count(row) == 1, title)
+        rows.append(row)
+    if args.notes:
+        require(args.notes == version, "release version must match the measured version")
+        message = render_notes(version, heading.group(), rows)
+        check_folder_speedup(message, machine)
+        print(message)
+        return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
 
 

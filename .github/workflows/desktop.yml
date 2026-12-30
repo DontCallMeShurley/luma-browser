@@ -115,11 +115,9 @@ jobs:
             echo "A newer commit is being tested."
             exit 0
           fi
-          notes="$PWD/.github/releases/$tag.md"
-          if [ ! -s "$notes" ]; then
-            printf '%s\n' 'Experimental build. Windows and Linux packages are unsigned. macOS uses an ad hoc signature and is not notarized.' > "$RUNNER_TEMP/notes.md"
-            notes="$RUNNER_TEMP/notes.md"
-          fi
+          notes="$RUNNER_TEMP/notes.md"
+          python3 scripts/check-benchmarks.py --notes "$version" > "$notes"
+          test -s "$notes"
           cd packages
           files=(Luma.exe Luma-macos-universal2.dmg Luma-linux-x64.deb)
           for f in "${files[@]}"; do test -s "$f"; done
