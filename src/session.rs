@@ -22,7 +22,14 @@ pub enum Startup {
 pub struct Snapshot {
     pub clean: bool,
     pub active: Option<usize>,
+    /// Number of consecutive pinned pages at the start of urls.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub pinned: usize,
     pub urls: Vec<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // Only restore simple HTTPS page addresses. Reject ambiguous paths rather than
@@ -140,24 +147,38 @@ fn private_segment(s: &str) -> bool {
 }
 
 impl Snapshot {
-    /// Preserve the active page even beyond the limit. If the current page
-    /// cannot be restored, start on a blank tab without waking a background site.
+    #[cfg(test)]
     pub fn capture<'a>(
         mode: Startup,
         clean: bool,
         pages: impl Iterator<Item = (bool, &'a str)>,
     ) -> Option<Self> {
+        Self::capture_tabs(mode, clean, pages.map(|(active, url)| (active, false, url)))
+    }
+
+    /// Callers supply only resumable pages, using the same eligibility checks
+    /// for pinned and ordinary tabs. Keep the active page even beyond the cap.
+    pub fn capture_tabs<'a>(
+        mode: Startup,
+        clean: bool,
+        pages: impl Iterator<Item = (bool, bool, &'a str)>,
+    ) -> Option<Self> {
         if mode == Startup::New || (clean && mode == Startup::Recover) {
             return None;
         }
         let mut active = None;
+        let mut pinned: usize = 0;
         let mut urls = Vec::new();
-        for (current, url) in pages {
+        for (current, pin, url) in pages {
             if urls.len() == MAX_TABS {
                 if !current {
                     continue;
                 }
                 urls.pop();
+                pinned = pinned.min(urls.len());
+            }
+            if pin && pinned == urls.len() {
+                pinned += 1;
             }
             if current {
                 active = Some(urls.len());
@@ -167,6 +188,7 @@ impl Snapshot {
         (!urls.is_empty()).then_some(Self {
             clean,
             active,
+            pinned,
             urls,
         })
     }
@@ -177,8 +199,8 @@ impl Snapshot {
             .iter()
             .enumerate()
             .filter(|(_, url)| *url != removed)
-            .map(|(i, url)| (self.active == Some(i), url.as_str()));
-        Self::capture(Startup::Continue, self.clean, remaining)
+            .map(|(i, url)| (self.active == Some(i), i < self.pinned, url.as_str()));
+        Self::capture_tabs(Startup::Continue, self.clean, remaining)
     }
 
     pub fn load(dir: &Path, mode: Startup, test_origin: Option<&str>) -> io::Result<Option<Self>> {
@@ -198,6 +220,7 @@ impl Snapshot {
         let s: Self = serde_json::from_reader(file).map_err(|_| invalid())?;
         if s.urls.is_empty()
             || s.urls.len() > MAX_TABS
+            || s.pinned > s.urls.len()
             || s.active.is_some_and(|i| i >= s.urls.len())
             || !s.urls.iter().all(|u| eligible(u, test_origin))
         {
@@ -310,12 +333,79 @@ mod tests {
     }
 
     #[test]
+    fn old_sessions_default_to_no_pins_and_keep_their_format() {
+        let dir = Temp::new();
+        let old = r#"{"clean":true,"active":0,"urls":["https://example.org/"]}"#;
+        fs::write(dir.0.join(FILE), old).unwrap();
+        let s = Snapshot::load(&dir.0, Startup::Continue, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.pinned, 0);
+        assert_eq!(serde_json::to_string(&s).unwrap(), old);
+    }
+
+    #[test]
+    fn pinned_sessions_round_trip_and_forget_all_copies() {
+        let dir = Temp::new();
+        let pages = [
+            (false, true, "https://one.example.org/"),
+            (false, true, "https://two.example.org/"),
+            (false, false, "https://one.example.org/"),
+            (true, false, "https://three.example.org/"),
+        ];
+        let s = Snapshot::capture_tabs(Startup::Recover, false, pages.into_iter()).unwrap();
+        assert_eq!(s.pinned, 2);
+        store(&dir.0, Some(&s)).unwrap();
+        assert_eq!(
+            Snapshot::load(&dir.0, Startup::Recover, None).unwrap(),
+            Some(s.clone())
+        );
+        let rest = s.without(pages[0].2).unwrap();
+        assert_eq!(rest.urls, vec![pages[1].2, pages[3].2]);
+        assert_eq!(rest.pinned, 1);
+        assert_eq!(rest.active, Some(1));
+        assert_eq!(rest.without(pages[1].2).unwrap().pinned, 0);
+        let inactive = rest.without(pages[3].2).unwrap();
+        assert_eq!(inactive.active, None);
+        assert_eq!(inactive.pinned, 1);
+    }
+
+    #[test]
+    fn pin_count_tracks_only_the_retained_prefix() {
+        for (active_pinned, expected) in [(false, MAX_TABS - 1), (true, MAX_TABS)] {
+            let pages = (0..=MAX_TABS).map(|i| {
+                if i == MAX_TABS {
+                    (true, active_pinned, "https://selected.org/")
+                } else {
+                    (false, true, "https://example.org/")
+                }
+            });
+            let s = Snapshot::capture_tabs(Startup::Continue, true, pages).unwrap();
+            assert_eq!(s.urls.len(), MAX_TABS);
+            assert_eq!(s.active, Some(MAX_TABS - 1));
+            assert_eq!(s.urls[MAX_TABS - 1], "https://selected.org/");
+            assert_eq!(s.pinned, expected);
+        }
+        let pages = [
+            (false, true, "https://one.example.org/"),
+            (true, false, "https://two.example.org/"),
+            (false, true, "https://three.example.org/"),
+        ];
+        let s = Snapshot::capture_tabs(Startup::Continue, true, pages.into_iter()).unwrap();
+        assert_eq!(s.pinned, 1);
+    }
+
+    #[test]
     fn malformed_cache_never_opens_a_page() {
         let dir = Temp::new();
         for data in [
             "{",
             r#"{"clean":true,"active":0,"urls":[]}"#,
             r#"{"clean":true,"active":2,"urls":["https://example.org/"]}"#,
+            r#"{"clean":true,"active":0,"pinned":2,"urls":["https://example.org/"]}"#,
+            r#"{"clean":true,"active":0,"pinned":-1,"urls":["https://example.org/"]}"#,
+            r#"{"clean":true,"active":0,"pinned":1,"urls":["https://example.org/login"]}"#,
+            r#"{"clean":true,"active":0,"pinned":1,"urls":["https://example.org/?token=x"]}"#,
             r#"{"clean":true,"active":0,"urls":["https://example.org/","file:///a"]}"#,
             r#"{"clean":true,"active":0,"urls":["https://example.org/auth"]}"#,
             r#"{"clean":true,"active":0,"urls":["https://example.org/"],"title":"ignored"}"#,

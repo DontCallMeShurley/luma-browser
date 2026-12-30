@@ -325,8 +325,33 @@ button:disabled {
 #tabs.tiny .tab[aria-selected="false"] .close {
   display: none;
 }
-#tabs.tiny .tab[aria-selected="true"] {
-  min-width: 54px;
+#tabs.tiny {
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+#tabs.tiny::-webkit-scrollbar {
+  display: none;
+}
+#tabs.tiny .tab:not(.pinned) {
+  min-width: 76px;
+}
+#tabs.tiny .tab[aria-selected="true"]:not(.pinned) {
+  min-width: 108px;
+}
+#tabs .tab.pinned {
+  flex: 0 0 42px;
+  justify-content: center;
+  padding: 0 0 1px;
+}
+.tab.pinned > svg:not(:first-child) {
+  position: absolute;
+  bottom: 3px;
+  right: 3px;
+  background: var(--surface);
+  border-radius: 50%;
+  width: 13px;
+  height: 13px;
 }
 nav {
   height: 46px;

@@ -5,6 +5,7 @@ mod profile;
 mod session;
 mod shell;
 mod smoke;
+mod tab_order;
 
 #[cfg(windows)]
 include!("windows.rs");

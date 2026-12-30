@@ -87,6 +87,7 @@ const ico = {
   settings:
     "M10 2h4l.7 2.3 2 .9 2.1-1.1 2.4 3.5-1.6 1.9.4 2.4 2 1-1.2 4.2-2.4-.2-1.6 1.8.2 2.2-4 1.1-1.2-2-2.4-.4-1.8 1.6-3.5-2.5 1-2.2-.9-2L2 14v-4l2.3-.7.9-2-1-2L7.6 3l1.8 1.5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z",
   full: "M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5",
+  pin: "M8 3h8m-7 0v6l-4 5v1h14v-1l-4-5V3m-3 12v6",
   duplicate: "M8 8h12v12H8zM4 16V4h12",
   speaker: "M3 9h4l5-4v14l-5-4H3zM16 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14",
   mute: "M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6",
@@ -335,12 +336,16 @@ function refresh() {
     key = JSON.stringify([state.tabs, state.active]);
   if (key !== lastTabs && !dragging) {
     lastTabs = key;
-    tablist.innerHTML = state.tabs
-      .map(
-        (tab) =>
-          `<div role="tab" aria-selected="${tab.id === state.active}" class="tab${tab.sleeping ? " sleeping" : ""}" title="${esc(tab.title)}${tab.sleeping ? tr(" · Loads when selected") : ""}" data-tab="${tab.id}" draggable="true">${favicon(tab)}<span dir="auto">${esc(tab.title)}</span>${tab.mute ? icon("mute") : ""}<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button></div>`,
-      )
-      .join("");
+    tablist.innerHTML = state.tabs.map((tab) => {
+      const label = esc(tab.title + (tab.pinned ? tr(" · Pinned") : "") +
+        (tab.sleeping ? tr(" · Loads when selected") : ""));
+      const close = tab.pinned ? "" :
+        `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
+      const classes = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
+      return `<div role="tab" aria-selected="${tab.id === state.active}" class="${classes}" title="${label}" aria-label="${label}" data-tab="${tab.id}" draggable="true">` +
+        favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
+        (tab.mute ? icon("mute") : "") + close + "</div>";
+    }).join("");
     tabSize();
   }
   $("#max").innerHTML = icon(state.max ? "restore" : "max");
@@ -373,8 +378,23 @@ function refresh() {
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function tabSize() {
-  tablist.classList.toggle("tiny", tablist.clientWidth / state.tabs.length < 86);
+  const width = tablist.clientWidth;
+  const tiny = width / state.tabs.length < 86;
+  tablist.classList.toggle("tiny", tiny);
+  if (tiny) {
+    const active = tablist.querySelector('[aria-selected="true"]');
+    if (!active) return;
+    const left = active.offsetLeft;
+    const right = left + active.offsetWidth;
+    if (left < tablist.scrollLeft) tablist.scrollLeft = left;
+    else if (right > tablist.scrollLeft + width) tablist.scrollLeft = right - width;
+  }
 }
+tablist.addEventListener("wheel", (event) => {
+  if (!event.deltaY || event.ctrlKey || tablist.scrollWidth <= tablist.clientWidth) return;
+  event.preventDefault();
+  tablist.scrollLeft += event.deltaY * (event.deltaMode === 1 ? 20 : 1);
+}, { passive: false });
 window.addEventListener("resize", () => {
   tabSize();
   if (panel && isWindows) hide();
@@ -776,6 +796,26 @@ function showFindResult(m) {
   el.textContent = m.failed ? tr("Unavailable") : !m.found ? tr("No matches")
     : m.count ? String(m.count) : tr("Found");
 }
+function tabTargets(cmd, id) {
+  const index = state.tabs.findIndex((tab) => tab.id === id);
+  if (index < 0) return [];
+  return state.tabs.filter((tab, i) => i !== index && !tab.pinned && (cmd !== "closeRight" || i > index))
+    .map((tab) => tab.id);
+}
+function confirmTabClose(cmd, id) {
+  const targets = tabTargets(cmd, id);
+  if (!targets.length) return;
+  const label = tr(cmd === "closeRight" ? "Close tabs to the right" : "Close other tabs");
+  show("confirmTabs", heading(label) +
+    `<p>${esc(tr("Tabs to close: {count}. Pinned tabs stay open. Unsaved changes may be lost.", {count: targets.length}))}</p>` +
+    `<div class="actions"><button data-action="hide">${esc(tr("Cancel"))}</button><button id="confirmTabs" class="primary">${esc(tr("Close tabs"))}</button></div>`,
+    { width: 368, top: 45 });
+  $("#panel .actions [data-action=hide]").focus();
+  $("#confirmTabs").onclick = () => {
+    hide();
+    send(cmd, { id, targets });
+  };
+}
 function action(cmd, id) {
   if (cmd === "find") return findInPage();
   if (cmd === "copySupport" && panel === "support") {
@@ -894,6 +934,10 @@ function action(cmd, id) {
           .join(""),
         { width: 205, top: 141, right: 15 },
       );
+      break;
+    case "closeOthers":
+    case "closeRight":
+      confirmTabClose(cmd, id);
       break;
     case "reload":
       if (state.home) {
@@ -1101,11 +1145,14 @@ tablist.oncontextmenu = (e) => {
     "context",
     item("plus", tr("New tab"), "new", "Ctrl+T") +
       item("duplicate", tr("Duplicate"), "duplicate", "", id) +
+      item("pin", t.pinned ? tr("Unpin tab") : tr("Pin tab"), "togglePinned", "", id) +
       (t.url && !isMac
         ? item(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute", "", id)
         : "") +
       "<hr>" +
-      item("cross", tr("Close tab"), "close", "Ctrl+W", id),
+      item("cross", tr("Close tab"), "close", "Ctrl+W", id) +
+      item("tabs", tr("Close other tabs"), "closeOthers", "", id + (tabTargets("closeOthers", t.id).length ? "" : " disabled")) +
+      item("forward", tr("Close tabs to the right"), "closeRight", "", id + (tabTargets("closeRight", t.id).length ? "" : " disabled")),
     { left: e.clientX, top: e.clientY, width: 274 },
   );
 };
@@ -1201,6 +1248,28 @@ function checkLargeLibrary() {
     renderBar();
   }
 }
+async function checkTabGroups(wait) {
+  const keep = state.active;
+  send("togglePinned", { id: keep });
+  await wait("pin first tab", () => current().pinned);
+  send("new");
+  await wait("add regular tab", () => state.tabs.length === 2);
+  const middle = state.active;
+  send("new");
+  await wait("third tab", () => state.tabs.length === 3);
+  action("closeOthers", middle);
+  $("#panel .actions [data-action=hide]").click();
+  if (panel || state.tabs.length !== 3) throw Error("Cancel group close");
+  action("closeRight", middle);
+  $("#confirmTabs").click();
+  await wait("close right and keep pinned tab", () =>
+    state.tabs.length === 2 && state.active === middle && state.tabs[0].pinned);
+  action("closeOthers", keep);
+  $("#confirmTabs").click();
+  await wait("close other tabs", () => state.tabs.length === 1 && state.active === keep);
+  send("togglePinned", { id: keep });
+  await wait("return to original tab", () => !current().pinned);
+}
 async function checkFind(wait) {
   action("menu");
   if ($("#panel [data-action=print]")?.disabled !== false) throw Error("Print action");
@@ -1233,6 +1302,7 @@ async function checkDesktop(url) {
   try {
     await wait("English UI", () => state.home && current().title === "New tab" && $("#logo img")?.naturalWidth);
     checkLargeLibrary();
+    await checkTabGroups(wait);
     action("settings");
     for (const code of ["es", "ru", "en"]) {
       const field = $("#language");
@@ -1250,6 +1320,10 @@ async function checkDesktop(url) {
     go(url);
     await wait("WebKit load", () => current().title === "Luma First" && !current().busy && db.history.length > 0);
     await checkFind(wait);
+    send("togglePinned", { id: state.active });
+    await wait("pin tab", () => current().pinned && state.tabs[0].id === state.active);
+    send("togglePinned", { id: state.active });
+    await wait("unpin tab", () => !current().pinned);
     $("#star").click();
     await wait("bookmark", () => db.stars.length === 1);
     go(url + "second");
@@ -1285,6 +1359,7 @@ async function check(url, online) {
     await wait("preview", () => captured);
     checkLargeLibrary();
     passed.push("large bookmark library");
+    await checkTabGroups(wait);
     action("about");
     $("#panel [data-action=licenses]").click();
     await wait("embedded licenses", () => $("#notices")?.textContent.includes("MIT License") &&
@@ -1396,13 +1471,19 @@ async function check(url, online) {
     await startupMode("continue");
     send("open", { url });
     await wait("two open pages", () => current().title === "Luma First" && db.history[0]?.url === url && !current().busy);
+    send("togglePinned", { id: state.active });
+    await wait("pin active page", () => current().pinned && state.tabs[0].id === state.active);
     await checkSession("session saved", 2, true);
     const beforeRestart = state.active;
     send("testRestart", { clean: true });
     await wait("resume active tab", () =>
       state.active !== beforeRestart && state.tabs.length === 2 && current().title === "Luma First" &&
-      !current().busy && !!state.tabs[0].sleeping && !state.recovery);
+      !current().busy && current().pinned && !!state.tabs[1].sleeping && !state.recovery);
     await checkSession("no background controller", 1, true);
+    send("togglePinned", { id: state.active });
+    await wait("unpin after restore", () => !current().pinned && state.tabs[0].id === state.active);
+    send("move", { id: state.active, to: state.tabs[1].id });
+    await wait("reorder after unpin", () => state.tabs[0].sleeping && state.tabs[1].id === state.active);
     send("select", { id: state.tabs[0].id });
     await wait("wake tab on selection", () => current().title === "Luma Second" && !current().busy);
     await checkSession("both controllers active", 2, true);

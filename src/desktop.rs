@@ -51,6 +51,7 @@ struct Tab {
     forward: bool,
     zoom: f64,
     muted: bool,
+    pinned: bool,
     home: bool,
     resumable: bool,
 }
@@ -145,7 +146,8 @@ impl App {
             .iter()
             .map(|v| {
                 json!({"id":v.id,"title":v.label(),"url":if v.home{""}else{&v.url},
-            "busy":v.busy && !v.home,"sleeping":!v.home&&!v.loaded,"mute":v.muted,"icon":""})
+            "busy":v.busy && !v.home,"sleeping":!v.home&&!v.loaded,
+            "pinned":v.pinned,"mute":v.muted,"icon":""})
             })
             .collect::<Vec<_>>();
         native("title", 0, &format!("{} — Luma", t.label()));
@@ -164,8 +166,8 @@ impl App {
             .tabs
             .iter()
             .filter(|t| !t.home && t.resumable)
-            .map(|t| (t.id == self.active, t.url.as_str()));
-        let mut next = Snapshot::capture(self.db.startup, clean, pages);
+            .map(|t| (t.id == self.active, t.pinned, t.url.as_str()));
+        let mut next = Snapshot::capture_tabs(self.db.startup, clean, pages);
         if !clean && next.is_none() {
             next = self.previous.clone();
         }
@@ -212,14 +214,18 @@ impl App {
         if s.active.is_some()
             && self.tabs.len() == 1
             && self.current().home
+            && !self.current().pinned
             && self.current().url.is_empty()
         {
             self.tabs.clear();
         }
+        let existing = self.tabs.len();
+        let pinned = s.pinned.min(s.urls.len());
         for (index, url) in s.urls.into_iter().enumerate() {
             self.seq += 1;
             let mut t = Tab::new(self.seq);
             t.home = false;
+            t.pinned = index < pinned;
             t.resumable = true;
             t.title = host_name(&url).unwrap_or_default();
             t.url = url;
@@ -227,6 +233,11 @@ impl App {
                 target = t.id;
             }
             self.tabs.push(t);
+        }
+        // Merge the two pinned groups in one move, preserving order within each.
+        if existing > 0 && pinned > 0 {
+            let regular = self.tabs[..existing].partition_point(|t| t.pinned);
+            self.tabs[regular..existing + pinned].rotate_right(pinned);
         }
         self.select(target);
     }
@@ -393,12 +404,39 @@ impl App {
                     self.open(Some(s))
                 }
             }
+            "closeOthers" | "closeRight" => {
+                if let Ok(ids) = serde_json::from_value::<Vec<u64>>(m["targets"].clone()) {
+                    let removed = crate::tab_order::take_group(
+                        &mut self.tabs,
+                        id,
+                        cmd == "closeRight",
+                        &ids,
+                        |t| (t.id, t.pinned),
+                    );
+                    if !removed.is_empty() {
+                        for t in removed.into_iter().rev() {
+                            native("close", t.id, "");
+                            if !t.url.is_empty() {
+                                self.closed.push(t.url);
+                            }
+                        }
+                        self.closed.drain(..self.closed.len().saturating_sub(30));
+                        if self.index(self.active).is_none() {
+                            self.select(id);
+                        }
+                    }
+                }
+            }
+            "togglePinned" => {
+                if let Some(index) = self.index(id) {
+                    crate::tab_order::toggle(&mut self.tabs, index, |t| &mut t.pinned);
+                }
+            }
             "move" => {
                 if let (Some(from), Some(to)) =
                     (self.index(id), m["to"].as_u64().and_then(|j| self.index(j)))
                 {
-                    let t = self.tabs.remove(from);
-                    self.tabs.insert(to, t);
+                    crate::tab_order::move_to(&mut self.tabs, from, to, |t| t.pinned);
                 }
             }
             "mute" => {
@@ -696,6 +734,87 @@ fn start() -> Result<i32, Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn order(app: &App) -> Vec<(u64, bool)> {
+        app.tabs.iter().map(|t| (t.id, t.pinned)).collect()
+    }
+
+    #[test]
+    fn pinning_and_dragging_preserve_selection_and_sleeping_tabs() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.restore(Snapshot {
+            clean: true,
+            active: Some(3),
+            pinned: 2,
+            urls: (1..=4)
+                .map(|i| format!("https://example.org/{i}"))
+                .collect(),
+        });
+        app.command(json!({"cmd":"move","id":3,"to":2}));
+        app.command(json!({"cmd":"move","id":5,"to":4}));
+        app.command(json!({"cmd":"move","id":3,"to":4}));
+        app.command(json!({"cmd":"move","id":4,"to":3}));
+        assert_eq!(order(&app), [(3, true), (2, true), (5, false), (4, false)]);
+
+        app.command(json!({"cmd":"togglePinned","id":4}));
+        app.command(json!({"cmd":"togglePinned","id":3}));
+        assert_eq!(order(&app), [(2, true), (4, true), (3, false), (5, false)]);
+        assert_eq!(app.active, 5);
+        assert!(app.tabs.iter().all(|t| t.loaded == (t.id == 5)));
+
+        app.command(json!({"cmd":"duplicate","id":2}));
+        assert_eq!(app.current().url, "https://example.org/1");
+        assert!(!app.current().pinned);
+        app.command(json!({"cmd":"new"}));
+        assert!(!app.current().pinned);
+    }
+
+    #[test]
+    fn recovery_merges_pinned_tabs_and_saves_only_eligible_pages() {
+        let d = crate::profile::tests::Temp::new();
+        let mut app = App::new(d.0.clone(), Library::default(), false);
+        app.db.startup = Startup::Continue;
+        app.start();
+        app.command(json!({"cmd":"togglePinned","id":1}));
+        app.command(json!({"cmd":"new"}));
+        let urls = vec![
+            "https://example.org/a".into(),
+            "https://example.org/b".into(),
+        ];
+        app.previous = Some(Snapshot {
+            clean: false,
+            active: None,
+            pinned: 1,
+            urls: urls.clone(),
+        });
+        app.command(json!({"cmd":"restoreTabs"}));
+        assert_eq!(order(&app), [(1, true), (3, true), (2, false), (4, false)]);
+        assert_eq!(app.active, 2);
+        assert!(app.tabs.iter().all(|t| !t.loaded));
+
+        let query = "https://example.org/search?q=private";
+        app.command(json!({"cmd":"open","url":query}));
+        app.page(5, query.into(), String::new(), false, false, false, true);
+        app.command(json!({"cmd":"togglePinned","id":5}));
+        app.command(json!({"cmd":"select","id":4}));
+        app.checkpoint(true);
+        let saved = Snapshot::load(&d.0, Startup::Continue, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.urls, urls);
+        assert_eq!(saved.active, Some(1));
+        assert_eq!(saved.pinned, 1);
+
+        let mut restored = App::new(d.0.clone(), Library::default(), false);
+        restored.db.startup = Startup::Continue;
+        restored.start();
+        assert_eq!(order(&restored), [(2, true), (3, false)]);
+        assert_eq!(restored.current().url, urls[1]);
+        assert!(!restored.tabs[0].loaded);
+        assert!(restored.current().loaded);
+    }
+
     #[test]
     fn desktop_tabs_and_local_settings() {
         let d = crate::profile::tests::Temp::new();

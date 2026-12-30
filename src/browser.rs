@@ -57,6 +57,7 @@ struct Tab {
     forward: bool,
     view: Option<View>,
     muted: bool,
+    pinned: bool,
     resumable: bool,
     zoom: f64,
 }
@@ -73,6 +74,7 @@ impl Tab {
             forward: false,
             view: None,
             muted: false,
+            pinned: false,
             resumable: false,
             zoom: 1.,
         }
@@ -192,7 +194,10 @@ impl Browser {
     }
     // Defer controller creation for restored background tabs until selection.
     unsafe fn restore_pages(&mut self, pages: session::Snapshot) {
-        let initial = self.tabs.len() == 1 && self.active().home && self.active().url.is_empty();
+        let initial = self.tabs.len() == 1
+            && self.active().home
+            && !self.active().pinned
+            && self.active().url.is_empty();
         let mut target = self.active;
         if initial && pages.active.is_some() {
             self.tabs.clear();
@@ -204,10 +209,14 @@ impl Browser {
             t.url = url;
             t.home = false;
             t.resumable = true;
+            t.pinned = i < pages.pinned;
             if pages.active == Some(i) {
                 target = t.id;
             }
             self.tabs.push(t);
+        }
+        if pages.pinned > 0 {
+            self.tabs.sort_by_key(|tab| !tab.pinned);
         }
         self.choose(target, true);
     }
@@ -218,6 +227,7 @@ impl Browser {
             Ok(Some(session::Snapshot {
                 clean: true,
                 active: Some(0),
+                pinned: 0,
                 urls: vec![url.clone()],
             }))
         } else {
@@ -267,10 +277,10 @@ impl Browser {
             .tabs
             .iter()
             .filter(|t| !t.home && t.resumable)
-            .map(|t| (t.id == self.active, t.url.as_str()));
+            .map(|t| (t.id == self.active, t.pinned, t.url.as_str()));
         // Keep the offer in memory if browsing has resumed. Closing the
         // prompt alone should never stop checkpoints for the new session.
-        let mut next = session::Snapshot::capture(self.db.startup, clean, pages);
+        let mut next = session::Snapshot::capture_tabs(self.db.startup, clean, pages);
         if next.is_none() && !clean {
             next = self.pending.clone();
         }
@@ -336,7 +346,7 @@ impl Browser {
             .iter()
             .map(|v| {
                 json!({"id":v.id,"title":v.name(),"url":if v.home{""}else{&v.url},
-            "busy":v.busy&&!v.home,"sleeping":v.suspended(),"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
+            "busy":v.busy&&!v.home,"sleeping":v.suspended(),"pinned":v.pinned,"mute":v.muted,"icon":if v.home{""}else{&v.icon}})
             })
             .collect::<Vec<_>>();
         let _ = SetWindowTextW(
@@ -732,12 +742,42 @@ impl Browser {
                     self.choose(self.tabs[j].id, true);
                 }
             }
+            "closeOthers" | "closeRight" => {
+                if let Ok(ids) = serde_json::from_value::<Vec<u64>>(m["targets"].clone()) {
+                    let removed = crate::tab_order::take_group(
+                        &mut self.tabs,
+                        id,
+                        name == "closeRight",
+                        &ids,
+                        |t| (t.id, t.pinned),
+                    );
+                    if !removed.is_empty() {
+                        for t in removed.into_iter().rev() {
+                            self.find.end(t.id);
+                            if !t.url.is_empty() {
+                                self.closed.push(t.url);
+                            }
+                        }
+                        self.closed.drain(..self.closed.len().saturating_sub(30));
+                        if self.index(self.active).is_none() {
+                            self.choose(id, true);
+                        } else {
+                            self.sync();
+                        }
+                    }
+                }
+            }
+            "togglePinned" => {
+                if let Some(j) = self.index(id) {
+                    tab_order::toggle(&mut self.tabs, j, |t| &mut t.pinned);
+                    self.sync();
+                }
+            }
             "move" => {
                 if let (Some(a), Some(b)) =
                     (self.index(id), m["to"].as_u64().and_then(|n| self.index(n)))
                 {
-                    let t = self.tabs.remove(a);
-                    self.tabs.insert(b, t);
+                    tab_order::move_to(&mut self.tabs, a, b, |t| t.pinned);
                     self.sync()
                 }
             }
