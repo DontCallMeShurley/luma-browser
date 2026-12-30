@@ -5,7 +5,7 @@
 - [ ] Reduce startup time and idle work. Compare paired launches, memory and tab workloads on the same hardware.
 - [ ] Add a retry action to failed navigations.
 - [ ] Add folder renaming, reordering, import and export.
-- [ ] Group related visits and allow clearing only the filtered history.
+- [ ] Group related visits in history.
 - [ ] Verify native save dialogs and reveal actions on physical desktops. Add retry and resume support.
 - [ ] Verify print dialog cancellation, PDF output and printer behavior on physical desktops.
 - [ ] Add profile switching, private sessions and explicit per-site data controls.

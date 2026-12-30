@@ -1,0 +1,319 @@
+{
+  "revision": "b1d92706ff02f560f85db5db8740f4d076cff0cb",
+  "run": "52693713011",
+  "baseline": "ed701a9b024aa5c2d8b2ba4485499047bfa37037",
+  "candidate": "workspace",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "pairs": 6,
+  "playwright": "1.58.0",
+  "warmup_pairs": 1,
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "restore_ms": 15.599999999976717,
+          "first_home_ms": 3.5,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "restore_ms": 11.5,
+          "first_home_ms": 1.6999999999534339,
+          "restore_images": 7,
+          "home_images": 7
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "restore_ms": 11.099999999976717,
+          "first_home_ms": 2.400000000023283,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "restore_ms": 10.20000000006985,
+          "first_home_ms": 2.700000000069849,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "restore_ms": 10.199999999953434,
+          "first_home_ms": 2.699999999953434,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "restore_ms": 12.70000000006985,
+          "first_home_ms": 1.7000000000698492,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "restore_ms": 11.400000000023283,
+          "first_home_ms": 1.7999999999301508,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "restore_ms": 10,
+          "first_home_ms": 2.3999999999068677,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "restore_ms": 10.300000000046566,
+          "first_home_ms": 2.5,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "restore_ms": 11.29999999993015,
+          "first_home_ms": 1.7000000000698492,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "restore_ms": 11.20000000006985,
+          "first_home_ms": 1.8999999999068677,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "restore_ms": 10.29999999993015,
+          "first_home_ms": 2.400000000023283,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "restore_ms": 10,
+          "first_home_ms": 2.5,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "restore_ms": 12.100000000093132,
+          "first_home_ms": 1.6999999999534339,
+          "restore_images": 7,
+          "home_images": 7
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "restore_ms": {
+            "median": 11.349999999976717,
+            "min": 11.099999999976717,
+            "max": 12.70000000006985
+          },
+          "first_home_ms": {
+            "median": 1.75,
+            "min": 1.6999999999534339,
+            "max": 2.400000000023283
+          }
+        },
+        "candidate": {
+          "restore_ms": {
+            "median": 10.200000000011642,
+            "min": 10,
+            "max": 10.300000000046566
+          },
+          "first_home_ms": {
+            "median": 2.5,
+            "min": 2.3999999999068677,
+            "max": 2.700000000069849
+          }
+        }
+      },
+      "html_sha256": {
+        "baseline": "1b9f3e47c2810d193c02240e10932b615bbac723adbdfb414e9dfdaf7aafcf99",
+        "candidate": "2b931bc527323d16ba7534197e6ce4566a4068b3942536e3b69610096f630930"
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "restore_ms": 39,
+          "first_home_ms": 7,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "restore_ms": 49.99999999999999,
+          "first_home_ms": 4,
+          "restore_images": 7,
+          "home_images": 7
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "restore_ms": 40,
+          "first_home_ms": 3,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "restore_ms": 30.999999999999993,
+          "first_home_ms": 9,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "restore_ms": 41.99999999999999,
+          "first_home_ms": 6,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "restore_ms": 41,
+          "first_home_ms": 4,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "restore_ms": 44.99999999999999,
+          "first_home_ms": 3,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "restore_ms": 44,
+          "first_home_ms": 8,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "restore_ms": 41.99999999999999,
+          "first_home_ms": 8,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "restore_ms": 43,
+          "first_home_ms": 4,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "restore_ms": 48.99999999999999,
+          "first_home_ms": 5,
+          "restore_images": 7,
+          "home_images": 7
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "restore_ms": 46,
+          "first_home_ms": 7,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "restore_ms": 30,
+          "first_home_ms": 8,
+          "restore_images": 0,
+          "home_images": 7
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "restore_ms": 41,
+          "first_home_ms": 4,
+          "restore_images": 7,
+          "home_images": 7
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "restore_ms": {
+            "median": 42,
+            "min": 40,
+            "max": 48.99999999999999
+          },
+          "first_home_ms": {
+            "median": 4,
+            "min": 3,
+            "max": 5
+          }
+        },
+        "candidate": {
+          "restore_ms": {
+            "median": 41.99999999999999,
+            "min": 30,
+            "max": 46
+          },
+          "first_home_ms": {
+            "median": 8,
+            "min": 6,
+            "max": 9
+          }
+        }
+      },
+      "html_sha256": {
+        "baseline": "5a4785be8370f7f9e7ecb49bee46088fa99c666c769d65a3cec5d1367763c398",
+        "candidate": "1031cf4a8ac9935511517e10b7956047af27c07ce383fd2a27b52a4b649ab732"
+      }
+    }
+  },
+  "metric": "Page clock from the start of the ordinary shell script through synchronous layout with a restored page. Separately, after load and idle, from delivery of the first new-tab messages through forced Home layout. Both include JSON decoding. Image counts are DOM nodes.",
+  "excludes": "Engine and native startup, earlier HTML setup, real IPC, site loading, asynchronous image decoding, paint, Playwright round trips and correctness checks. Timer resolution can yield zero.",
+  "payload_sha256": "fbb3b739871ce720b8eb4907d0c31cfa8340055595475e6981b3e8f56cf933cf",
+  "fixture_sha256": "edc3c40d970896745cb8a93ac8064a7448a90e4d9ec1bc59ef972c5726407f21"
+}

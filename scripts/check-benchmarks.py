@@ -287,6 +287,50 @@ def check_selection(message, machine):
             "selection speedup in release notes")
 
 
+def check_traversal(data):
+    require(data["pages"] == [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4] and not data["failures"]
+            and data["settle_ms"] == 220 and data["marker_grace_ms"] == 2000, "traversal sequence")
+    require([(r["browser"], r["pair"]) for r in data["warmup"]] ==
+            [("chrome", 0), ("luma", 0)], "traversal warm-up")
+    sections = [("combined", "", 0, 8), ("back", "back_", 0, 4), ("forward", "forward_", 4, 8)]
+    for row in data["warmup"] + data["samples"]:
+        require(len(row["extra_wait_ms"]) == 13 and all(0 <= t < 2000 for t in row["extra_wait_ms"]),
+                "history acknowledgments")
+        require(len(row["traversal_ms"]) == len(row["restored"]) == len(row["fetched"])
+                == len(row["navigation_type"]) == 8, "eight traversal reports")
+        require(all(math.isfinite(t) and t > 0 for t in row["traversal_ms"]), "traversal timings")
+        for cached, fetched, kind in zip(row["restored"], row["fetched"], row["navigation_type"]):
+            require(type(cached) is bool and type(fetched) is bool and kind in ("navigate", "back_forward")
+                    and (not fetched if cached else kind == "back_forward"), "history cache report")
+        for _, prefix, start, stop in sections:
+            require(median(row["traversal_ms"][start:stop]) == row[prefix + "median_ms"]
+                    and sum(row["restored"][start:stop]) == row[prefix + "restores"], "direction summary")
+    for name in ("luma", "chrome"):
+        rows = [s for s in data["samples"] if s["browser"] == name]
+        require(len(rows) == 6, "traversal pair count")
+        for label, prefix, _, _ in sections:
+            times = [s[prefix + "median_ms"] for s in rows]
+            require(data["summary"][name][label] ==
+                    dict(median_ms=median(times), min_ms=min(times), max_ms=max(times),
+                         restores=sum(s[prefix + "restores"] for s in rows)), "traversal summary")
+    return paired(data["samples"], 6, "median_ms")
+
+
+def check_restore(machine):
+    report = json.loads((ROOT / "bench" / "restore-layout-0.19.0.json").read_text(encoding="utf-8"))
+    require(report["run"] == machine["run"] and report["revision"] == machine["revision"]
+            and report["baseline"] == "ed701a9b024aa5c2d8b2ba4485499047bfa37037"
+            and report["pairs"] == 6 and report["warmup_pairs"] == 1, "restored shell source")
+    for engine, host in [("chromium", "windows"), ("webkit", "linux")]:
+        data = report["engines"][engine]
+        require(data["host"] == host, "restored shell platform")
+        validate_pairs(data, ["restore_ms", "first_home_ms"])
+        for row in data["samples"] + data["warmup"]:
+            require(row["home_images"] == 7 and row["restore_images"] ==
+                    (7 if row["variant"] == "baseline" else 0), "shortcut image availability")
+    return report["engines"]["chromium"]["summary"]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -303,7 +347,10 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.16.0", "0.17.0", "0.18.0"):
+    if version == "0.19.0":
+        require("traversal" in report, "missing history traversals")
+        restore = check_restore(machine)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -332,6 +379,7 @@ def main():
         ("Launch to local page layout", "page_ms"),
         ("Relaunch to local page layout", "relaunch_ms"),
         ("Same-tab link to layout", "navigation_ms"),
+        ("Back / Forward to layout", "traversal_ms"),
         ("JavaScript integer loop", "script_ms"),
         ("DOM creation and layout", "dom_ms"),
     ]:
@@ -341,6 +389,10 @@ def main():
             if "relaunch" not in report:
                 continue
             numbers = check_relaunches(report)
+        elif metric == "traversal_ms":
+            if "traversal" not in report:
+                continue
+            numbers = check_traversal(report["traversal"])
         elif metric == "navigation_ms":
             numbers = paired(report["navigation"]["samples"], 6, metric)
         else:
@@ -364,6 +416,16 @@ def main():
             check_omnibox(message, machine)
         if version == "0.18.0":
             check_selection(message, machine)
+        if version == "0.19.0":
+            luma, chrome = memory["eight"]
+            intro = message.splitlines()[0]
+            require(luma < chrome and f"**{100*(1-luma/chrome):.1f}% less private memory**" in intro
+                    and "Chrome" in intro and "eight tabs" in intro, "eight tab comparison in release notes")
+            before, after = (restore[k]["restore_ms"]["median"] for k in ("baseline", "candidate"))
+            first, last = (restore[k]["first_home_ms"]["median"] for k in ("baseline", "candidate"))
+            require(before > after and f"**{before / after:.2f}× faster**" in intro
+                    and f"{before:.2f} → {after:.2f} ms in Chromium" in intro and "0.18.0" in intro
+                    and f"{first:.2f} → {last:.2f} ms in Chromium" in message, "restore and new tab timings")
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

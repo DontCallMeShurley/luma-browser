@@ -70,7 +70,7 @@ Open **Menu → History** with **Ctrl+H** on Windows and Linux or **⌘Y** on ma
 
 Luma keeps up to 400 distinct HTTP or HTTPS URLs, newest first. Revisiting a URL moves it to the top. Luma skips URLs over 4,096 bytes or containing a username or password.
 
-**Remove** deletes one URL from history, recently closed tabs and tab recovery. **Clear history** becomes **Clear all history** when filters are active. Confirming empties all three lists, including entries outside the filter. Open tabs and bookmarks stay in place.
+**Remove** deletes one address. **Delete matches** removes the filtered results after confirmation. If history changes, check the matches again. Both actions also remove those addresses from recently closed tabs and tab recovery. **Clear all history** empties all three lists even with filters applied. Open tabs and bookmarks stay in place.
 
 ## Downloads
 
