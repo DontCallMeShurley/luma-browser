@@ -158,6 +158,30 @@ mod tab_tests {
     }
 
     #[test]
+    fn rejected_navigation_preserves_the_displayed_document_and_history_controls() {
+        let mut tab = Tab::opening(1, Some("https://example.org/one".into())).unwrap();
+        tab.title = "Previous page".into();
+        tab.icon = "old icon".into();
+        tab.back = true;
+        tab.resumable = true;
+        tab.resume_zoom = Some(1.25);
+        let next = "https://example.org/two";
+        assert!(!tab.begin_navigation(next.to_owned(), |_, url| {
+            assert_eq!(url, next);
+            false
+        }));
+        assert_eq!(tab.url, "https://example.org/one");
+        assert_eq!(tab.title, "Previous page");
+        assert_eq!(tab.icon, "old icon");
+        assert!(tab.back && tab.resumable && !tab.busy && !tab.home);
+        assert_eq!(tab.resume_zoom, Some(1.25));
+        assert!(tab.begin_navigation(next.to_owned(), |_, _| true));
+        assert_eq!(tab.url, next);
+        assert!(tab.title.is_empty() && tab.icon.is_empty());
+        assert!(!tab.resumable && tab.busy && !tab.home && tab.resume_zoom.is_none());
+    }
+
+    #[test]
     fn only_a_failed_mute_restore_changes_the_row() {
         let mut tab = super::Tab::new(1);
         assert!(!tab.restore_mute(|| panic!("Unexpected native mute request")));
@@ -208,6 +232,27 @@ impl Tab {
             tab.home = false;
         }
         Some(tab)
+    }
+    fn begin_navigation(
+        &mut self,
+        address: String,
+        submit: impl FnOnce(Option<&View>, &str) -> bool,
+    ) -> bool {
+        // A synchronous rejection leaves the previous document in the controller.
+        // Its address, title, zoom and recovery state still describe that document.
+        if !submit(self.view.as_ref(), &address) {
+            return false;
+        }
+        self.home = false;
+        if self.url != address {
+            self.resumable = false;
+        }
+        self.url = address;
+        self.resume_zoom = None;
+        self.busy = true;
+        self.title.clear();
+        self.icon.clear();
+        true
     }
     fn suspended(&self) -> bool {
         !self.home && self.view.is_none() && !self.busy
@@ -284,7 +329,7 @@ pub struct Browser {
     active: u64,
     seq: u64,
     closed: crate::recent::RecentTabs,
-    db: Library,
+    db: profile::LiveLibrary,
     revision: Cell<u64>,
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
@@ -350,7 +395,7 @@ impl Browser {
             } else {
                 None
             },
-            db: loaded.library,
+            db: loaded.library.into(),
             revision: Cell::new(0),
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
@@ -539,8 +584,11 @@ impl Browser {
         self.persist();
         self.library();
     }
-    fn save_visit(&self) -> bool {
-        let saved = self.persist();
+    fn save_visit(&mut self) -> bool {
+        let saved = self.db.save_visit(&self.dir).is_ok();
+        if !saved {
+            self.notify("Could not save the profile or update its backup");
+        }
         self.tell(self.history_revision.push(&self.db.history[0]));
         saved
     }
@@ -664,22 +712,16 @@ impl Browser {
         let idx = self.index(id).unwrap();
         let tab = &mut self.tabs[idx];
         let init = tab.view.is_none() && !tab.busy;
-        tab.home = false;
-        if tab.url != s {
-            tab.resumable = false;
+        if !tab.begin_navigation(s, |view, address| {
+            view.is_none_or(|v| v.web.Navigate(&HSTRING::from(address)).is_ok())
+        }) {
+            self.sync();
+            self.notify("Address unavailable");
+            return Ok(());
         }
-        tab.url = s.clone();
-        tab.resume_zoom = None;
-        tab.busy = true;
-        tab.title = String::new();
-        tab.icon.clear();
         if init {
             if let Err(e) = create(&self.env, self.frame.content, id) {
                 post(Event::Error(id, e.to_string()))
-            }
-        } else if let Some(v) = &tab.view {
-            if v.web.Navigate(&HSTRING::from(s)).is_err() {
-                tab.busy = false
             }
         }
         self.choose(id, true);
@@ -885,7 +927,7 @@ impl Browser {
                 self.tabs = vec![Tab::new(self.seq)];
                 self.active = self.seq;
                 self.closed.clear();
-                self.db = profile::open(&self.dir)?.library;
+                self.db = profile::open(&self.dir)?.library.into();
                 self.library();
                 self.prepare_startup();
                 self.startup();

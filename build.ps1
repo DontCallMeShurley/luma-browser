@@ -56,6 +56,7 @@ try {
     if($MeasureProfile){
         Write-LumaMeasurement 'profile::tests::measure_profile_load' 'PROFILE_LOAD_MEASUREMENT ' 'profile-load.json'
         Write-LumaMeasurement 'session::tests::measure_session_checkpoint' 'CHECKPOINT_MEASUREMENT ' 'checkpoint.json'
+        Write-LumaMeasurement 'visit_bench::paired_visit_saves' 'VISIT_SAVE_MEASUREMENT ' 'visit-saves.json'
     }
     if($Package){
         $env:LUMA_NOTICES_FILE = Join-Path $env:CARGO_TARGET_DIR 'LumaNotices.txt'

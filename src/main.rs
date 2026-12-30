@@ -13,6 +13,8 @@ mod smoke;
 mod tab_order;
 mod tab_state;
 mod unload;
+#[cfg(test)]
+mod visit_bench;
 #[cfg(any(windows, test))]
 mod visit_check;
 

@@ -200,6 +200,8 @@ impl Library {
         crate::profile::save(dir, self)
     }
     /// Only accepted visits may be sent as incremental shell updates.
+    /// Keep this operation confined to history. LiveLibrary retains the
+    /// serialized bytes of every other field across consecutive visits.
     pub fn visit(&mut self, link: Link) -> bool {
         if link.url.len() > 4096 || safe_url(&link.url).is_none() {
             return false;

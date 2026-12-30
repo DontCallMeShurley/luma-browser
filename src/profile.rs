@@ -9,7 +9,9 @@ use std::{
 
 const PRIMARY: &str = "library.json";
 const BACKUP: &str = "library.recovery.json";
+const HISTORY_PREFIX: &[u8] = br#"{"history":"#;
 const EMPTY_HISTORY: &[u8] = br#"{"history":[]"#;
+const CACHE_BYTES: std::ops::RangeInclusive<usize> = 64 * 1024..=1024 * 1024;
 
 pub struct Opened {
     pub library: Library,
@@ -73,7 +75,7 @@ fn decode(bytes: &[u8]) -> io::Result<Library> {
 // Only examine bytes just serialized from Library. Let serde find the end of
 // history, including nested arrays and escaped strings in page titles.
 fn recovery_tail(primary: &[u8]) -> Option<&[u8]> {
-    let fields = primary.strip_prefix(br#"{"history":"#)?;
+    let fields = primary.strip_prefix(HISTORY_PREFIX)?;
     if !fields.starts_with(b"[") {
         return None;
     }
@@ -92,8 +94,12 @@ fn structured_backup(library: &Library) -> io::Result<Vec<u8>> {
 }
 
 fn snapshot(dir: &Path, library: &Library, primary: &[u8]) -> io::Result<()> {
+    snapshot_from_tail(dir, library, recovery_tail(primary))
+}
+
+fn snapshot_from_tail(dir: &Path, library: &Library, tail: Option<&[u8]>) -> io::Result<()> {
     let path = dir.join(BACKUP);
-    if let Some(tail) = recovery_tail(primary) {
+    if let Some(tail) = tail {
         // Match the actual bytes, even if a replacement kept the size and
         // timestamp. On a visit, usually no new backup buffer is needed.
         if fs::read(&path).is_ok_and(|s| s.strip_prefix(EMPTY_HISTORY) == Some(tail)) {
@@ -183,6 +189,71 @@ fn write_primary(dir: &Path, library: &Library) -> io::Result<Vec<u8>> {
 pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
     let primary = write_primary(dir, library)?;
     snapshot(dir, library, &primary)
+}
+
+/// Only successful visit saves may retain serialized settings and bookmarks.
+/// The cache belongs to this library and never contains history or disk input.
+pub struct LiveLibrary {
+    inner: Library,
+    tail: Option<Box<[u8]>>,
+    pending_visit: bool,
+}
+
+impl From<Library> for LiveLibrary {
+    fn from(inner: Library) -> Self {
+        Self {
+            inner,
+            tail: None,
+            pending_visit: false,
+        }
+    }
+}
+
+impl std::ops::Deref for LiveLibrary {
+    type Target = Library;
+
+    fn deref(&self) -> &Library {
+        &self.inner
+    }
+}
+
+impl std::ops::DerefMut for LiveLibrary {
+    fn deref_mut(&mut self) -> &mut Library {
+        // Invalidate before exposing any field, including edits that may
+        // fail or never cause a new library revision in the shell.
+        self.tail = None;
+        self.pending_visit = false;
+        &mut self.inner
+    }
+}
+
+impl LiveLibrary {
+    pub fn visit(&mut self, link: crate::library::Link) -> bool {
+        self.pending_visit = self.inner.visit(link);
+        self.pending_visit
+    }
+
+    pub fn save_visit(&mut self, dir: &Path) -> io::Result<()> {
+        if !std::mem::take(&mut self.pending_visit) {
+            return save(dir, &self.inner);
+        }
+        if let Some(tail) = self.tail.take() {
+            let mut primary = HISTORY_PREFIX.to_vec();
+            serde_json::to_writer(&mut primary, &self.inner.history)?;
+            primary.extend_from_slice(&tail);
+            atomic_write(&dir.join(PRIMARY), &primary)?;
+            snapshot_from_tail(dir, &self.inner, Some(&tail))?;
+            self.tail = Some(tail);
+        } else {
+            let primary = write_primary(dir, &self.inner)?;
+            let tail = recovery_tail(&primary);
+            snapshot_from_tail(dir, &self.inner, tail)?;
+            self.tail = tail
+                .filter(|bytes| CACHE_BYTES.contains(&bytes.len()))
+                .map(Box::from);
+        }
+        Ok(())
+    }
 }
 
 /// Roll back only if the primary failed. A stale recovery copy is reported
@@ -987,6 +1058,155 @@ pub(crate) mod tests {
             history: links("visit", 400),
             ..Default::default()
         }
+    }
+
+    fn check_visit(dir: &Path, db: &mut LiveLibrary, link: Link) {
+        assert!(db.visit(link));
+        db.save_visit(dir).unwrap();
+        let primary = serde_json::to_vec(&**db).unwrap();
+        assert!(fs::read(dir.join(PRIMARY)).unwrap() == primary);
+        let tail = recovery_tail(&primary).unwrap();
+        assert!(
+            fs::read(dir.join(BACKUP))
+                .unwrap()
+                .strip_prefix(EMPTY_HISTORY)
+                == Some(tail)
+        );
+        assert!(db.tail.as_deref() == CACHE_BYTES.contains(&tail.len()).then_some(tail));
+    }
+
+    #[test]
+    fn cache_bounds_apply_to_the_tail_only_after_an_accepted_visit() {
+        let tmp = Temp::new();
+        for (size, eligible) in [
+            (65_535, false),
+            (65_536, true),
+            (1_048_576, true),
+            (1_048_577, false),
+        ] {
+            let mut data = Library::default();
+            let bytes = serde_json::to_vec(&data).unwrap();
+            data.accent = "a".repeat(size - recovery_tail(&bytes).unwrap().len());
+            let mut db = LiveLibrary::from(data);
+            assert!(!db.visit(Link::new("Rejected", "file:///private")));
+            db.save_visit(&tmp.0).unwrap();
+            assert!(db.tail.is_none());
+            check_visit(
+                &tmp.0,
+                &mut db,
+                Link::new("First", "https://visit.invalid/"),
+            );
+            assert_eq!(db.tail.is_some(), eligible);
+        }
+    }
+
+    #[test]
+    fn warm_visits_match_canonical_bytes_across_eviction_and_reordering() {
+        let tmp = Temp::new();
+        let mut db = LiveLibrary::from(large_library());
+        check_visit(
+            &tmp.0,
+            &mut db,
+            Link::new("New", "https://private.invalid/"),
+        );
+        assert!(db.tail.is_some());
+        assert!(!db.history.iter().any(|l| l.url.ends_with("/399")));
+        let mut repeat = db.history[17].clone();
+        repeat.title = "Private\u{0}\n\\\"}],\"stars\":[{\"history\":[]}".into();
+        repeat.folders = vec![r#"],"stars":["#.into(), "Café 📚".into()];
+        check_visit(&tmp.0, &mut db, repeat.clone());
+        assert_eq!(db.history.len(), 400);
+        assert_eq!(db.history[0].title, repeat.title);
+        assert_eq!(db.history.iter().filter(|l| l.url == repeat.url).count(), 1);
+        assert_recovery(&tmp.0, &db);
+    }
+
+    fn visit_library() -> LiveLibrary {
+        Library {
+            stars: links("bookmark", 1_000),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    #[test]
+    fn mutable_borrows_invalidate_even_same_size_or_rolled_back_edits() {
+        let tmp = Temp::new();
+        let mut db = visit_library();
+        let visit = Link::new("Article", "https://example.org/article");
+        let rebuild = |db: &mut LiveLibrary| {
+            assert!(db.tail.is_none());
+            check_visit(&tmp.0, db, visit.clone());
+            assert!(db.tail.is_some());
+        };
+        rebuild(&mut db);
+        db.stars[0].title = "bookmark 9".into();
+        rebuild(&mut db);
+        db.site_zoom.insert("example.org".into(), 1.25);
+        rebuild(&mut db);
+        let add = json!({"cmd":"readingAdd","revision":1,"url":visit.url});
+        assert_eq!(
+            change_reading(&tmp.0, &mut db, 1, &add, Some(visit.clone())),
+            Ok(true)
+        );
+        rebuild(&mut db);
+        assert_eq!(
+            append_bookmarks(&tmp.0, &mut db, vec![visit.clone()]),
+            Ok(true)
+        );
+        rebuild(&mut db);
+        let mode = json!({"value":"pages","pages":["https://example.org/"]});
+        assert_eq!(save_startup(&tmp.0, &mut db, &mode, None), Ok(true));
+        rebuild(&mut db);
+        let before = db.stars.len();
+        assert!(append_bookmarks(&tmp.0.join(PRIMARY), &mut db, vec![visit.clone()]).is_err());
+        assert_eq!(db.stars.len(), before);
+        rebuild(&mut db);
+        // A setting can change between accepting a visit and saving it.
+        assert!(db.visit(visit));
+        db.theme = "custom".into();
+        db.save_visit(&tmp.0).unwrap();
+        assert!(db.tail.is_none());
+        assert_eq!(load(&tmp.0.join(PRIMARY)).unwrap().theme, "custom");
+        assert_recovery(&tmp.0, &db);
+    }
+
+    #[test]
+    fn cached_visits_recheck_disk_and_retry_failed_writes() {
+        let tmp = Temp::new();
+        let primary = tmp.0.join(PRIMARY);
+        let backup = tmp.0.join(BACKUP);
+        let mut db = visit_library();
+        let link = Link::new("Visit", "https://private.invalid/");
+        check_visit(&tmp.0, &mut db, link.clone());
+        let stamp = fs::metadata(&backup).unwrap().modified().unwrap();
+        let mut stale = fs::read(&backup).unwrap();
+        let index = stale.iter().position(|&b| b == b'0').unwrap();
+        stale[index] = b'9';
+        fs::write(&backup, stale).unwrap();
+        OpenOptions::new()
+            .write(true)
+            .open(&backup)
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        check_visit(&tmp.0, &mut db, link.clone());
+        fs::remove_file(&backup).unwrap();
+        check_visit(&tmp.0, &mut db, link.clone());
+
+        let old = fs::read(&primary).unwrap();
+        assert!(db.visit(Link::new("Second", "https://private.invalid/next")));
+        assert!(db.save_visit(&primary).is_err());
+        assert!(db.tail.is_none() && fs::read(&primary).unwrap() == old);
+        check_visit(&tmp.0, &mut db, link.clone());
+        fs::remove_file(&backup).unwrap();
+        fs::create_dir(&backup).unwrap();
+        assert!(db.visit(Link::new("Third", "https://private.invalid/last")));
+        let result = db.save_visit(&tmp.0);
+        fs::remove_dir(&backup).unwrap();
+        assert!(result.is_err() && db.tail.is_none());
+        assert!(fs::read(&primary).unwrap() == serde_json::to_vec(&*db).unwrap());
+        check_visit(&tmp.0, &mut db, link);
     }
 
     #[test]

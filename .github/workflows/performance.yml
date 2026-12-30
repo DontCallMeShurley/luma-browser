@@ -97,6 +97,7 @@ jobs:
             startup.json
             relaunch.json
             profile-load.json
+            visit-saves.json
             checkpoint.json
             navigation.json
             memory.json

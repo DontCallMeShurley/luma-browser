@@ -441,6 +441,42 @@ static BOOL checkDownloadCollision(NSURL *directory) {
 }
 @end
 
+// Only a direct request created by Luma can be repeated after failure. Error
+// metadata can veto a mismatch but must never provide the destination.
+static BOOL canReloadFailedRequest(NSURLRequest *request, NSError *error) {
+    if (![request.HTTPMethod isEqualToString:@"GET"] || !webURL(request.URL) ||
+        ![error.domain isEqualToString:NSURLErrorDomain]) return NO;
+    NSURL *failed = error.userInfo[NSURLErrorFailingURLErrorKey];
+    if (failed && (!webURL(failed) ||
+        ![failed.absoluteString isEqualToString:request.URL.absoluteString])) return NO;
+    switch (error.code) {
+        case NSURLErrorTimedOut:
+        case NSURLErrorCannotFindHost:
+        case NSURLErrorCannotConnectToHost:
+        case NSURLErrorNetworkConnectionLost:
+        case NSURLErrorDNSLookupFailed:
+        case NSURLErrorNotConnectedToInternet:
+            return YES;
+        default:
+            return NO;
+    }
+}
+
+static BOOL checkFailedReload(void) {
+    NSURL *url = [NSURL URLWithString:@"https://example.invalid/"];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    NSDictionary *info = @{NSURLErrorFailingURLErrorKey: url};
+    NSError *timeout = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:info];
+    NSError *tls = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorSecureConnectionFailed userInfo:info];
+    if (!canReloadFailedRequest(request, timeout) || canReloadFailedRequest(nil, timeout) ||
+        canReloadFailedRequest(request, tls)) return NO;
+    request.HTTPMethod = @"POST";
+    if (canReloadFailedRequest(request, timeout)) return NO;
+    request.HTTPMethod = @"GET";
+    request.URL = [url URLByAppendingPathComponent:@"another"];
+    return !canReloadFailedRequest(request, timeout);
+}
+
 // Each tab owns its navigation delegate and observations for exactly as long
 // as it remains in the tab list, including while it is in the background.
 @interface LumaPage : NSView <WKNavigationDelegate, WKUIDelegate>
@@ -459,6 +495,7 @@ static BOOL checkDownloadCollision(NSURL *directory) {
 @implementation LumaPage {
     uint64_t _tab;
     NSURL *_requested;
+    NSURLRequest *_directRequest;
     WKNavigation *_navigation;
     WKNavigation *_downloadNavigation;
     NSTextField *_error;
@@ -509,8 +546,8 @@ static NSArray<NSString *> *observations(void) {
 - (void)report:(BOOL)visited {
     NSURL *url = _requested ?: _web.URL;
     if (!_tab || !webURL(url)) return;
-    NSString *title = _error ? _error.stringValue : (_requested ? @"" : _web.title);
-    BOOL busy = !visited && !_error && (_navigation || _web.loading);
+    NSString *title = _error && !_navigation ? _error.stringValue : (_requested ? @"" : _web.title);
+    BOOL busy = !visited && (_navigation || (!_error && _web.loading));
     luma_page(_tab, url.absoluteString.UTF8String, title.UTF8String ?: "",
               busy, _web.canGoBack, _web.canGoForward, visited);
 }
@@ -567,26 +604,32 @@ static NSArray<NSString *> *observations(void) {
         completionHandler:^(WKFindResult *unused) {}];
 }
 
-- (void)load:(NSURL *)url {
+- (void)load:(NSURL *)url bypassingCache:(BOOL)bypass {
     if (!webURL(url)) return;
     [self invalidateFind];
     _requested = url;
-    _navigation = [_web loadRequest:[NSURLRequest requestWithURL:url]];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    if (bypass) request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    _directRequest = nil;
+    _navigation = [_web loadRequest:request];
+    if (_navigation) _directRequest = [request copy];
+    else [self failed:nil error:nil];
+}
+
+- (void)load:(NSURL *)url {
+    [self load:url bypassingCache:NO];
 }
 
 - (void)reload {
-    if (_error && _requested) [self load:_requested];
-    else [_web reload];
+    if (_error) {
+        if (!_navigation && _directRequest) [self load:_directRequest.URL];
+    } else [_web reload];
 }
 
 - (void)reloadBypassingCache {
     if (_error) {
         // A failed provisional load can leave an older document in the web view.
-        if (!webURL(_requested)) return;
-        [self invalidateFind];
-        NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:_requested];
-        request.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-        _navigation = [_web loadRequest:request];
+        if (!_navigation && _directRequest) [self load:_directRequest.URL bypassingCache:YES];
     } else if (webURL(_web.URL)) {
         [_web reloadFromOrigin];
     }
@@ -611,6 +654,10 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)webView:(WKWebView *)web decidePolicyForNavigationAction:(WKNavigationAction *)action
  decisionHandler:(void (^)(WKNavigationActionPolicy))decide {
+    if (_directRequest && action.targetFrame.mainFrame && (action.shouldPerformDownload ||
+        ![action.request.HTTPMethod isEqualToString:@"GET"] ||
+        ![action.request.URL.absoluteString isEqualToString:_directRequest.URL.absoluteString]))
+        _directRequest = nil;
     if (action.shouldPerformDownload) {
         BOOL allow = [self canDownload:action.request.URL] && action.sourceFrame.mainFrame &&
                      action.navigationType == WKNavigationTypeLinkActivated;
@@ -661,6 +708,8 @@ static NSArray<NSString *> *observations(void) {
 // Handing a response to WKDownload interrupts the provisional navigation.
 // Keep the previous document and never mark the attachment as a visit.
 - (void)restoreAfterDownload {
+    _downloadNavigation = nil;
+    _directRequest = nil;
     _navigation = nil;
     _requested = nil;
     if (webURL(_web.URL)) [self report:NO];
@@ -676,12 +725,20 @@ static NSArray<NSString *> *observations(void) {
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
     [self invalidateFind];
     _downloadNavigation = nil;
+    if (!navigation || navigation != _navigation) _directRequest = nil;
     _navigation = navigation;
-    if (webURL(web.URL)) _requested = web.URL;
+    if (!_directRequest && webURL(web.URL)) _requested = web.URL;
     [self report:NO];
 }
 
+- (void)webView:(WKWebView *)web didReceiveServerRedirectForProvisionalNavigation:(WKNavigation *)navigation {
+    if (navigation && navigation != _navigation) return;
+    _directRequest = nil;
+    if (webURL(web.URL)) _requested = web.URL;
+}
+
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+    if (navigation != _navigation) return;
     [self invalidateFind];
     [_error removeFromSuperview];
     _error = nil;
@@ -691,41 +748,43 @@ static NSArray<NSString *> *observations(void) {
 }
 
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
-    if (_navigation && _navigation != navigation) return;
+    if (navigation != _navigation) return;
     if (_downloadNavigation && navigation == _downloadNavigation) {
-        _downloadNavigation = nil;
         [self restoreAfterDownload];
         return;
     }
+    _directRequest = nil;
     _navigation = nil;
     _requested = nil;
     [self report:YES];
 }
 
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error {
-    if (_navigation && navigation && _navigation != navigation) return;
+    if (navigation && navigation != _navigation) return;
     if (_downloadNavigation && navigation == _downloadNavigation) {
-        _downloadNavigation = nil;
         [self restoreAfterDownload];
         return;
     }
     [self invalidateFind];
+    if (!navigation || !canReloadFailedRequest(_directRequest, error)) _directRequest = nil;
     _navigation = nil;
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
         if (webURL(_web.URL) && !_error) _requested = nil;
+        if (_error) _error.stringValue = @"Could not load this page.";
     } else {
         // Never leave the previous document visible under a failed address.
-        NSURL *url = error.userInfo[NSURLErrorFailingURLErrorKey];
-        if (webURL(url)) _requested = url;
+        if (_directRequest) _requested = _directRequest.URL;
         if (!_requested) _requested = _web.URL;
         _web.hidden = YES;
         if (!_error) {
-            _error = [NSTextField labelWithString:@"Could not load this page. Try reloading."];
+            _error = [NSTextField labelWithString:@""];
             _error.alignment = NSTextAlignmentCenter;
             _error.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin | NSViewMaxYMargin;
             _error.frame = NSMakeRect(0, NSMidY(self.bounds) - 12, NSWidth(self.bounds), 24);
             [self addSubview:_error];
         }
+        _error.stringValue = _directRequest ? @"Could not load this page. Try reloading."
+                                            : @"Could not load this page.";
     }
     [self report:NO];
 }
@@ -1205,6 +1264,10 @@ static LumaApp *application;
 int luma_run(const char *html, const char *locale, int test) {
     @autoreleasepool {
         (void)locale; // The Rust shell supplies its own translations.
+        if (test && !checkFailedReload()) {
+            NSLog(@"Luma failed-navigation reload policy check failed");
+            return 1;
+        }
         application = [LumaApp new];
         int status = [application run:[NSString stringWithUTF8String:html] testing:test != 0];
         application = nil;

@@ -162,7 +162,7 @@ enum SessionFile {
 
 struct App {
     dir: PathBuf,
-    db: Library,
+    db: crate::profile::LiveLibrary,
     revision: Cell<u64>,
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
@@ -182,7 +182,7 @@ impl App {
     fn new(dir: PathBuf, db: Library, test: bool) -> Self {
         Self {
             dir,
-            db,
+            db: db.into(),
             revision: Cell::new(0),
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
@@ -241,8 +241,10 @@ impl App {
         self.persist();
         self.library();
     }
-    fn save_visit(&self) {
-        self.persist();
+    fn save_visit(&mut self) {
+        if self.db.save_visit(&self.dir).is_err() {
+            notice("Could not save the profile or update its backup")
+        }
         tell(self.history_revision.push(&self.db.history[0]));
     }
     fn sync(&self) {
