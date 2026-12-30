@@ -5,6 +5,7 @@ import math
 from pathlib import Path
 import re
 from statistics import median
+import sys
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -81,6 +82,43 @@ def check_folder_speedup(message, machine):
             require(f"{ratio:.1f}×" in message.splitlines()[0], "folder speedup in release notes")
 
 
+def check_large_tabs(message, machine):
+    if machine["luma"] != "0.13.0":
+        return
+    path = ROOT / "bench" / "large-tabs-0.13.0.json"
+    report = json.loads(path.read_text(encoding="utf-8"))
+    require(report["revision"] == machine["revision"] and report["run"] == machine["run"]
+            and report["baseline"] == "4859f3897ee813900d35bd0e40c5f6ee7603a60d", "tab test versions")
+    require(report["tabs"] == 1000 and report["sleeping"] == 999 and report["updates_per_batch"] == 6
+            and report["pairs"] == 6 and report["warmup_pairs"] == 1, "tab workload")
+    for name in ["chromium", "webkit"]:
+        engine = report["engines"][name]
+        require(engine["host"] == ("windows" if name == "chromium" else "linux"), "tab shell")
+        rows = engine["samples"]
+        require(len(rows) == 12 and [(s["pair"], s["variant"]) for s in engine["warmup"]] ==
+                [(0, "candidate"), (0, "baseline")], "tab sample count and warm-up")
+        for key in ["initial_bytes", "updates_bytes", "visible_tabs"]:
+            require(len({s[key] for s in rows + engine["warmup"]}) == 1 and rows[0][key] > 0, key)
+        for i, row in enumerate(rows):
+            pair = i // 2 + 1
+            variant = "baseline" if (pair + i) % 2 else "candidate"
+            require(row["pair"] == pair and row["variant"] == variant, "tab sample order")
+            require(row["visible_tabs"] <= row["rendered_tabs"] and
+                    (row["rendered_tabs"] == 1000 if variant == "baseline" else row["rendered_tabs"] <= 128),
+                    "tab layout")
+        for metric in ["initial_ms", "updates_ms"]:
+            for variant in ["baseline", "candidate"]:
+                times = [s[metric] for s in rows if s["variant"] == variant]
+                require(all(math.isfinite(t) and t > 0 for t in times), metric)
+                require(engine["summary"][variant][metric] ==
+                        dict(median=median(times), min=min(times), max=max(times)), "tab summary")
+    summary = report["engines"]["chromium"]["summary"]
+    before, after = (summary[v]["updates_ms"]["median"] for v in ("baseline", "candidate"))
+    intro = message.splitlines()[0]
+    require(f"**{before / after:.1f}× faster**" in intro and f"({before:.2f} → {after:.2f} ms" in intro,
+            "six-update speedup in release notes")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -116,10 +154,13 @@ def main():
         require(args.notes == version, "release version must match the measured version")
         message = render_notes(version, heading.group(), rows)
         check_folder_speedup(message, machine)
+        check_large_tabs(message, machine)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
 
 
 if __name__ == "__main__":
+    # Windows pipes may default to a code page without the multiplication sign.
+    sys.stdout.reconfigure(encoding="utf-8")
     main()

@@ -57,6 +57,9 @@ The optional offline tests use Python 3.11 or newer. The tab test checks pinned 
 python -m pip install psutil==7.2.2 playwright==1.58.0
 python -m playwright install chromium webkit
 python bench/tabs.py
+python bench/tab_scrolling.py
+python bench/tab_search.py
+python bench/large_tabs.py --pairs 6 --output large-tabs.json
 python bench/tab_switch.py --pairs 6 --output tab-switch.json
 python bench/downloads.py
 python bench/history_filters.py

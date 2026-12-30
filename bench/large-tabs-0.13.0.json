@@ -1,0 +1,400 @@
+{
+  "revision": "8a7cf5328bff75d71aadfcdfba0be3eb67f89451",
+  "run": "52671286435",
+  "baseline": "4859f3897ee813900d35bd0e40c5f6ee7603a60d",
+  "candidate": "workspace",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "pairs": 6,
+  "playwright": "1.58.0",
+  "warmup_pairs": 1,
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "html_sha256": {
+        "baseline": "f8112b4b4eb553cffffe82ede158b6567a8789e1ec1051eac271941ffa39900c",
+        "candidate": "f8bf7df5aad972712ccf829becd884a6aca04359e0f70673b8d05a8345fce12d"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "initial_ms": 4.300000000017462,
+          "updates_ms": 5.300000000017462,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "initial_ms": 57,
+          "updates_ms": 227.39999999999418,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "initial_ms": 58.80000000001746,
+          "updates_ms": 227.5,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "initial_ms": 2.8999999999941792,
+          "updates_ms": 4,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "initial_ms": 2.7999999999883585,
+          "updates_ms": 4,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "initial_ms": 59,
+          "updates_ms": 227.20000000001164,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "initial_ms": 55.89999999999418,
+          "updates_ms": 225.60000000000582,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "initial_ms": 2.8999999999941792,
+          "updates_ms": 4.199999999982538,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "initial_ms": 3,
+          "updates_ms": 3.8999999999941792,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "initial_ms": 59.30000000001746,
+          "updates_ms": 225.79999999998836,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "initial_ms": 55.39999999999418,
+          "updates_ms": 226.89999999999418,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "initial_ms": 3,
+          "updates_ms": 4,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "initial_ms": 2.8999999999941792,
+          "updates_ms": 4.600000000005821,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 19,
+          "visible_tabs": 14
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "initial_ms": 56.29999999998836,
+          "updates_ms": 225.19999999998254,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 14
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "initial_ms": {
+            "median": 57.55000000000291,
+            "min": 55.39999999999418,
+            "max": 59.30000000001746
+          },
+          "updates_ms": {
+            "median": 226.34999999999127,
+            "min": 225.19999999998254,
+            "max": 227.5
+          }
+        },
+        "candidate": {
+          "initial_ms": {
+            "median": 2.8999999999941792,
+            "min": 2.7999999999883585,
+            "max": 3
+          },
+          "updates_ms": {
+            "median": 4,
+            "min": 3.8999999999941792,
+            "max": 4.600000000005821
+          }
+        }
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "html_sha256": {
+        "baseline": "fc770e54cb285f7b88055cbd82e5be7a4f1318471605554ee87be3609fa41fce",
+        "candidate": "53c98eee6c933b8fb78fb03ca5f6001d013c9dd2224f0afbc713a5b14921e643"
+      },
+      "warmup": [
+        {
+          "pair": 0,
+          "variant": "candidate",
+          "initial_ms": 6,
+          "updates_ms": 9,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 0,
+          "variant": "baseline",
+          "initial_ms": 104,
+          "updates_ms": 368,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "variant": "baseline",
+          "initial_ms": 99,
+          "updates_ms": 366,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 1,
+          "variant": "candidate",
+          "initial_ms": 7,
+          "updates_ms": 7,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 2,
+          "variant": "candidate",
+          "initial_ms": 5.999999999999972,
+          "updates_ms": 7,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 2,
+          "variant": "baseline",
+          "initial_ms": 100,
+          "updates_ms": 374,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 3,
+          "variant": "baseline",
+          "initial_ms": 99,
+          "updates_ms": 374,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 3,
+          "variant": "candidate",
+          "initial_ms": 6,
+          "updates_ms": 7,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 4,
+          "variant": "candidate",
+          "initial_ms": 4,
+          "updates_ms": 8,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 4,
+          "variant": "baseline",
+          "initial_ms": 101,
+          "updates_ms": 380.0000000000001,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 5,
+          "variant": "baseline",
+          "initial_ms": 102,
+          "updates_ms": 378,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 5,
+          "variant": "candidate",
+          "initial_ms": 5,
+          "updates_ms": 7,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 6,
+          "variant": "candidate",
+          "initial_ms": 5,
+          "updates_ms": 6.999999999999972,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 21,
+          "visible_tabs": 16
+        },
+        {
+          "pair": 6,
+          "variant": "baseline",
+          "initial_ms": 104,
+          "updates_ms": 380,
+          "initial_bytes": 176930,
+          "updates_bytes": 1061566,
+          "rendered_tabs": 1000,
+          "visible_tabs": 16
+        }
+      ],
+      "summary": {
+        "baseline": {
+          "initial_ms": {
+            "median": 100.5,
+            "min": 99,
+            "max": 104
+          },
+          "updates_ms": {
+            "median": 376,
+            "min": 366,
+            "max": 380.0000000000001
+          }
+        },
+        "candidate": {
+          "initial_ms": {
+            "median": 5.499999999999986,
+            "min": 4,
+            "max": 7
+          },
+          "updates_ms": {
+            "median": 7,
+            "min": 6.999999999999972,
+            "max": 8
+          }
+        }
+      }
+    }
+  },
+  "metric": "Initial full state, then a separate batch of six full states changing the first tab. Times include JSON decode, synchronous shell dispatch, forced geometry and fixed-size readback after every message. All other tabs sleep. Visible counts include partial tabs.",
+  "excludes": "Shell startup, packet preparation, native processing and IPC, page loading, network, paint, scrolling and whole-strip validation.",
+  "tabs": 1000,
+  "initial_active_index": 0,
+  "sleeping": 999,
+  "updates": [
+    {
+      "title": "Chapter 1: \"Reading\" & notes"
+    },
+    {
+      "busy": false
+    },
+    {
+      "mute": true
+    },
+    {
+      "mute": false
+    },
+    {
+      "url": "https://library.invalid/chapter/1?mode=print",
+      "busy": true
+    },
+    {
+      "title": "Chapter 1 (print)",
+      "busy": false
+    }
+  ],
+  "updates_per_batch": 6,
+  "fixture_sha256": "c41f59cd080044599a54722bfdd2edcd0c075f028b867f8eef40d49a462c10f2"
+}

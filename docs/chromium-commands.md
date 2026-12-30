@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Rows updated through 0.12.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
+Rows updated through 0.13.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -537,7 +537,7 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [486](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L486 "IDC_CONTENT_CONTEXT_ACCESSIBILITY_LABELS_TOGGLE_ONCE") | Request accessibility labels once | Review | Review | Review | Image description behavior needs accessibility testing. |
 | [490](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L490 "IDC_CONTENT_CONTEXT_QUICK_ANSWERS_INLINE_ANSWER") | Display a Quick Answers result | Platform | Platform | Platform | ChromeOS only. |
 | [491](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L491 "IDC_CONTENT_CONTEXT_QUICK_ANSWERS_INLINE_QUERY") | Submit a Quick Answers query | Platform | Platform | Platform | ChromeOS only. |
-| [495](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L495 "IDC_TAB_SEARCH") | Search open tabs | Mapped | Mapped | Mapped | [Tabs][tabs] · [List][list] · [macOS][m-menu] |
+| [495](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L495 "IDC_TAB_SEARCH") | Search open tabs | Mapped | Mapped | Mapped | [Search][tab-search] · [Tests][tab-search-tests] · [Windows][search-win] · [Linux][search-linux] · [macOS][m-menu] |
 | [496](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L496 "IDC_TAB_SEARCH_CLOSE") | Dismiss tab search | Mapped | Mapped | Mapped | [Escape][escape] · [Tabs][tabs] |
 | [499](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L499 "IDC_DEBUG_TOGGLE_TABLET_MODE") | Simulate tablet mode | Internal | Internal | Internal | Developer diagnostics. |
 | [500](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L500 "IDC_DEBUG_PRINT_VIEW_TREE") | Dump the view tree | Internal | Internal | Internal | Developer diagnostics. |
@@ -668,6 +668,10 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [l-keys]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/native/linux.c#L293-L353
 [l-mute]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/native/linux.c#L399-L421
 [list]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/ui/app.js#L482-L521
+[tab-search]: https://github.com/DontCallMeShurley/luma-browser/blob/8a7cf5328bff75d71aadfcdfba0be3eb67f89451/ui/app.js#L699-L829
+[tab-search-tests]: https://github.com/DontCallMeShurley/luma-browser/blob/8a7cf5328bff75d71aadfcdfba0be3eb67f89451/bench/tab_search.py#L26-L124
+[search-win]: https://github.com/DontCallMeShurley/luma-browser/blob/8a7cf5328bff75d71aadfcdfba0be3eb67f89451/src/engine.rs#L67-L92
+[search-linux]: https://github.com/DontCallMeShurley/luma-browser/blob/8a7cf5328bff75d71aadfcdfba0be3eb67f89451/native/linux.c#L799-L819
 [m-edit]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/native/macos.m#L297-L304
 [m-hide]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/native/macos.m#L279-L289
 [m-keys]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/native/macos.m#L365-L390

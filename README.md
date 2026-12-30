@@ -10,13 +10,13 @@
 
 ## Benchmarks
 
-| Windows Server 2025 | Luma 0.12.0 | Chrome 159 |
+| Windows Server 2025 | Luma 0.13.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Private memory | 211.40 MiB | 275.00 MiB |
-| Launch to local page layout | 1551.85 ms | 1537.05 ms |
-| Same-tab link to layout | 16.92 ms | 21.52 ms |
-| JavaScript integer loop | 10.40 ms | 10.75 ms |
-| DOM creation and layout | 106.85 ms | 115.20 ms |
+| Private memory | 210.45 MiB | 274.85 MiB |
+| Launch to local page layout | 1441.75 ms | 1700.75 ms |
+| Same-tab link to layout | 12.30 ms | 16.27 ms |
+| JavaScript integer loop | 8.60 ms | 8.90 ms |
+| DOM creation and layout | 88.05 ms | 90.80 ms |
 
 Medians from 12 launches and 6 navigation runs per browser on one Windows VM. Local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
 
