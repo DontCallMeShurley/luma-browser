@@ -72,6 +72,8 @@ static void command(NSDictionary *message) {
 - (instancetype)initWithID:(uint64_t)tab store:(WKWebsiteDataStore *)store;
 - (void)load:(NSURL *)url;
 - (void)reload;
+- (void)find:(NSString *)query backwards:(BOOL)backwards;
+- (void)endFind;
 - (void)close;
 @end
 
@@ -81,6 +83,8 @@ static void command(NSDictionary *message) {
     WKNavigation *_navigation;
     NSTextField *_error;
     BOOL _queued;
+    uint64_t _findGeneration;
+    BOOL _findActive;
 }
 
 static NSArray<NSString *> *observations(void) {
@@ -141,8 +145,46 @@ static NSArray<NSString *> *observations(void) {
     });
 }
 
+- (void)invalidateFind {
+    ++_findGeneration;
+    _findActive = NO;
+}
+
+- (void)find:(NSString *)query backwards:(BOOL)backwards {
+    if (!query.length) {
+        [self endFind];
+        return;
+    }
+    if (!_tab || self.hidden || _web.hidden || !webURL(_web.URL)) return;
+    WKFindConfiguration *options = [WKFindConfiguration new];
+    options.caseSensitive = NO;
+    options.wraps = YES;
+    options.backwards = backwards;
+    uint64_t generation = ++_findGeneration;
+    _findActive = YES;
+    __weak LumaPage *weakPage = self;
+    [_web findString:query withConfiguration:options completionHandler:^(WKFindResult *result) {
+        LumaPage *page = weakPage;
+        if (!page || !page->_tab || generation != page->_findGeneration ||
+            page.hidden || page.web.hidden) return;
+        page->_findActive = result.matchFound;
+        command(@{@"cmd": @"findResult", @"id": @(page->_tab),
+                  @"query": query, @"found": @(result.matchFound)});
+    }];
+}
+
+- (void)endFind {
+    if (!_findActive) return;
+    [self invalidateFind];
+    // WebKit ignores an empty search. A miss clears the selection on current
+    // versions. Keep this best-effort reset separate from user search results.
+    [_web findString:NSUUID.UUID.UUIDString withConfiguration:nil
+        completionHandler:^(WKFindResult *unused) {}];
+}
+
 - (void)load:(NSURL *)url {
     if (!webURL(url)) return;
+    [self invalidateFind];
     _requested = url;
     _navigation = [_web loadRequest:[NSURLRequest requestWithURL:url]];
 }
@@ -184,12 +226,14 @@ static NSArray<NSString *> *observations(void) {
 }
 
 - (void)webView:(WKWebView *)web didStartProvisionalNavigation:(WKNavigation *)navigation {
+    [self invalidateFind];
     _navigation = navigation;
     if (webURL(web.URL)) _requested = web.URL;
     [self report:NO];
 }
 
 - (void)webView:(WKWebView *)web didCommitNavigation:(WKNavigation *)navigation {
+    [self invalidateFind];
     [_error removeFromSuperview];
     _error = nil;
     _web.hidden = NO;
@@ -206,6 +250,7 @@ static NSArray<NSString *> *observations(void) {
 
 - (void)failed:(WKNavigation *)navigation error:(NSError *)error {
     if (_navigation && navigation && _navigation != navigation) return;
+    [self invalidateFind];
     _navigation = nil;
     if ([error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorCancelled) {
         if (webURL(_web.URL) && !_error) _requested = nil;
@@ -294,6 +339,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(file, @"Reopen Closed Tab", @"T", @"reopen");
     item(file, @"Duplicate Tab", @"", @"duplicate");
     item(file, @"Close Tab", @"w", @"close");
+    [file addItem:NSMenuItem.separatorItem];
+    item(file, @"Print…", @"p", @"print");
     NSMenu *edit = submenu(@"Edit");
     item(edit, @"Undo", @"z", @"undo:");
     item(edit, @"Redo", @"Z", @"redo:");
@@ -302,6 +349,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     item(edit, @"Copy", @"c", @"copy:");
     item(edit, @"Paste", @"v", @"paste:");
     item(edit, @"Select All", @"a", @"selectAll:");
+    [edit addItem:NSMenuItem.separatorItem];
+    item(edit, @"Find in Page…", @"f", @"find");
 
     NSMenu *view = submenu(@"View");
     item(view, @"Reload Page", @"r", @"reload");
@@ -542,7 +591,10 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         }
         [page load:url];
     } else if ([action isEqualToString:@"select"]) {
-        if (_selected != tab) _pages[@(_selected)].hidden = YES;
+        if (_selected != tab) {
+            [_pages[@(_selected)] endFind];
+            _pages[@(_selected)].hidden = YES;
+        }
         _selected = tab;
         page.hidden = NO;
         [self layout];
@@ -563,6 +615,19 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
         _window.title = value;
     } else if ([action isEqualToString:@"focus"]) {
         if (!_testing) [_window makeFirstResponder:tab ? page.web : _shell];
+    } else if ([action isEqualToString:@"findNext"] || [action isEqualToString:@"findPrevious"]) {
+        if (tab == _selected) [page find:value backwards:[action isEqualToString:@"findPrevious"]];
+    } else if ([action isEqualToString:@"endFind"]) {
+        [page endFind];
+    } else if ([action isEqualToString:@"print"]) {
+        if (_testing || !page || tab != _selected || page.hidden || page.web.hidden ||
+            _window.attachedSheet || !webURL(page.web.URL)) return;
+        NSPrintInfo *info = [NSPrintInfo.sharedPrintInfo copy];
+        info.horizontalPagination = NSPrintingPaginationModeFit;
+        info.verticallyCentered = NO;
+        NSPrintOperation *job = [page.web printOperationWithPrintInfo:info];
+        job.showsPrintPanel = YES;
+        [job runOperationModalForWindow:_window delegate:nil didRunSelector:NULL contextInfo:NULL];
     } else if ([action isEqualToString:@"back"]) {
         [page.web goBack];
     } else if ([action isEqualToString:@"forward"]) {

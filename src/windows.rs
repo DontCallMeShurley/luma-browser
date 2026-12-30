@@ -1,6 +1,7 @@
 use i18n::tr;
 mod browser;
 mod engine;
+mod find;
 mod frame;
 mod vault;
 use browser::Browser;
@@ -28,6 +29,7 @@ enum Event {
     Quit,
     Timeout,
     Captured(bool),
+    FindReady(u64, bool, bool),
     Command(Value),
     Loading(u64, bool),
     Visit(u64),

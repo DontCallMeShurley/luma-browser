@@ -17,6 +17,8 @@ void luma_page(uint64_t id, const char *url, const char *title,
 // "select" shows page id (0 for home), "close" removes a page, "focus" focuses a page.
 // "height" sets shell height in logical pixels (0 for full home).
 // "title" sets the window title, "zoom" takes a decimal factor.
+// "findNext" and "findPrevious" take a query. "endFind" clears highlights.
+// "print" opens the native print dialog for the selected page.
 // "back", "forward", "reload", "stop", "fullscreen", "quit".
 // "finish" exits a test with status 0 if value is "ok", 1 otherwise.
 // The shell posts a JSON string to window.webkit.messageHandlers.luma.

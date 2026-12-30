@@ -114,6 +114,7 @@ impl Tab {
 }
 pub struct Browser {
     frame: Frame,
+    find: find::PageFind,
     ui: Option<View>,
     tabs: Vec<Tab>,
     env: ICoreWebView2Environment,
@@ -148,6 +149,7 @@ impl Browser {
             startup_notice: None,
             page_controller: None,
             frame,
+            find: find::PageFind::default(),
             env,
             ui: None,
             tabs: vec![Tab::new(1)],
@@ -371,6 +373,7 @@ impl Browser {
     }
     unsafe fn choose(&mut self, id: u64, focus: bool) {
         let Some(i) = self.index(id) else { return };
+        self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
             if let Err(e) = create(&self.env, self.frame.content, id) {
@@ -805,6 +808,39 @@ impl Browser {
                     }
                 }
             }
+            "find" if !self.active().home => self.ui_cmd("find"),
+            "findNext" | "findPrevious" if id == self.active && !self.tabs[i].home => {
+                let query = m["query"].as_str().unwrap_or("");
+                if query.is_empty() || query.len() > 2048 || query.contains('\0') {
+                    self.find.end(id);
+                } else if let Some(v) = &self.tabs[i].view {
+                    if self
+                        .find
+                        .search(id, &v.web, &self.env, query, name == "findPrevious")
+                        .is_err()
+                    {
+                        self.find.end(id);
+                        self.tell(json!({"kind":"findResult","id":id,"query":query,"failed":true}));
+                    }
+                }
+            }
+            "endFind" => self.find.end(id),
+            "focusPage" if id == self.active && !self.testing && !self.active().home => {
+                if let Some(v) = &self.active().view {
+                    v.focus();
+                }
+            }
+            "print" if !self.testing && !self.active().home => {
+                if let Some(v) = &self.tabs[i].view {
+                    if v.web
+                        .cast::<ICoreWebView2_16>()
+                        .and_then(|web| web.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_BROWSER))
+                        .is_err()
+                    {
+                        self.notify("Printing is unavailable");
+                    }
+                }
+            }
             "address" | "history" | "stars" | "tabs" | "settings" => self.ui_cmd(name),
             "downloads" => {
                 let view = if self.active().home {
@@ -960,6 +996,11 @@ impl Browser {
                     let _ = v.ctl.NotifyParentWindowPositionChanged();
                 }
             }
+            Event::FindReady(generation, ok, previous) => {
+                if let Some(msg) = self.find.result(generation, ok, previous) {
+                    self.tell(msg);
+                }
+            }
             Event::Command(m) => return self.command(m),
             Event::Created(0, c) => {
                 let v = View::attach(c, 0, self.db.save_passwords)?;
@@ -1010,6 +1051,9 @@ impl Browser {
                 }
             }
             Event::Update(id) | Event::Loading(id, _) | Event::Visit(id) => {
+                if matches!(e, Event::Loading(_, true)) {
+                    self.find.end(id);
+                }
                 if let Some(i) = self.index(id) {
                     let t = &mut self.tabs[i];
                     if let Event::Loading(_, busy) = e {
@@ -1035,7 +1079,7 @@ impl Browser {
                     self.sync()
                 }
             }
-            Event::FocusPage(id) if id == self.active => {
+            Event::FocusPage(id) if id == self.active && !self.find.on_tab(id) => {
                 self.tell(json!({"kind":"dismiss"}));
                 if self.rect.take().is_some() {
                     self.resize();

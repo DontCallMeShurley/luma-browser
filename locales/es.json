@@ -1,4 +1,11 @@
 {
+  "Find in page": "Buscar en la página",
+  "Previous match (Shift+Enter)": "Coincidencia anterior (Mayús+Enter)",
+  "Next match (Enter)": "Siguiente coincidencia (Enter)",
+  "Found": "Encontrado",
+  "Unavailable": "No disponible",
+  "Print…": "Imprimir…",
+  "Printing is unavailable": "La impresión no está disponible",
   "Open-source licenses": "Licencias de código abierto",
   "New tab": "Nueva pestaña",
   "Other bookmarks": "Otros marcadores",

@@ -65,6 +65,8 @@ const ico = {
   key: "M10.5 14a6 6 0 1 1 3 3H11l-2 2H6l-2 2H2v-4l3-3zM17 8.5h.01",
   external: "M10 5H4v15h15v-6M13 4h7v7M20 4 9 15",
   down: "M6 9l6 6 6-6",
+  up: "M6 15l6-6 6 6",
+  print: "M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zM17 12h1",
   back: "M20 12H4m7-7-7 7 7 7",
   forward: "M4 12h16m-7-7 7 7-7 7",
   plus: "M12 4v16M4 12h16",
@@ -390,6 +392,11 @@ function bounds() {
 }
 new ResizeObserver(bounds).observe(pop);
 function hide() {
+  if (panel === "find") {
+    clearTimeout(findTimer);
+    send("endFind", { id: findTab });
+    findTab = 0;
+  }
   pop.hidden = true;
   panel = "";
   pop.replaceChildren();
@@ -407,6 +414,7 @@ function notify(s) {
   }, 1900);
 }
 function show(type, html, { left, right = 9, top = 85, width = 315 } = {}) {
+  if (panel === "find" && type !== "find") hide();
   panel = type;
   pop.hidden = false;
   pop.style.width = width + "px";
@@ -471,6 +479,8 @@ function menu() {
       item("download", tr("Downloads"), "downloads", "Ctrl+J") +
       item("star", tr("Bookmarks"), "stars", "Ctrl+Shift+O") +
       `<hr><div class="zoom"><span>${esc(tr("Zoom"))}</span><button class="icon" data-action="out" title="${esc(tr("Zoom out"))}" ${disabled}>${icon("min")}</button><button id="percent" data-action="reset" ${disabled}>${state.zoom}%</button><button class="icon" data-action="in" title="${esc(tr("Zoom in"))}" ${disabled}>${icon("plus")}</button><button class="icon" title="${esc(tr("Full screen (F11)"))}" data-action="fullscreen" ${disabled}>${icon("full")}</button></div><hr>` +
+      item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
+      item("print", tr("Print…"), "print", "Ctrl+P", disabled) +
       item("code", tr("Developer tools"), "devtools", "F12", disabled) +
       item("settings", tr("Settings"), "settings") +
       item("info", tr("About Luma"), "about") +
@@ -699,7 +709,75 @@ function importGuide(message = "") {
   );
 }
 
+let findTab = 0;
+let findTimer;
+function closeFind() {
+  const id = findTab;
+  hide();
+  if (id === state.active) send("focusPage", { id });
+}
+function findInPage() {
+  if (state.home) return;
+  if (panel === "find") {
+    $("#findTerm").focus();
+    $("#findTerm").select();
+    return;
+  }
+  hide();
+  findTab = state.active;
+  const label = esc(tr("Find in page"));
+  const control = (id, text, glyph) =>
+    `<button class="icon" id="${id}" title="${esc(text)}" aria-label="${esc(text)}">${icon(glyph)}</button>`;
+  show("find",
+    `<div id="findBar" role="search" aria-label="${label}">${icon("search")}` +
+    `<input id="findTerm" placeholder="${label}" aria-label="${label}" autocomplete="off" spellcheck="false" maxlength="512">` +
+    '<span id="findStatus" role="status" aria-live="polite"></span>' +
+    control("findPrev", tr("Previous match (Shift+Enter)"), "up") +
+    control("findNext", tr("Next match (Enter)"), "down") +
+    control("findClose", tr("Close"), "cross") + "</div>",
+    { width: 428, top: db.show_bar ? 118 : 86, right: 16 });
+  const field = $("#findTerm");
+  const status = $("#findStatus");
+  function search(previous) {
+    clearTimeout(findTimer);
+    if (panel !== "find" || findTab !== state.active || !field.value) return;
+    send(previous ? "findPrevious" : "findNext", { id: findTab, query: field.value });
+  }
+  field.oninput = (event) => {
+    clearTimeout(findTimer);
+    status.textContent = "";
+    status.removeAttribute("data-result");
+    $("#findPrev").disabled = $("#findNext").disabled = !field.value;
+    if (!field.value) send("endFind", { id: findTab });
+    else if (!event.isComposing) findTimer = setTimeout(() => search(false), 110);
+  };
+  field.onkeydown = (e) => {
+    if (e.isComposing) return;
+    if (e.key === "Enter" || e.key === "F3") {
+      e.preventDefault();
+      search(e.shiftKey);
+    }
+  };
+  $("#findPrev").disabled = $("#findNext").disabled = true;
+  for (const button of [$("#findPrev"), $("#findNext")]) {
+    button.onclick = () => {
+      search(button.id === "findPrev");
+      field.focus();
+    };
+  }
+  $("#findClose").onclick = closeFind;
+  field.focus();
+}
+function showFindResult(m) {
+  if (panel !== "find" || findTab !== m.id || state.active !== m.id ||
+      $("#findTerm").value !== m.query) return;
+  const el = $("#findStatus");
+  el.dataset.result = m.failed ? "failed" : m.found ? "found" : "empty";
+  el.textContent = m.failed ? tr("Unavailable") : !m.found ? tr("No matches")
+    : m.count ? String(m.count) : tr("Found");
+}
 function action(cmd, id) {
+  if (cmd === "find") return findInPage();
   if (cmd === "copySupport" && panel === "support") {
     const input = $("#supportAddress");
     input.focus();
@@ -922,8 +1000,9 @@ $("#site").onclick = () => {
   };
 };
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    if (panel) hide();
+  if (e.key === "Escape" && !e.isComposing) {
+    if (panel === "find") closeFind();
+    else if (panel) hide();
     else if (e.target === addr) {
       addr.value = current().url;
       addr.select();
@@ -1035,6 +1114,7 @@ let captured = false,
 let saveState = null,
   sessionStatus = null;
 function receive(m) {
+  if (m.kind === "findResult") showFindResult(m);
   if (m.kind === "locale") setLocale(m);
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
@@ -1055,6 +1135,8 @@ function receive(m) {
   if (m.kind === "saveStatus") saveState = m.value;
   if (m.kind === "captured") captured = m.ok;
   if (m.kind === "state") {
+    if (panel === "find" && (m.active !== findTab || m.home ||
+        m.tabs.some(t => t.id === findTab && t.busy && !current().busy))) hide();
     state = m;
     if (panel === "recovery" && !state.recovery) hide();
     refresh();
@@ -1119,6 +1201,27 @@ function checkLargeLibrary() {
     renderBar();
   }
 }
+async function checkFind(wait) {
+  action("menu");
+  if ($("#panel [data-action=print]")?.disabled !== false) throw Error("Print action");
+  $("#panel [data-action=find]").click();
+  const field = $("#findTerm");
+  if (!field || document.activeElement !== field) throw Error("Find field focus");
+  field.value = "fIrSt";
+  field.dispatchEvent(new Event("input"));
+  await wait("case-insensitive find", () => $("#findStatus")?.dataset.result === "found");
+  $("#findPrev").click();
+  $("#findNext").click();
+  field.value = 'missing "λ" & <test>';
+  field.dispatchEvent(new Event("input"));
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  await wait("find missing text", () => $("#findStatus")?.dataset.result === "empty");
+  field.value = "";
+  field.dispatchEvent(new Event("input"));
+  if ($("#findStatus").textContent || !$("#findNext").disabled) throw Error("Clear find");
+  field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  if (panel) throw Error("Close find");
+}
 async function checkDesktop(url) {
   async function wait(label, condition) {
     for (let i = 0; i < 160; i++) {
@@ -1146,6 +1249,7 @@ async function checkDesktop(url) {
     await wait("open tab", () => state.tabs.length === 2);
     go(url);
     await wait("WebKit load", () => current().title === "Luma First" && !current().busy && db.history.length > 0);
+    await checkFind(wait);
     $("#star").click();
     await wait("bookmark", () => db.stars.length === 1);
     go(url + "second");
@@ -1223,6 +1327,7 @@ async function check(url, online) {
     await wait("native view region", () => regionOK);
     send("capture", { page: true });
     await wait("page rendered", () => captured);
+    await checkFind(wait);
     $("#star").click();
     await wait("bookmark", () => db.stars.some((v) => v.url === url));
     go(url + "second");

@@ -430,6 +430,31 @@ impl App {
             "back" | "forward" | "reload" | "stop" if !self.current().home => {
                 native(cmd, self.active, "")
             }
+            "find" if !self.current().home => self.action("find"),
+            "print" if !self.test && !self.current().home => native("print", self.active, ""),
+            "focusPage" if !self.test && id == self.active && !self.current().home => {
+                native("focus", id, "");
+                return;
+            }
+            "findNext" | "findPrevious" if id == self.active && !self.current().home => {
+                let query = m["query"].as_str().unwrap_or("");
+                if !query.is_empty() && query.len() <= 2048 && !query.contains('\0') {
+                    native(cmd, id, query);
+                } else {
+                    native("endFind", id, "");
+                }
+                return;
+            }
+            "endFind" => {
+                native("endFind", id, "");
+                return;
+            }
+            "findResult" if id == self.active && !self.current().home => {
+                if let (Some(query), Some(found)) = (m["query"].as_str(), m["found"].as_bool()) {
+                    tell(json!({"kind":"findResult","id":id,"query":query,"found":found}));
+                }
+                return;
+            }
             "fullscreen" => native(cmd, self.active, ""),
             "zoom" if !self.current().home => {
                 let z = m["value"].as_f64().unwrap_or(1.0).clamp(0.25, 5.0);

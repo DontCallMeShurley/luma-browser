@@ -10,17 +10,21 @@ typedef struct {
     uint64_t id;
     WebKitWebView *view;
     gboolean committed, failed;
+    WebKitFindController *find; // Borrowed from view on first use.
+    char *queued_query;
+    gboolean find_active, find_busy, queued_backwards;
 } Page;
 
 static struct {
     GtkWidget *window, *overlay, *clip, *content;
     WebKitWebView *shell;
     WebKitWebContext *sites;
+    JSCContext *json;
     GHashTable *pages;
     Page *selected;
     int bar, height, status;
     cairo_rectangle_int_t panel;
-    gboolean running, testing, fullscreen, shell_committed;
+    gboolean running, testing, fullscreen, shell_committed, printing;
     guint timeout;
 } app;
 
@@ -208,13 +212,116 @@ static void page_changed(WebKitWebView *view, GParamSpec *property, Page *page)
     report(page, webkit_web_view_is_loading(view), FALSE);
 }
 
+static void end_find(Page *page)
+{
+    g_clear_pointer(&page->queued_query, g_free);
+    if (page->find_active) {
+        page->find_active = FALSE;
+        // search_finish clears highlights. A running search may still reply.
+        webkit_find_controller_search_finish(page->find);
+    }
+}
+
+static void find_text(Page *page, const char *query, gboolean backwards);
+
+static void find_result(Page *page, gboolean found)
+{
+    if (!page->find_busy)
+        return;
+    page->find_busy = FALSE;
+    if (!app.running || page != app.selected)
+        return;
+    if (page->queued_query) {
+        g_autofree char *next = g_steal_pointer(&page->queued_query);
+        find_text(page, next, page->queued_backwards);
+        return;
+    }
+    if (!page->find_active)
+        return;
+    // Quote arbitrary UTF-8 as JSON outside either WebView. Keep the full 64-bit tab ID.
+    if (!app.json)
+        app.json = jsc_context_new();
+    const char *text = webkit_find_controller_get_search_text(page->find);
+    g_autoptr(JSCValue) value = jsc_value_new_string(app.json, text);
+    g_autofree char *query = jsc_value_to_json(value, 0);
+    if (!query)
+        return;
+    g_autofree char *json = g_strdup_printf(
+        "{\"cmd\":\"findResult\",\"id\":%" G_GUINT64_FORMAT ",\"query\":%s,\"found\":%s}",
+        (guint64)page->id, query, found ? "true" : "false");
+    luma_command(json);
+}
+
+static void found_text(WebKitFindController *controller, guint count, Page *page)
+{
+    find_result(page, TRUE);
+}
+
+static void not_found(WebKitFindController *controller, Page *page)
+{
+    find_result(page, FALSE);
+}
+
+static void find_text(Page *page, const char *query, gboolean backwards)
+{
+    if (!*query) {
+        end_find(page);
+        return;
+    }
+    if (!page->find) {
+        page->find = webkit_web_view_get_find_controller(page->view);
+        g_signal_connect(page->find, "found-text", G_CALLBACK(found_text), page);
+        g_signal_connect(page->find, "failed-to-find-text", G_CALLBACK(not_found), page);
+    }
+    // WebKit's result signals omit the query. Serialize searches and coalesce
+    // edits so an old reply cannot be attributed to newly typed text.
+    if (page->find_busy) {
+        g_free(page->queued_query);
+        page->queued_query = g_strdup(query);
+        page->queued_backwards = backwards;
+        return;
+    }
+    page->find_busy = TRUE;
+    if (!page->find_active || g_strcmp0(query, webkit_find_controller_get_search_text(page->find))) {
+        guint options = WEBKIT_FIND_OPTIONS_CASE_INSENSITIVE | WEBKIT_FIND_OPTIONS_WRAP_AROUND;
+        if (backwards)
+            options |= WEBKIT_FIND_OPTIONS_BACKWARDS;
+        page->find_active = TRUE;
+        webkit_find_controller_search(page->find, query, options, 1000);
+    } else if (backwards) {
+        webkit_find_controller_search_previous(page->find);
+    } else {
+        webkit_find_controller_search_next(page->find);
+    }
+}
+
+static gboolean block_print(WebKitWebView *view, WebKitPrintOperation *operation, Page *page)
+{
+    return app.testing || !app.running || app.printing || !page || app.selected != page;
+}
+
+static void print_page(Page *page)
+{
+    if (app.testing || app.printing || app.selected != page)
+        return;
+    // The native dialog runs a nested event loop. Keep the view alive and
+    // do not dereference Page after entering that loop.
+    g_autoptr(WebKitWebView) view = g_object_ref(page->view);
+    g_autoptr(WebKitPrintOperation) operation = webkit_print_operation_new(view);
+    app.printing = TRUE;
+    webkit_print_operation_run_dialog(operation, GTK_WINDOW(app.window));
+    app.printing = FALSE;
+}
+
 static void page_load(WebKitWebView *view, WebKitLoadEvent event, Page *page)
 {
     gboolean visited = FALSE;
     if (event == WEBKIT_LOAD_STARTED) {
+        end_find(page);
         page->committed = FALSE;
         page->failed = FALSE;
     } else if (event == WEBKIT_LOAD_COMMITTED) {
+        page->find_busy = FALSE;
         page->committed = TRUE;
     } else if (event == WEBKIT_LOAD_FINISHED && page->committed && !page->failed) {
         WebKitWebResource *resource = webkit_web_view_get_main_resource(view);
@@ -246,6 +353,9 @@ static void process_terminated(WebKitWebView *view, WebKitWebProcessTerminationR
         g_printerr("Luma interface process terminated.\n");
         finish(1);
     } else {
+        page->find_active = FALSE;
+        page->find_busy = FALSE;
+        g_clear_pointer(&page->queued_query, g_free);
         page->failed = TRUE;
         report(page, FALSE, FALSE);
     }
@@ -260,6 +370,7 @@ static gboolean page_focus(GtkWidget *widget, GdkEventFocus *event, Page *page)
 
 static void observe(WebKitWebView *view, Page *page)
 {
+    g_signal_connect(view, "print", G_CALLBACK(block_print), page);
     g_signal_connect(view, "decide-policy", G_CALLBACK(decide_policy), page);
     g_signal_connect(view, "load-failed", G_CALLBACK(load_failed), page);
     g_signal_connect(view, "web-process-terminated", G_CALLBACK(process_terminated), page);
@@ -285,6 +396,9 @@ static void destroy_page(gpointer data)
     Page *page = data;
     if (app.selected == page)
         app.selected = NULL;
+    if (page->find)
+        g_signal_handlers_disconnect_by_data(page->find, page);
+    g_free(page->queued_query);
     g_signal_handlers_disconnect_by_data(page->view, page);
     gtk_widget_destroy(GTK_WIDGET(page->view));
     g_free(page);
@@ -303,6 +417,8 @@ static gboolean shortcut(GtkWidget *widget, GdkEventKey *event, gpointer data)
         case GDK_KEY_w: case GDK_KEY_F4: cmd = "close"; break;
         case GDK_KEY_l: case GDK_KEY_k: case GDK_KEY_e: cmd = "address"; break;
         case GDK_KEY_r: cmd = "reload"; break;
+        case GDK_KEY_f: if (!shift) cmd = "find"; break;
+        case GDK_KEY_p: if (!shift) cmd = "print"; break;
         case GDK_KEY_h: cmd = "history"; break;
         case GDK_KEY_d: cmd = "star"; break;
         case GDK_KEY_b: if (shift) cmd = "toggleBar"; break;
@@ -369,8 +485,10 @@ void luma_native(const char *action, uint64_t id, const char *value)
         webkit_web_view_load_uri(page->view, value);
     } else if (!strcmp(action, "select") && page != app.selected) {
         fullscreen(FALSE);
-        if (app.selected)
+        if (app.selected) {
+            end_find(app.selected);
             gtk_widget_hide(GTK_WIDGET(app.selected->view));
+        }
         app.selected = page;
         if (page)
             gtk_widget_show(GTK_WIDGET(page->view));
@@ -403,7 +521,14 @@ void luma_native(const char *action, uint64_t id, const char *value)
     } else if (!strcmp(action, "finish") && app.testing) {
         finish(strcmp(value, "ok") != 0);
     } else if (page) {
-        if (!strcmp(action, "reload"))
+        if (!strcmp(action, "print"))
+            print_page(page);
+        else if (!strcmp(action, "endFind"))
+            end_find(page);
+        else if (page == app.selected && page->committed &&
+                 (!strcmp(action, "findNext") || !strcmp(action, "findPrevious")))
+            find_text(page, value, !strcmp(action, "findPrevious"));
+        else if (!strcmp(action, "reload"))
             webkit_web_view_reload(page->view);
         else if (!strcmp(action, "stop"))
             webkit_web_view_stop_loading(page->view);
@@ -485,6 +610,7 @@ int luma_run(const char *html, const char *locale, int test)
         g_source_remove(app.timeout);
     g_hash_table_destroy(app.pages);
     gtk_widget_destroy(app.window);
+    g_clear_object(&app.json);
     g_object_unref(app.sites);
     return app.status;
 }

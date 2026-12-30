@@ -1,4 +1,11 @@
 {
+  "Find in page": "Найти на странице",
+  "Previous match (Shift+Enter)": "Предыдущее совпадение (Shift+Enter)",
+  "Next match (Enter)": "Следующее совпадение (Enter)",
+  "Found": "Найдено",
+  "Unavailable": "Недоступно",
+  "Print…": "Печать…",
+  "Printing is unavailable": "Печать недоступна",
   "Open-source licenses": "Лицензии открытого ПО",
   "New tab": "Новая вкладка",
   "Other bookmarks": "Другие закладки",

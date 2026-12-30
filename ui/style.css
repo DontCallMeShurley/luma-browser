@@ -640,6 +640,34 @@ nav .icon svg {
   padding: 7px 0;
   scrollbar-width: thin;
 }
+#findBar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px 0 16px;
+}
+#findBar > svg {
+  color: var(--dim);
+  flex: none;
+}
+#findTerm {
+  flex: 1;
+  min-height: 32px;
+  padding: 0 6px;
+  font-size: 14px;
+  caret-color: var(--accent);
+}
+#findStatus {
+  color: var(--dim);
+  padding: 0 10px 0 4px;
+  font-size: 12px;
+  border-right: 1px solid var(--line);
+  min-height: 20px;
+  line-height: 20px;
+}
+#findStatus[data-result="empty"] {
+  color: var(--fg);
+}
 #notices {
   font: 12px/1.5 ui-monospace, monospace;
   margin: 8px 18px;
