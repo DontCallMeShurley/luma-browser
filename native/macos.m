@@ -774,6 +774,8 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     NSRect _popup;
     NSString *_html;
     NSTimer *_timer;
+    NSString *_testStep;
+    NSTimeInterval _lastProgress;
     id _monitor;
     BOOL _testing, _booting, _stopped;
     int _result;
@@ -950,8 +952,20 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
 - (void)userContentController:(WKUserContentController *)controller
       didReceiveScriptMessage:(WKScriptMessage *)message {
     if (!_stopped && message.webView == _shell && message.frameInfo.mainFrame &&
-        [message.name isEqualToString:@"luma"] && [message.body isKindOfClass:NSString.class])
-        luma_command([(NSString *)message.body UTF8String]);
+        [message.name isEqualToString:@"luma"] && [message.body isKindOfClass:NSString.class]) {
+        NSString *body = message.body;
+        if (_testing && [body hasPrefix:@"{\"cmd\":\"testStep\""]) {
+            id step = [NSJSONSerialization JSONObjectWithData:[body dataUsingEncoding:NSUTF8StringEncoding]
+                                                      options:0 error:NULL];
+            if ([step isKindOfClass:NSDictionary.class] && [step[@"cmd"] isEqual:@"testStep"] &&
+                [step[@"label"] isKindOfClass:NSString.class] && [step[@"label"] length] <= 120) {
+                _testStep = [step[@"label"] copy];
+                _lastProgress = NSProcessInfo.processInfo.systemUptime;
+                return;
+            }
+        }
+        luma_command(body.UTF8String);
+    }
 }
 
 - (void)webView:(WKWebView *)web didFailNavigation:(WKNavigation *)navigation withError:(NSError *)error {
@@ -1002,8 +1016,14 @@ static NSMenuItem *item(NSMenu *menu, NSString *title, NSString *key, NSString *
     _html = nil;
     if (_testing) {
         // The view has real geometry, but the window is never ordered on screen.
-        _timer = [NSTimer scheduledTimerWithTimeInterval:45 repeats:NO block:^(NSTimer *timer) {
-            NSLog(@"Luma interface self-test timed out");
+        // Keep the stall limit independent of the number of checks in a run.
+        NSTimeInterval started = NSProcessInfo.processInfo.systemUptime;
+        _lastProgress = started;
+        _testStep = @"loading interface";
+        _timer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            if (now - self->_lastProgress < 45 && now - started < 120) return;
+            NSLog(@"Luma interface self-test timed out at %@ after %.1f s", self->_testStep, now - started);
             [self stop:1];
         }];
         return;

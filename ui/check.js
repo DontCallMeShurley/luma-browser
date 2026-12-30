@@ -307,6 +307,7 @@ async function checkFind(wait) {
 }
 async function checkDesktop(url) {
   async function wait(label, condition) {
+    if (isMac) send("testStep", { label });
     for (let i = 0; i < 160; i++) {
       if (condition()) return;
       await new Promise((resolve) => setTimeout(resolve, 40));

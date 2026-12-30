@@ -31,6 +31,9 @@ FIXTURE = """() => {
 
 def exercise(page):
     page.evaluate(FIXTURE)
+    # Let the initial viewport resize run before opening a popup. Windows
+    # intentionally closes popups on resize.
+    page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
     address = page.locator("#address")
     search = page.locator("#query")
     local = page.locator("#scopeResults")
@@ -46,6 +49,9 @@ def exercise(page):
     press("ArrowUp")
     expect(marked).to_have_attribute("data-select", "21")
     expect(address).to_have_attribute("aria-activedescendant", marked.get_attribute("id"))
+    local.locator("[data-select]").first.hover()
+    expect(marked).to_have_attribute("data-select", "21")
+    assert marked.evaluate("row => getComputedStyle(row).boxShadow.includes('inset')")
     page.evaluate("() => { [tabsFixture[1],tabsFixture[2]] = [tabsFixture[2],tabsFixture[1]]; pushState(); }")
     expect(marked).to_have_attribute("data-select", "21")
     press("Enter")

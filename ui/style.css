@@ -839,7 +839,10 @@ nav .icon svg {
   font-size: 13px;
   font-weight: 600;
 }
-#scopeMore.chosen { background: var(--hover); }
+#panel .row.chosen, #scopeMore.chosen {
+  background: var(--hover2);
+  box-shadow: inset 3px 0 var(--accent);
+}
 #panel #bookmarkError { border-left: 3px solid #ef8264; padding-left: 9px; }
 #bookmarkForm { margin: 0; }
 #bookmarkForm select, #folderChoice { text-overflow: ellipsis; }
