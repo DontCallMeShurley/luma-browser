@@ -191,6 +191,42 @@ def check_profile_load(report, message):
             and "0.14.0" in intro and "5,000 bookmarks" in intro, "large profile decoding in release notes")
 
 
+def check_memory(data):
+    offsets = [500, 1000, 1500]
+    require(data["offsets_ms"] == offsets and data["rows_per_tab"] == 1500 and not data["failures"],
+            "memory workload")
+    require([(s["pair"], s["browser"]) for s in data["warmup"]] == [(0, "chrome"), (0, "luma")],
+            "memory warm-up")
+    samples = []
+    for sample in data["warmup"] + data["samples"]:
+        luma = sample["browser"] == "luma"
+        require(sample["loads"] == list(range(8)) + ([0] if luma else []), "tab load order")
+        single, eight = ["visible"], ["hidden"] * 7 + ["visible"]
+        require(sample["visible"] == dict(one=single, eight=eight, finish=single if luma else eight),
+                "tab visibility")
+        require(sample["shutdown"] == "browser" or (not luma and sample["shutdown"] == "runner"),
+                "memory test shutdown")
+        row = dict(browser=sample["browser"], pair=sample["pair"])
+        for stage in ("one", "eight", "after"):
+            group = sample[stage]
+            sizes, counts, times = group["private_bytes"], group["processes"], group["elapsed_ms"]
+            require(len(sizes) == len(counts) == len(times) == 3 and
+                    all(type(v) is int and v > 0 for v in sizes) and
+                    all(type(v) is int and v > 1 for v in counts) and
+                    all(target <= t <= target + 200 for t, target in zip(times, offsets)),
+                    f"{stage} memory snapshots")
+            row[stage] = median(sizes) / 2**20
+        samples.append(row)
+    return {stage: paired(samples[2:], 6, stage) for stage in ("one", "eight", "after")}
+
+
+def check_savings(text, memory):
+    before, after = memory["eight"][0], memory["after"][0]
+    saving = 100 * (1 - after / before)
+    require(saving > 0 and f"**{saving:.1f}%**" in text and
+            f"({before:.2f} → {after:.2f} MiB)" in text, "Luma unload savings")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -207,16 +243,31 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
+    if version == "0.16.0":
+        require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
+    memory = check_memory(report["memory"]) if "memory" in report else None
+    if memory:
+        check_savings(readme, memory)
+        earlier = report.get("earlier_memory_run")
+        if earlier:
+            require(earlier["machine"]["luma"] == version and earlier["machine"]["run"] != machine["run"],
+                    "earlier memory run")
+            check_memory(earlier["memory"])
+        memory_rows = [("Private memory · 1 tab", "one"), ("Private memory · 8 tabs", "eight")]
+    else:
+        memory_rows = [("Private memory", "private_mib")]
     for title, metric in [
-        ("Private memory", "private_mib"),
+        *memory_rows,
         ("Launch to local page layout", "page_ms"),
         ("Relaunch to local page layout", "relaunch_ms"),
         ("Same-tab link to layout", "navigation_ms"),
         ("JavaScript integer loop", "script_ms"),
         ("DOM creation and layout", "dom_ms"),
     ]:
-        if metric == "relaunch_ms":
+        if metric in ("one", "eight"):
+            numbers = memory[metric]
+        elif metric == "relaunch_ms":
             if "relaunch" not in report:
                 continue
             numbers = check_relaunches(report)
@@ -224,7 +275,7 @@ def main():
             numbers = paired(report["navigation"]["samples"], 6, metric)
         else:
             numbers = paired(report["samples"], 12, metric)
-        unit = "MiB" if metric == "private_mib" else "ms"
+        unit = "MiB" if metric in ("one", "eight", "private_mib") else "ms"
         cells = " | ".join(f"{value:.2f} {unit}" for value in numbers)
         row = f"| {title} | {cells} |"
         require(readme.count(row) == 1, title)
@@ -237,6 +288,8 @@ def main():
         check_first_layout(message, machine)
         if version == "0.15.0":
             check_profile_load(report, message)
+        if memory:
+            check_savings(message.splitlines()[0], memory)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

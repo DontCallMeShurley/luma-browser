@@ -45,7 +45,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Move tabs between windows | Gap | Gap | Gap | Requires multiple windows in the same profile. |
 | New window | Gap | Gap | Gap | The current profile has a single writer. |
 | Restore after exit or crash | Partial | Partial | Partial | [Recovery](../src/session.rs) filters URLs and loads background tabs on demand. |
-| Sleep or discard inactive tabs | Partial | Partial | Partial | [Unload tab](../bench/tabs.py) discards one unpinned background page after confirmation. No automatic idle policy. |
+| Sleep or discard inactive tabs | Partial | Partial | Partial | [Unload one or more background tabs](../bench/tabs.py) after confirmation. No automatic idle policy. |
 | Per-tab mute | Route | Gap | Route | Check reload and reactivation. Site-wide mute rules are separate. |
 | Global media controls and picture-in-picture | Review | Review | Review | Check playback controls and media keys on physical desktops. |
 | Guest browsing | Gap | Gap | Gap | Needs distinct temporary state and cleanup after crashes. |

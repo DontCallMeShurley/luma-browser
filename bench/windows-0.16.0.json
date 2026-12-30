@@ -1,0 +1,4516 @@
+{
+  "machine": {
+    "revision": "f60742d60b8f7a6759c9fc2fb660fe9238752652",
+    "run": "52685883663",
+    "luma": "0.16.0",
+    "binary_sha256": "96289F6F71A5272D4602E08A7DD7F09A1060C46D378EC2A210420E204C4CB7B6",
+    "chrome": "159.0.8154.59",
+    "webview2": "158.0.4370.61",
+    "os": "Microsoft Windows Server 2025 Datacenter",
+    "build": "26100",
+    "cpu": "AMD EPYC 9V74 80-Core Processor",
+    "logical_processors": 4,
+    "memory_mib": 16379
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "browser": "luma",
+      "startup_ms": 2408.7,
+      "page_ms": 2408.5,
+      "script_ms": 8.9,
+      "dom_ms": 94.5,
+      "private_mib": 210.3,
+      "page_fcp_from_navigation_ms": 2216,
+      "phases_ms": {
+        "engine_ready": 8.9575,
+        "engine_start": 1.8108,
+        "frame_ready": 8.9454,
+        "page_complete": 2397.1481,
+        "page_controller": 298.9178,
+        "page_nav": 299.3789,
+        "profile_ready": 0.46440000000000003,
+        "shell_controller": 279.3617,
+        "shell_layout": 741.3106,
+        "shell_nav": 279.8674,
+        "shell_ready": 716.8688
+      }
+    },
+    {
+      "pair": 1,
+      "browser": "chrome",
+      "startup_ms": 2762.5,
+      "page_ms": 2762.5,
+      "script_ms": 8.4,
+      "dom_ms": 83.5,
+      "private_mib": 275.8,
+      "page_fcp_from_navigation_ms": 2464
+    },
+    {
+      "pair": 2,
+      "browser": "chrome",
+      "startup_ms": 2071.7,
+      "page_ms": 2071.7,
+      "script_ms": 8.7,
+      "dom_ms": 83.5,
+      "private_mib": 275.1,
+      "page_fcp_from_navigation_ms": 1820
+    },
+    {
+      "pair": 2,
+      "browser": "luma",
+      "startup_ms": 2154.8,
+      "page_ms": 2154.7,
+      "script_ms": 8.5,
+      "dom_ms": 83.5,
+      "private_mib": 205.5,
+      "page_fcp_from_navigation_ms": 1920,
+      "phases_ms": {
+        "engine_ready": 8.539,
+        "engine_start": 1.8313,
+        "frame_ready": 8.5308,
+        "page_complete": 2142.5213,
+        "page_controller": 329.2874,
+        "page_nav": 329.8768,
+        "profile_ready": 0.4767,
+        "shell_controller": 312.2456,
+        "shell_layout": 722.985,
+        "shell_nav": 312.9291,
+        "shell_ready": 450.967
+      }
+    },
+    {
+      "pair": 3,
+      "browser": "luma",
+      "startup_ms": 1538,
+      "page_ms": 1537.9,
+      "script_ms": 10,
+      "dom_ms": 90.6,
+      "private_mib": 213.4,
+      "page_fcp_from_navigation_ms": 1280,
+      "phases_ms": {
+        "engine_ready": 8.816799999999999,
+        "engine_start": 1.8622999999999998,
+        "frame_ready": 8.8056,
+        "page_complete": 1526.805,
+        "page_controller": 252.3206,
+        "page_nav": 252.9053,
+        "profile_ready": 0.46440000000000003,
+        "shell_controller": 231.7541,
+        "shell_layout": 495.9383,
+        "shell_nav": 233.08429999999998,
+        "shell_ready": 352.5836
+      }
+    },
+    {
+      "pair": 3,
+      "browser": "chrome",
+      "startup_ms": 1569.9,
+      "page_ms": 1569.9,
+      "script_ms": 8.7,
+      "dom_ms": 94.5,
+      "private_mib": 274.1,
+      "page_fcp_from_navigation_ms": 1368
+    },
+    {
+      "pair": 4,
+      "browser": "chrome",
+      "startup_ms": 1905.5,
+      "page_ms": 1905.5,
+      "script_ms": 8.7,
+      "dom_ms": 84.3,
+      "private_mib": 276.8,
+      "page_fcp_from_navigation_ms": 1668
+    },
+    {
+      "pair": 4,
+      "browser": "luma",
+      "startup_ms": 1696.2,
+      "page_ms": 1696.1,
+      "script_ms": 8.2,
+      "dom_ms": 83.1,
+      "private_mib": 206.4,
+      "page_fcp_from_navigation_ms": 1260,
+      "phases_ms": {
+        "engine_ready": 8.4421,
+        "engine_start": 1.7891000000000001,
+        "frame_ready": 8.4341,
+        "page_complete": 1683.9913,
+        "page_controller": 525.0458,
+        "page_nav": 525.6691,
+        "profile_ready": 0.477,
+        "shell_controller": 483.42560000000003,
+        "shell_layout": 629.4256,
+        "shell_nav": 484.3452,
+        "shell_ready": 602.7485
+      }
+    },
+    {
+      "pair": 5,
+      "browser": "luma",
+      "startup_ms": 1987.3,
+      "page_ms": 1987.1,
+      "script_ms": 8.9,
+      "dom_ms": 83.5,
+      "private_mib": 213.9,
+      "page_fcp_from_navigation_ms": 1720,
+      "phases_ms": {
+        "engine_ready": 8.6099,
+        "engine_start": 1.9585000000000001,
+        "frame_ready": 8.6015,
+        "page_complete": 1975.5806,
+        "page_controller": 259.6411,
+        "page_nav": 260.4028,
+        "profile_ready": 0.5117,
+        "shell_controller": 239.488,
+        "shell_layout": 415.9785,
+        "shell_nav": 240.1267,
+        "shell_ready": 352.6399
+      }
+    },
+    {
+      "pair": 5,
+      "browser": "chrome",
+      "startup_ms": 1597.3,
+      "page_ms": 1597.3,
+      "script_ms": 8.5,
+      "dom_ms": 92,
+      "private_mib": 274.4,
+      "page_fcp_from_navigation_ms": 1376
+    },
+    {
+      "pair": 6,
+      "browser": "chrome",
+      "startup_ms": 1965.7,
+      "page_ms": 1965.7,
+      "script_ms": 10.7,
+      "dom_ms": 87.8,
+      "private_mib": 277,
+      "page_fcp_from_navigation_ms": 1676
+    },
+    {
+      "pair": 6,
+      "browser": "luma",
+      "startup_ms": 1738.5,
+      "page_ms": 1738.3,
+      "script_ms": 9,
+      "dom_ms": 82.8,
+      "private_mib": 213.1,
+      "page_fcp_from_navigation_ms": 1468,
+      "phases_ms": {
+        "engine_ready": 8.605,
+        "engine_start": 1.8407,
+        "frame_ready": 8.5967,
+        "page_complete": 1727.1569,
+        "page_controller": 262.89630000000005,
+        "page_nav": 263.5048,
+        "profile_ready": 0.5166,
+        "shell_controller": 244.2581,
+        "shell_layout": 494.5154,
+        "shell_nav": 244.8488,
+        "shell_ready": 386.0811
+      }
+    },
+    {
+      "pair": 7,
+      "browser": "luma",
+      "startup_ms": 1782.5,
+      "page_ms": 1782.3,
+      "script_ms": 8.6,
+      "dom_ms": 85.3,
+      "private_mib": 215.6,
+      "page_fcp_from_navigation_ms": 1612,
+      "phases_ms": {
+        "engine_ready": 8.5165,
+        "engine_start": 1.8822999999999999,
+        "frame_ready": 8.5073,
+        "page_complete": 1771.0055,
+        "page_controller": 264.27410000000003,
+        "page_nav": 265.2179,
+        "profile_ready": 0.4831,
+        "shell_controller": 240.7811,
+        "shell_layout": 390.09139999999996,
+        "shell_nav": 241.445,
+        "shell_ready": 364.6097
+      }
+    },
+    {
+      "pair": 7,
+      "browser": "chrome",
+      "startup_ms": 1857.7,
+      "page_ms": 1857.7,
+      "script_ms": 8.3,
+      "dom_ms": 103.8,
+      "private_mib": 276.5,
+      "page_fcp_from_navigation_ms": 1536
+    },
+    {
+      "pair": 8,
+      "browser": "chrome",
+      "startup_ms": 1852.6,
+      "page_ms": 1852.6,
+      "script_ms": 9.1,
+      "dom_ms": 81.2,
+      "private_mib": 275.4,
+      "page_fcp_from_navigation_ms": 1636
+    },
+    {
+      "pair": 8,
+      "browser": "luma",
+      "startup_ms": 1766.6,
+      "page_ms": 1766.4,
+      "script_ms": 9.4,
+      "dom_ms": 84.2,
+      "private_mib": 208.3,
+      "page_fcp_from_navigation_ms": 1600,
+      "phases_ms": {
+        "engine_ready": 8.394300000000001,
+        "engine_start": 1.8188,
+        "frame_ready": 8.3857,
+        "page_complete": 1755.7524,
+        "page_controller": 263.1035,
+        "page_nav": 263.73609999999996,
+        "profile_ready": 0.4935,
+        "shell_controller": 243.257,
+        "shell_layout": 455.8048,
+        "shell_nav": 243.96,
+        "shell_ready": 372.1589
+      }
+    },
+    {
+      "pair": 9,
+      "browser": "luma",
+      "startup_ms": 2065.1,
+      "page_ms": 2064.9,
+      "script_ms": 8.3,
+      "dom_ms": 83,
+      "private_mib": 216.3,
+      "page_fcp_from_navigation_ms": 1792,
+      "phases_ms": {
+        "engine_ready": 8.5769,
+        "engine_start": 1.9095,
+        "frame_ready": 8.5687,
+        "page_complete": 2053.2013,
+        "page_controller": 264.3332,
+        "page_nav": 264.9078,
+        "profile_ready": 0.5053,
+        "shell_controller": 242.0185,
+        "shell_layout": 401.9528,
+        "shell_nav": 242.8587,
+        "shell_ready": 366.78729999999996
+      }
+    },
+    {
+      "pair": 9,
+      "browser": "chrome",
+      "startup_ms": 1906.7,
+      "page_ms": 1906.7,
+      "script_ms": 8.9,
+      "dom_ms": 80.5,
+      "private_mib": 277.3,
+      "page_fcp_from_navigation_ms": 1708
+    },
+    {
+      "pair": 10,
+      "browser": "chrome",
+      "startup_ms": 1906.8,
+      "page_ms": 1906.8,
+      "script_ms": 8.4,
+      "dom_ms": 83.4,
+      "private_mib": 272.1,
+      "page_fcp_from_navigation_ms": 1664
+    },
+    {
+      "pair": 10,
+      "browser": "luma",
+      "startup_ms": 1914,
+      "page_ms": 1913.8,
+      "script_ms": 8.4,
+      "dom_ms": 84.8,
+      "private_mib": 215.1,
+      "page_fcp_from_navigation_ms": 1744,
+      "phases_ms": {
+        "engine_ready": 8.550699999999999,
+        "engine_start": 1.8003,
+        "frame_ready": 8.542,
+        "page_complete": 1902.0844000000002,
+        "page_controller": 265.8399,
+        "page_nav": 266.4976,
+        "profile_ready": 0.49030000000000007,
+        "shell_controller": 244.90380000000002,
+        "shell_layout": 457.7727,
+        "shell_nav": 245.3927,
+        "shell_ready": 354.3641
+      }
+    },
+    {
+      "pair": 11,
+      "browser": "luma",
+      "startup_ms": 2126.1,
+      "page_ms": 2125.9,
+      "script_ms": 9.1,
+      "dom_ms": 83.3,
+      "private_mib": 211.7,
+      "page_fcp_from_navigation_ms": 1752,
+      "phases_ms": {
+        "engine_ready": 8.4796,
+        "engine_start": 1.7918999999999998,
+        "frame_ready": 8.4706,
+        "page_complete": 2115.9325999999996,
+        "page_controller": 461.8872,
+        "page_nav": 462.8678,
+        "profile_ready": 0.4516,
+        "shell_controller": 440.56289999999996,
+        "shell_layout": 1194.8292000000001,
+        "shell_nav": 441.1103,
+        "shell_ready": 1169.5415
+      }
+    },
+    {
+      "pair": 11,
+      "browser": "chrome",
+      "startup_ms": 2439.4,
+      "page_ms": 2439.4,
+      "script_ms": 8.4,
+      "dom_ms": 85.7,
+      "private_mib": 275.9,
+      "page_fcp_from_navigation_ms": 2000
+    },
+    {
+      "pair": 12,
+      "browser": "chrome",
+      "startup_ms": 3878.7,
+      "page_ms": 3878.7,
+      "script_ms": 8.8,
+      "dom_ms": 86.6,
+      "private_mib": 272.3,
+      "page_fcp_from_navigation_ms": 3600
+    },
+    {
+      "pair": 12,
+      "browser": "luma",
+      "startup_ms": 1619.8,
+      "page_ms": 1619.6,
+      "script_ms": 8.3,
+      "dom_ms": 82.8,
+      "private_mib": 212.3,
+      "page_fcp_from_navigation_ms": 1456,
+      "phases_ms": {
+        "engine_ready": 8.456,
+        "engine_start": 1.8567,
+        "frame_ready": 8.4476,
+        "page_complete": 1607.2829,
+        "page_controller": 251.8985,
+        "page_nav": 252.3474,
+        "profile_ready": 0.4625,
+        "shell_controller": 225.2191,
+        "shell_layout": 461.5626,
+        "shell_nav": 226.3982,
+        "shell_ready": 436.3417
+      }
+    }
+  ],
+  "navigation": {
+    "method": "Programmatic same-tab anchor click to load, font readiness and verified link layout. Includes passing the timestamp in window.name. Excludes startup, layout reporting and settling. Hidden Luma and headless Chrome do not measure visible presentation. Each process has a fresh profile. The eight navigations share that profile and are correlated. Summaries use one median per process.",
+    "settle_ms": 220,
+    "marker_grace_ms": 2000,
+    "warmup": [
+      {
+        "pair": 0,
+        "browser": "chrome",
+        "navigation_ms": [
+          17.8,
+          15.7,
+          15.3,
+          15.4,
+          15.4,
+          14.8,
+          15.2,
+          15.8
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.4
+      },
+      {
+        "pair": 0,
+        "browser": "luma",
+        "navigation_ms": [
+          11.9,
+          11.4,
+          12.2,
+          11.7,
+          13.2,
+          11.9,
+          12.1,
+          12.3
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12
+      }
+    ],
+    "samples": [
+      {
+        "pair": 1,
+        "browser": "luma",
+        "navigation_ms": [
+          12.1,
+          12.4,
+          12.1,
+          12.5,
+          11.9,
+          11.8,
+          11.6,
+          11.8
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12
+      },
+      {
+        "pair": 1,
+        "browser": "chrome",
+        "navigation_ms": [
+          15.4,
+          15.5,
+          15.2,
+          15,
+          15.4,
+          15.1,
+          16.7,
+          15.3
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.350000000000001
+      },
+      {
+        "pair": 2,
+        "browser": "chrome",
+        "navigation_ms": [
+          16.5,
+          14.7,
+          14.9,
+          15.1,
+          15.2,
+          15.5,
+          14.8,
+          15.7
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.149999999999999
+      },
+      {
+        "pair": 2,
+        "browser": "luma",
+        "navigation_ms": [
+          14.2,
+          11.7,
+          11.4,
+          12.5,
+          11.7,
+          12.9,
+          12.2,
+          12.5
+        ],
+        "extra_wait_ms": [
+          438.829,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12.35
+      },
+      {
+        "pair": 3,
+        "browser": "luma",
+        "navigation_ms": [
+          13.1,
+          11.6,
+          12.1,
+          11.8,
+          13,
+          12.9,
+          13.4,
+          13.8
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12.95
+      },
+      {
+        "pair": 3,
+        "browser": "chrome",
+        "navigation_ms": [
+          16.5,
+          16.1,
+          14.8,
+          15.4,
+          15.4,
+          15.5,
+          15,
+          15.5
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.45
+      },
+      {
+        "pair": 4,
+        "browser": "chrome",
+        "navigation_ms": [
+          16,
+          15,
+          16.5,
+          14.9,
+          15.5,
+          15.5,
+          15.6,
+          15.4
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.5
+      },
+      {
+        "pair": 4,
+        "browser": "luma",
+        "navigation_ms": [
+          12.5,
+          12.4,
+          11.3,
+          12.3,
+          12.9,
+          11.9,
+          12.4,
+          12
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12.350000000000001
+      },
+      {
+        "pair": 5,
+        "browser": "luma",
+        "navigation_ms": [
+          12.7,
+          11.4,
+          12,
+          11.7,
+          12.7,
+          12.8,
+          12,
+          12.9
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12.35
+      },
+      {
+        "pair": 5,
+        "browser": "chrome",
+        "navigation_ms": [
+          15.9,
+          14.8,
+          15,
+          15.1,
+          14.8,
+          15.6,
+          15.4,
+          16
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.25
+      },
+      {
+        "pair": 6,
+        "browser": "chrome",
+        "navigation_ms": [
+          15.8,
+          15.5,
+          15.6,
+          16.7,
+          15.5,
+          15.8,
+          15.3,
+          15.5
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "runner",
+        "median_ms": 15.55
+      },
+      {
+        "pair": 6,
+        "browser": "luma",
+        "navigation_ms": [
+          13.3,
+          11.3,
+          12.9,
+          11.6,
+          12.4,
+          11.3,
+          11.9,
+          12.7
+        ],
+        "extra_wait_ms": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "shutdown": "browser",
+        "median_ms": 12.15
+      }
+    ],
+    "failures": [],
+    "summary": {
+      "luma": {
+        "median_ms": 12.35,
+        "min_ms": 12,
+        "max_ms": 12.95
+      },
+      "chrome": {
+        "median_ms": 15.4,
+        "min_ms": 15.149999999999999,
+        "max_ms": 15.55
+      }
+    }
+  },
+  "relaunch": [
+    {
+      "pair": 1,
+      "browser": "luma",
+      "startup_ms": 404.7,
+      "page_ms": 371.3,
+      "script_ms": 8.8,
+      "dom_ms": 84.8,
+      "private_mib": 207.1,
+      "page_fcp_from_navigation_ms": 60,
+      "phases_ms": {
+        "engine_ready": 8.5812,
+        "engine_start": 1.751,
+        "frame_ready": 8.5725,
+        "page_complete": 360.3211,
+        "page_controller": 273.8949,
+        "page_nav": 284.17609999999996,
+        "profile_ready": 0.3719,
+        "shell_controller": 242.85760000000002,
+        "shell_layout": 394.7081,
+        "shell_nav": 244.4821,
+        "shell_ready": 367.9
+      }
+    },
+    {
+      "pair": 1,
+      "browser": "chrome",
+      "startup_ms": 285.7,
+      "page_ms": 285.7,
+      "script_ms": 9.4,
+      "dom_ms": 107.3,
+      "private_mib": 214.1,
+      "page_fcp_from_navigation_ms": 112
+    },
+    {
+      "pair": 2,
+      "browser": "chrome",
+      "startup_ms": 282.5,
+      "page_ms": 282.5,
+      "script_ms": 9.4,
+      "dom_ms": 101.5,
+      "private_mib": 208.9,
+      "page_fcp_from_navigation_ms": 216
+    },
+    {
+      "pair": 2,
+      "browser": "luma",
+      "startup_ms": 441.4,
+      "page_ms": 386.4,
+      "script_ms": 9.1,
+      "dom_ms": 82.9,
+      "private_mib": 208.9,
+      "page_fcp_from_navigation_ms": 84,
+      "phases_ms": {
+        "engine_ready": 8.6097,
+        "engine_start": 1.7399,
+        "frame_ready": 8.600800000000001,
+        "page_complete": 375.0291,
+        "page_controller": 316.4304,
+        "page_nav": 317.7872,
+        "profile_ready": 0.3403,
+        "shell_controller": 267.3689,
+        "shell_layout": 431.8316,
+        "shell_nav": 268.1074,
+        "shell_ready": 406.7948
+      }
+    },
+    {
+      "pair": 3,
+      "browser": "luma",
+      "startup_ms": 427.1,
+      "page_ms": 393.9,
+      "script_ms": 9.1,
+      "dom_ms": 85.4,
+      "private_mib": 210.7,
+      "page_fcp_from_navigation_ms": 64,
+      "phases_ms": {
+        "engine_ready": 8.3386,
+        "engine_start": 1.6663,
+        "frame_ready": 8.330300000000001,
+        "page_complete": 383.5398,
+        "page_controller": 301.7269,
+        "page_nav": 302.8962,
+        "profile_ready": 0.3359,
+        "shell_controller": 255.76700000000002,
+        "shell_layout": 416.63070000000005,
+        "shell_nav": 256.62239999999997,
+        "shell_ready": 390.29249999999996
+      }
+    },
+    {
+      "pair": 3,
+      "browser": "chrome",
+      "startup_ms": 270.2,
+      "page_ms": 270.2,
+      "script_ms": 9.4,
+      "dom_ms": 108.7,
+      "private_mib": 210.1,
+      "page_fcp_from_navigation_ms": 216
+    },
+    {
+      "pair": 4,
+      "browser": "chrome",
+      "startup_ms": 282.6,
+      "page_ms": 282.6,
+      "script_ms": 9.6,
+      "dom_ms": 101.6,
+      "private_mib": 209.6,
+      "page_fcp_from_navigation_ms": 108
+    },
+    {
+      "pair": 4,
+      "browser": "luma",
+      "startup_ms": 410.3,
+      "page_ms": 375.7,
+      "script_ms": 9,
+      "dom_ms": 83.3,
+      "private_mib": 210,
+      "page_fcp_from_navigation_ms": 68,
+      "phases_ms": {
+        "engine_ready": 8.400599999999999,
+        "engine_start": 1.6447,
+        "frame_ready": 8.391900000000001,
+        "page_complete": 371.2112,
+        "page_controller": 274.79409999999996,
+        "page_nav": 276.25169999999997,
+        "profile_ready": 0.321,
+        "shell_controller": 248.3279,
+        "shell_layout": 401.03470000000004,
+        "shell_nav": 249.1907,
+        "shell_ready": 374.0606
+      }
+    },
+    {
+      "pair": 5,
+      "browser": "luma",
+      "startup_ms": 405.5,
+      "page_ms": 373.4,
+      "script_ms": 9.1,
+      "dom_ms": 87.8,
+      "private_mib": 210.7,
+      "page_fcp_from_navigation_ms": 68,
+      "phases_ms": {
+        "engine_ready": 8.4384,
+        "engine_start": 1.6505999999999998,
+        "frame_ready": 8.430399999999999,
+        "page_complete": 363.62919999999997,
+        "page_controller": 300.3604,
+        "page_nav": 301.117,
+        "profile_ready": 0.3259,
+        "shell_controller": 243.52009999999999,
+        "shell_layout": 396.9103,
+        "shell_nav": 244.7757,
+        "shell_ready": 370.7395
+      }
+    },
+    {
+      "pair": 5,
+      "browser": "chrome",
+      "startup_ms": 288.1,
+      "page_ms": 288.1,
+      "script_ms": 9.2,
+      "dom_ms": 105.6,
+      "private_mib": 211.1,
+      "page_fcp_from_navigation_ms": 116
+    },
+    {
+      "pair": 6,
+      "browser": "chrome",
+      "startup_ms": 277.1,
+      "page_ms": 277.1,
+      "script_ms": 9.4,
+      "dom_ms": 98.7,
+      "private_mib": 214.8,
+      "page_fcp_from_navigation_ms": 100
+    },
+    {
+      "pair": 6,
+      "browser": "luma",
+      "startup_ms": 412.9,
+      "page_ms": 364.8,
+      "script_ms": 8.5,
+      "dom_ms": 87.6,
+      "private_mib": 208.8,
+      "page_fcp_from_navigation_ms": 76,
+      "phases_ms": {
+        "engine_ready": 8.2612,
+        "engine_start": 1.6906,
+        "frame_ready": 8.2525,
+        "page_complete": 352.48269999999997,
+        "page_controller": 293.5467,
+        "page_nav": 294.419,
+        "profile_ready": 0.3355,
+        "shell_controller": 247.4529,
+        "shell_layout": 402.2657,
+        "shell_nav": 247.8503,
+        "shell_ready": 376.9222
+      }
+    }
+  ],
+  "memory": {
+    "offsets_ms": [
+      500,
+      1000,
+      1500
+    ],
+    "rows_per_tab": 1500,
+    "warmup": [
+      {
+        "pair": 0,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.5,
+            1500.5
+          ],
+          "private_bytes": [
+            223711232,
+            230739968,
+            230739968
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.5
+          ],
+          "private_bytes": [
+            515280896,
+            544636928,
+            544690176
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            545816576,
+            570904576,
+            540479488
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 0,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.4,
+            1500.3
+          ],
+          "private_bytes": [
+            159879168,
+            165617664,
+            165335040
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.5,
+            1000.5,
+            1500.5
+          ],
+          "private_bytes": [
+            491061248,
+            492314624,
+            492314624
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            185729024,
+            185511936,
+            180023296
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    ],
+    "samples": [
+      {
+        "pair": 1,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.6,
+            1500.3
+          ],
+          "private_bytes": [
+            157364224,
+            158568448,
+            153071616
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.1,
+            1500.2
+          ],
+          "private_bytes": [
+            483942400,
+            484175872,
+            484179968
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.1,
+            1000.1,
+            1500.4
+          ],
+          "private_bytes": [
+            180228096,
+            179851264,
+            174358528
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 1,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.7,
+            1000.3,
+            1500.3
+          ],
+          "private_bytes": [
+            226697216,
+            230633472,
+            234541056
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.3,
+            1500.2
+          ],
+          "private_bytes": [
+            530599936,
+            551804928,
+            556363776
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.6,
+            1500.1
+          ],
+          "private_bytes": [
+            557375488,
+            575520768,
+            553336832
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 2,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            228638720,
+            234377216,
+            236109824
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.8,
+            1000.5,
+            1500.3
+          ],
+          "private_bytes": [
+            531447808,
+            556986368,
+            560635904
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.1,
+            1000.3,
+            1500.3
+          ],
+          "private_bytes": [
+            562974720,
+            574095360,
+            560205824
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 2,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.4,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            157577216,
+            161681408,
+            161439744
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.5,
+            1000.5,
+            1500.1
+          ],
+          "private_bytes": [
+            490373120,
+            490528768,
+            490586112
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.1,
+            1500.3
+          ],
+          "private_bytes": [
+            184893440,
+            184659968,
+            179171328
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 3,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.1,
+            1000.3,
+            1500.5
+          ],
+          "private_bytes": [
+            162156544,
+            166326272,
+            167038976
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.4,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            489836544,
+            489975808,
+            490020864
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.6,
+            1000.1,
+            1500.2
+          ],
+          "private_bytes": [
+            185024512,
+            184610816,
+            179126272
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 3,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.1,
+            1000.5,
+            1500.5
+          ],
+          "private_bytes": [
+            222433280,
+            231260160,
+            229924864
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.8,
+            1500.5
+          ],
+          "private_bytes": [
+            519516160,
+            549285888,
+            549388288
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.5,
+            1000.3,
+            1500.5
+          ],
+          "private_bytes": [
+            550567936,
+            555163648,
+            576073728
+          ],
+          "processes": [
+            18,
+            18,
+            20
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 4,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            221986816,
+            229519360,
+            229199872
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.4,
+            1500.2
+          ],
+          "private_bytes": [
+            519409664,
+            545849344,
+            549384192
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.7,
+            1000.5,
+            1500.1
+          ],
+          "private_bytes": [
+            550608896,
+            596332544,
+            546340864
+          ],
+          "processes": [
+            18,
+            21,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 4,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            158859264,
+            161832960,
+            162836480
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.2
+          ],
+          "private_bytes": [
+            489230336,
+            489410560,
+            489467904
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.1,
+            1000.1,
+            1500.2
+          ],
+          "private_bytes": [
+            181075968,
+            180658176,
+            175181824
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 5,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            156614656,
+            161304576,
+            161730560
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.4
+          ],
+          "private_bytes": [
+            487563264,
+            487763968,
+            487813120
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.7,
+            1000.3,
+            1500.2
+          ],
+          "private_bytes": [
+            185425920,
+            185016320,
+            179527680
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 5,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.1
+          ],
+          "private_bytes": [
+            224735232,
+            230649856,
+            232734720
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.4,
+            1500.1
+          ],
+          "private_bytes": [
+            519643136,
+            548843520,
+            548945920
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.6,
+            1500.5
+          ],
+          "private_bytes": [
+            550162432,
+            570621952,
+            544387072
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 6,
+        "browser": "chrome",
+        "one": {
+          "elapsed_ms": [
+            500.6,
+            1000.3,
+            1500.5
+          ],
+          "private_bytes": [
+            226496512,
+            235139072,
+            233873408
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.3,
+            1500.2
+          ],
+          "private_bytes": [
+            525529088,
+            555208704,
+            555315200
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.2,
+            1500.1
+          ],
+          "private_bytes": [
+            556478464,
+            573956096,
+            551452672
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      },
+      {
+        "pair": 6,
+        "browser": "luma",
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.2,
+            1500.1
+          ],
+          "private_bytes": [
+            160935936,
+            156336128,
+            156336128
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.6,
+            1000.1,
+            1500.2
+          ],
+          "private_bytes": [
+            481206272,
+            481689600,
+            481689600
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.1,
+            1000.7,
+            1500.3
+          ],
+          "private_bytes": [
+            182251520,
+            181833728,
+            176410624
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    ],
+    "failures": []
+  },
+  "earlier_memory_run": {
+    "machine": {
+      "revision": "21f8f7f7a36729bb209756966b1df2233c311a20",
+      "run": "52683226702",
+      "luma": "0.16.0",
+      "binary_sha256": "434FACC3D68D332EB7CB3C5307D827E1BE426B217BB1881F2CE7DDB79191654B",
+      "chrome": "159.0.8154.59",
+      "webview2": "158.0.4370.61",
+      "os": "Microsoft Windows Server 2025 Datacenter",
+      "build": "26100",
+      "cpu": "AMD EPYC 7763 64-Core Processor",
+      "logical_processors": 4,
+      "memory_mib": 16379
+    },
+    "samples": [
+      {
+        "pair": 1,
+        "browser": "luma",
+        "startup_ms": 1220.6,
+        "page_ms": 1220.3,
+        "script_ms": 10.5,
+        "dom_ms": 108.9,
+        "private_mib": 210.8,
+        "page_fcp_from_navigation_ms": 776,
+        "phases_ms": {
+          "engine_ready": 10.6988,
+          "engine_start": 2.2669,
+          "frame_ready": 10.684000000000001,
+          "page_complete": 1205.7503000000002,
+          "page_controller": 427.9356,
+          "page_nav": 429.0288,
+          "profile_ready": 0.6492,
+          "shell_controller": 366.64029999999997,
+          "shell_layout": 565.9581999999999,
+          "shell_nav": 367.6358,
+          "shell_ready": 533.4119000000001
+        }
+      },
+      {
+        "pair": 1,
+        "browser": "chrome",
+        "startup_ms": 1300,
+        "page_ms": 1300,
+        "script_ms": 9.9,
+        "dom_ms": 94,
+        "private_mib": 278.1,
+        "page_fcp_from_navigation_ms": 1032
+      },
+      {
+        "pair": 2,
+        "browser": "chrome",
+        "startup_ms": 1297.8,
+        "page_ms": 1297.8,
+        "script_ms": 12.1,
+        "dom_ms": 112.7,
+        "private_mib": 273.8,
+        "page_fcp_from_navigation_ms": 1044
+      },
+      {
+        "pair": 2,
+        "browser": "luma",
+        "startup_ms": 1298.8,
+        "page_ms": 1298.5,
+        "script_ms": 9.6,
+        "dom_ms": 100.6,
+        "private_mib": 206.2,
+        "page_fcp_from_navigation_ms": 956,
+        "phases_ms": {
+          "engine_ready": 10.391499999999999,
+          "engine_start": 2.2094,
+          "frame_ready": 10.3815,
+          "page_complete": 1284.5508,
+          "page_controller": 329.4853,
+          "page_nav": 330.4097,
+          "profile_ready": 0.6072,
+          "shell_controller": 297.4444,
+          "shell_layout": 498.7744,
+          "shell_nav": 298.4914,
+          "shell_ready": 455.24330000000003
+        }
+      },
+      {
+        "pair": 3,
+        "browser": "luma",
+        "startup_ms": 1492.4,
+        "page_ms": 1492.2,
+        "script_ms": 10.6,
+        "dom_ms": 96.3,
+        "private_mib": 211.8,
+        "page_fcp_from_navigation_ms": 1220,
+        "phases_ms": {
+          "engine_ready": 10.497,
+          "engine_start": 2.2418,
+          "frame_ready": 10.486799999999999,
+          "page_complete": 1478.2649000000001,
+          "page_controller": 337.9651,
+          "page_nav": 338.73350000000005,
+          "profile_ready": 0.6292,
+          "shell_controller": 297.9631,
+          "shell_layout": 640.3838,
+          "shell_nav": 299.9173,
+          "shell_ready": 603.4952999999999
+        }
+      },
+      {
+        "pair": 3,
+        "browser": "chrome",
+        "startup_ms": 888.7,
+        "page_ms": 888.7,
+        "script_ms": 10.2,
+        "dom_ms": 100,
+        "private_mib": 271,
+        "page_fcp_from_navigation_ms": 640
+      },
+      {
+        "pair": 4,
+        "browser": "chrome",
+        "startup_ms": 1255.6,
+        "page_ms": 1255.6,
+        "script_ms": 12.2,
+        "dom_ms": 114.4,
+        "private_mib": 272.9,
+        "page_fcp_from_navigation_ms": 1004
+      },
+      {
+        "pair": 4,
+        "browser": "luma",
+        "startup_ms": 1338.9,
+        "page_ms": 1338.6,
+        "script_ms": 10.4,
+        "dom_ms": 106.6,
+        "private_mib": 206.6,
+        "page_fcp_from_navigation_ms": 972,
+        "phases_ms": {
+          "engine_ready": 10.5893,
+          "engine_start": 2.2260999999999997,
+          "frame_ready": 10.579099999999999,
+          "page_complete": 1324.1741,
+          "page_controller": 352.2095,
+          "page_nav": 353.1154,
+          "profile_ready": 0.6177,
+          "shell_controller": 312.7084,
+          "shell_layout": 616.0841,
+          "shell_nav": 314.66909999999996,
+          "shell_ready": 581.8279
+        }
+      },
+      {
+        "pair": 5,
+        "browser": "luma",
+        "startup_ms": 1331.7,
+        "page_ms": 1331.5,
+        "script_ms": 10.9,
+        "dom_ms": 106.8,
+        "private_mib": 211.4,
+        "page_fcp_from_navigation_ms": 1128,
+        "phases_ms": {
+          "engine_ready": 10.605599999999999,
+          "engine_start": 2.1972,
+          "frame_ready": 10.5958,
+          "page_complete": 1317.2192,
+          "page_controller": 319.2942,
+          "page_nav": 319.95869999999996,
+          "profile_ready": 0.6154,
+          "shell_controller": 287.63660000000004,
+          "shell_layout": 634.1703,
+          "shell_nav": 288.3173,
+          "shell_ready": 592.6913999999999
+        }
+      },
+      {
+        "pair": 5,
+        "browser": "chrome",
+        "startup_ms": 1255,
+        "page_ms": 1255,
+        "script_ms": 10.1,
+        "dom_ms": 95.4,
+        "private_mib": 273.7,
+        "page_fcp_from_navigation_ms": 1016
+      },
+      {
+        "pair": 6,
+        "browser": "chrome",
+        "startup_ms": 980.2,
+        "page_ms": 980.2,
+        "script_ms": 10.5,
+        "dom_ms": 134.2,
+        "private_mib": 271.6,
+        "page_fcp_from_navigation_ms": 756
+      },
+      {
+        "pair": 6,
+        "browser": "luma",
+        "startup_ms": 1338.2,
+        "page_ms": 1338,
+        "script_ms": 10.6,
+        "dom_ms": 95.8,
+        "private_mib": 209.7,
+        "page_fcp_from_navigation_ms": 1132,
+        "phases_ms": {
+          "engine_ready": 10.4542,
+          "engine_start": 2.1389,
+          "frame_ready": 10.4446,
+          "page_complete": 1325.1864,
+          "page_controller": 314.9327,
+          "page_nav": 315.88009999999997,
+          "profile_ready": 0.5654,
+          "shell_controller": 281.7346,
+          "shell_layout": 866.9449999999999,
+          "shell_nav": 282.6468,
+          "shell_ready": 830.2216
+        }
+      },
+      {
+        "pair": 7,
+        "browser": "luma",
+        "startup_ms": 1332.7,
+        "page_ms": 1332.5,
+        "script_ms": 10.3,
+        "dom_ms": 95.9,
+        "private_mib": 208,
+        "page_fcp_from_navigation_ms": 1088,
+        "phases_ms": {
+          "engine_ready": 10.8364,
+          "engine_start": 2.2279999999999998,
+          "frame_ready": 10.8263,
+          "page_complete": 1318.0819,
+          "page_controller": 350.0894,
+          "page_nav": 351.4523,
+          "profile_ready": 0.5727,
+          "shell_controller": 322.993,
+          "shell_layout": 767.2046,
+          "shell_nav": 324.01419999999996,
+          "shell_ready": 729.2066000000001
+        }
+      },
+      {
+        "pair": 7,
+        "browser": "chrome",
+        "startup_ms": 1200.3,
+        "page_ms": 1200.3,
+        "script_ms": 11.2,
+        "dom_ms": 135.9,
+        "private_mib": 274.7,
+        "page_fcp_from_navigation_ms": 956
+      },
+      {
+        "pair": 8,
+        "browser": "chrome",
+        "startup_ms": 1320.6,
+        "page_ms": 1320.6,
+        "script_ms": 9.8,
+        "dom_ms": 97.2,
+        "private_mib": 272.3,
+        "page_fcp_from_navigation_ms": 1052
+      },
+      {
+        "pair": 8,
+        "browser": "luma",
+        "startup_ms": 1348.6,
+        "page_ms": 1348.4,
+        "script_ms": 10.5,
+        "dom_ms": 103.2,
+        "private_mib": 206.4,
+        "page_fcp_from_navigation_ms": 1124,
+        "phases_ms": {
+          "engine_ready": 10.4116,
+          "engine_start": 2.1427,
+          "frame_ready": 10.4011,
+          "page_complete": 1333.8143,
+          "page_controller": 339.0018,
+          "page_nav": 339.9543,
+          "profile_ready": 0.5680000000000001,
+          "shell_controller": 295.5911,
+          "shell_layout": 535.2674,
+          "shell_nav": 304.3972,
+          "shell_ready": 502.2008
+        }
+      },
+      {
+        "pair": 9,
+        "browser": "luma",
+        "startup_ms": 1363.9,
+        "page_ms": 1363.6,
+        "script_ms": 10.9,
+        "dom_ms": 103.9,
+        "private_mib": 211.3,
+        "page_fcp_from_navigation_ms": 1000,
+        "phases_ms": {
+          "engine_ready": 10.4336,
+          "engine_start": 2.1795999999999998,
+          "frame_ready": 10.4235,
+          "page_complete": 1350.7316999999998,
+          "page_controller": 349.8682,
+          "page_nav": 351.8674,
+          "profile_ready": 0.5868,
+          "shell_controller": 307.45860000000005,
+          "shell_layout": 538.194,
+          "shell_nav": 308.4266,
+          "shell_ready": 502.61389999999994
+        }
+      },
+      {
+        "pair": 9,
+        "browser": "chrome",
+        "startup_ms": 1371.4,
+        "page_ms": 1371.4,
+        "script_ms": 9.9,
+        "dom_ms": 102.2,
+        "private_mib": 274.4,
+        "page_fcp_from_navigation_ms": 1120
+      },
+      {
+        "pair": 10,
+        "browser": "chrome",
+        "startup_ms": 1347.7,
+        "page_ms": 1347.7,
+        "script_ms": 9.7,
+        "dom_ms": 97.6,
+        "private_mib": 271.7,
+        "page_fcp_from_navigation_ms": 1096
+      },
+      {
+        "pair": 10,
+        "browser": "luma",
+        "startup_ms": 1301.3,
+        "page_ms": 1301.1,
+        "script_ms": 10.5,
+        "dom_ms": 97.1,
+        "private_mib": 208,
+        "page_fcp_from_navigation_ms": 1076,
+        "phases_ms": {
+          "engine_ready": 10.3141,
+          "engine_start": 2.1456,
+          "frame_ready": 10.3041,
+          "page_complete": 1287.3363,
+          "page_controller": 331.07579999999996,
+          "page_nav": 331.4548,
+          "profile_ready": 0.5741999999999999,
+          "shell_controller": 288.1583,
+          "shell_layout": 539.1426,
+          "shell_nav": 289.43219999999997,
+          "shell_ready": 498.9406
+        }
+      },
+      {
+        "pair": 11,
+        "browser": "luma",
+        "startup_ms": 1747.6,
+        "page_ms": 1747.4,
+        "script_ms": 11.7,
+        "dom_ms": 184.4,
+        "private_mib": 213.9,
+        "page_fcp_from_navigation_ms": 1576,
+        "phases_ms": {
+          "engine_ready": 11.0476,
+          "engine_start": 2.2862,
+          "frame_ready": 11.0332,
+          "page_complete": 1731.5716,
+          "page_controller": 324.13710000000003,
+          "page_nav": 325.5445,
+          "profile_ready": 0.6298,
+          "shell_controller": 294.9581,
+          "shell_layout": 508.53780000000006,
+          "shell_nav": 296.88779999999997,
+          "shell_ready": 468.1506
+        }
+      },
+      {
+        "pair": 11,
+        "browser": "chrome",
+        "startup_ms": 1980.9,
+        "page_ms": 1980.9,
+        "script_ms": 11,
+        "dom_ms": 108.3,
+        "private_mib": 275.3,
+        "page_fcp_from_navigation_ms": 1680
+      },
+      {
+        "pair": 12,
+        "browser": "chrome",
+        "startup_ms": 1076.6,
+        "page_ms": 1076.6,
+        "script_ms": 10.8,
+        "dom_ms": 127.8,
+        "private_mib": 273.4,
+        "page_fcp_from_navigation_ms": 816
+      },
+      {
+        "pair": 12,
+        "browser": "luma",
+        "startup_ms": 1308.9,
+        "page_ms": 1308.7,
+        "script_ms": 12.7,
+        "dom_ms": 101.6,
+        "private_mib": 211.2,
+        "page_fcp_from_navigation_ms": 872,
+        "phases_ms": {
+          "engine_ready": 12.6188,
+          "engine_start": 2.4752,
+          "frame_ready": 12.6041,
+          "page_complete": 1293.8591,
+          "page_controller": 540.3407,
+          "page_nav": 542.6059,
+          "profile_ready": 0.6768,
+          "shell_controller": 435.1331,
+          "shell_layout": 776.7006,
+          "shell_nav": 436.907,
+          "shell_ready": 738.5032
+        }
+      }
+    ],
+    "navigation": {
+      "method": "Programmatic same-tab anchor click to load, font readiness and verified link layout. Includes passing the timestamp in window.name. Excludes startup, layout reporting and settling. Hidden Luma and headless Chrome do not measure visible presentation. Each process has a fresh profile. The eight navigations share that profile and are correlated. Summaries use one median per process.",
+      "settle_ms": 220,
+      "marker_grace_ms": 2000,
+      "warmup": [
+        {
+          "pair": 0,
+          "browser": "chrome",
+          "navigation_ms": [
+            21.3,
+            18.7,
+            19.4,
+            18.7,
+            19.9,
+            19.7,
+            18.9,
+            19.8
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.549999999999997
+        },
+        {
+          "pair": 0,
+          "browser": "luma",
+          "navigation_ms": [
+            14.8,
+            14.3,
+            15.6,
+            14.5,
+            17.1,
+            16.2,
+            14.4,
+            16.7
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.2
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "browser": "luma",
+          "navigation_ms": [
+            16.5,
+            15.6,
+            15.8,
+            14.9,
+            17.4,
+            16,
+            15.4,
+            15
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.7
+        },
+        {
+          "pair": 1,
+          "browser": "chrome",
+          "navigation_ms": [
+            19.4,
+            19.7,
+            18.7,
+            18.3,
+            19.4,
+            19.1,
+            19.7,
+            18.9
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.25
+        },
+        {
+          "pair": 2,
+          "browser": "chrome",
+          "navigation_ms": [
+            20,
+            20,
+            18.9,
+            19,
+            19,
+            20.8,
+            19.2,
+            19.3
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.25
+        },
+        {
+          "pair": 2,
+          "browser": "luma",
+          "navigation_ms": [
+            16.3,
+            14.8,
+            16.4,
+            14.4,
+            15.6,
+            14.6,
+            15.4,
+            15.4
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.4
+        },
+        {
+          "pair": 3,
+          "browser": "luma",
+          "navigation_ms": [
+            15.7,
+            14.9,
+            15.5,
+            15.2,
+            15.7,
+            14.7,
+            15.8,
+            16.1
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.6
+        },
+        {
+          "pair": 3,
+          "browser": "chrome",
+          "navigation_ms": [
+            21.5,
+            18.5,
+            18.1,
+            19,
+            18.9,
+            18.7,
+            20,
+            19.1
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 18.95
+        },
+        {
+          "pair": 4,
+          "browser": "chrome",
+          "navigation_ms": [
+            25.3,
+            19.4,
+            22.1,
+            19.7,
+            19.3,
+            19,
+            20.5,
+            19.4
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.549999999999997
+        },
+        {
+          "pair": 4,
+          "browser": "luma",
+          "navigation_ms": [
+            16,
+            15.2,
+            21.6,
+            16,
+            16.7,
+            15.7,
+            16.1,
+            14.4
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 16
+        },
+        {
+          "pair": 5,
+          "browser": "luma",
+          "navigation_ms": [
+            15.5,
+            14.4,
+            15.7,
+            15.7,
+            16.2,
+            16,
+            16.5,
+            16.1
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.85
+        },
+        {
+          "pair": 5,
+          "browser": "chrome",
+          "navigation_ms": [
+            20.8,
+            18.4,
+            18.8,
+            18.8,
+            19.3,
+            18.9,
+            20.5,
+            19.4
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.1
+        },
+        {
+          "pair": 6,
+          "browser": "chrome",
+          "navigation_ms": [
+            20.1,
+            19.5,
+            19.5,
+            20.3,
+            18,
+            18.5,
+            18.8,
+            19.4
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "runner",
+          "median_ms": 19.45
+        },
+        {
+          "pair": 6,
+          "browser": "luma",
+          "navigation_ms": [
+            14.9,
+            16.2,
+            14.7,
+            15.4,
+            16.2,
+            16.1,
+            14.9,
+            15.7
+          ],
+          "extra_wait_ms": [
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "shutdown": "browser",
+          "median_ms": 15.55
+        }
+      ],
+      "failures": [],
+      "summary": {
+        "luma": {
+          "median_ms": 15.649999999999999,
+          "min_ms": 15.4,
+          "max_ms": 16
+        },
+        "chrome": {
+          "median_ms": 19.25,
+          "min_ms": 18.95,
+          "max_ms": 19.549999999999997
+        }
+      }
+    },
+    "relaunch": [
+      {
+        "pair": 1,
+        "browser": "luma",
+        "startup_ms": 793.3,
+        "page_ms": 744.3,
+        "script_ms": 10.9,
+        "dom_ms": 121.4,
+        "private_mib": 209.5,
+        "page_fcp_from_navigation_ms": 84,
+        "phases_ms": {
+          "engine_ready": 13.1166,
+          "engine_start": 2.5306,
+          "frame_ready": 13.1018,
+          "page_complete": 727.7998,
+          "page_controller": 622.8066,
+          "page_nav": 623.8456,
+          "profile_ready": 0.5978,
+          "shell_controller": 509.1669,
+          "shell_layout": 779.5335,
+          "shell_nav": 510.19899999999996,
+          "shell_ready": 739.2207
+        }
+      },
+      {
+        "pair": 1,
+        "browser": "chrome",
+        "startup_ms": 394.5,
+        "page_ms": 394.5,
+        "script_ms": 11.5,
+        "dom_ms": 168.2,
+        "private_mib": 208.5,
+        "page_fcp_from_navigation_ms": 152
+      },
+      {
+        "pair": 2,
+        "browser": "chrome",
+        "startup_ms": 400.4,
+        "page_ms": 400.4,
+        "script_ms": 11.1,
+        "dom_ms": 164.4,
+        "private_mib": 211.1,
+        "page_fcp_from_navigation_ms": 164
+      },
+      {
+        "pair": 2,
+        "browser": "luma",
+        "startup_ms": 576,
+        "page_ms": 520.2,
+        "script_ms": 10.6,
+        "dom_ms": 95.8,
+        "private_mib": 208.5,
+        "page_fcp_from_navigation_ms": 84,
+        "phases_ms": {
+          "engine_ready": 11.5093,
+          "engine_start": 2.0545,
+          "frame_ready": 11.4991,
+          "page_complete": 506.51520000000005,
+          "page_controller": 366.2067,
+          "page_nav": 367.2669,
+          "profile_ready": 0.421,
+          "shell_controller": 334.7675,
+          "shell_layout": 563.1098,
+          "shell_nav": 336.73429999999996,
+          "shell_ready": 518.702
+        }
+      },
+      {
+        "pair": 3,
+        "browser": "luma",
+        "startup_ms": 568.4,
+        "page_ms": 498.7,
+        "script_ms": 11.5,
+        "dom_ms": 99.4,
+        "private_mib": 207.3,
+        "page_fcp_from_navigation_ms": 112,
+        "phases_ms": {
+          "engine_ready": 10.423,
+          "engine_start": 2.019,
+          "frame_ready": 10.412899999999999,
+          "page_complete": 485.5574,
+          "page_controller": 402.54859999999996,
+          "page_nav": 403.065,
+          "profile_ready": 0.42450000000000004,
+          "shell_controller": 334.58,
+          "shell_layout": 556.7015,
+          "shell_nav": 335.0419,
+          "shell_ready": 522.6193
+        }
+      },
+      {
+        "pair": 3,
+        "browser": "chrome",
+        "startup_ms": 382.2,
+        "page_ms": 382.2,
+        "script_ms": 11,
+        "dom_ms": 138.9,
+        "private_mib": 208.8,
+        "page_fcp_from_navigation_ms": 180
+      },
+      {
+        "pair": 4,
+        "browser": "chrome",
+        "startup_ms": 386.3,
+        "page_ms": 386.3,
+        "script_ms": 11.6,
+        "dom_ms": 134.7,
+        "private_mib": 209.4,
+        "page_fcp_from_navigation_ms": 176
+      },
+      {
+        "pair": 4,
+        "browser": "luma",
+        "startup_ms": 510.3,
+        "page_ms": 485.1,
+        "script_ms": 11,
+        "dom_ms": 94,
+        "private_mib": 212.1,
+        "page_fcp_from_navigation_ms": 112,
+        "phases_ms": {
+          "engine_ready": 10.285300000000001,
+          "engine_start": 1.9873,
+          "frame_ready": 10.2749,
+          "page_complete": 471.88079999999997,
+          "page_controller": 329.32280000000003,
+          "page_nav": 329.95439999999996,
+          "profile_ready": 0.41619999999999996,
+          "shell_controller": 286.5023,
+          "shell_layout": 499.1787,
+          "shell_nav": 287.32239999999996,
+          "shell_ready": 455.3399
+        }
+      },
+      {
+        "pair": 5,
+        "browser": "luma",
+        "startup_ms": 526.9,
+        "page_ms": 485.4,
+        "script_ms": 10.3,
+        "dom_ms": 93.8,
+        "private_mib": 208.3,
+        "page_fcp_from_navigation_ms": 84,
+        "phases_ms": {
+          "engine_ready": 10.426599999999999,
+          "engine_start": 2.0132000000000003,
+          "frame_ready": 10.4163,
+          "page_complete": 471.5808,
+          "page_controller": 367.029,
+          "page_nav": 368.2436,
+          "profile_ready": 0.4295,
+          "shell_controller": 297.43789999999996,
+          "shell_layout": 516.2567,
+          "shell_nav": 298.18420000000003,
+          "shell_ready": 482.1609
+        }
+      },
+      {
+        "pair": 5,
+        "browser": "chrome",
+        "startup_ms": 380.7,
+        "page_ms": 380.7,
+        "script_ms": 11.5,
+        "dom_ms": 134.3,
+        "private_mib": 212.4,
+        "page_fcp_from_navigation_ms": 164
+      },
+      {
+        "pair": 6,
+        "browser": "chrome",
+        "startup_ms": 367.3,
+        "page_ms": 367.3,
+        "script_ms": 12.6,
+        "dom_ms": 147.9,
+        "private_mib": 213.9,
+        "page_fcp_from_navigation_ms": 144
+      },
+      {
+        "pair": 6,
+        "browser": "luma",
+        "startup_ms": 532,
+        "page_ms": 489.5,
+        "script_ms": 10.3,
+        "dom_ms": 92.2,
+        "private_mib": 213.7,
+        "page_fcp_from_navigation_ms": 88,
+        "phases_ms": {
+          "engine_ready": 10.3879,
+          "engine_start": 2.0209,
+          "frame_ready": 10.3775,
+          "page_complete": 475.4801,
+          "page_controller": 355.40319999999997,
+          "page_nav": 355.971,
+          "profile_ready": 0.4774,
+          "shell_controller": 306.5523,
+          "shell_layout": 519.4253,
+          "shell_nav": 306.93379999999996,
+          "shell_ready": 486.0557
+        }
+      }
+    ],
+    "memory": {
+      "offsets_ms": [
+        500,
+        1000,
+        1500
+      ],
+      "rows_per_tab": 1500,
+      "warmup": [
+        {
+          "pair": 0,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.5,
+              1000.4,
+              1500.5
+            ],
+            "private_bytes": [
+              221548544,
+              229797888,
+              229797888
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.2,
+              1000.1,
+              1500.5
+            ],
+            "private_bytes": [
+              526528512,
+              547393536,
+              547397632
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.4,
+              1000.4,
+              1500.4
+            ],
+            "private_bytes": [
+              548655104,
+              566829056,
+              543113216
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 0,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.5,
+              1000.1,
+              1500.3
+            ],
+            "private_bytes": [
+              164077568,
+              164077568,
+              165990400
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.1,
+              1000.2,
+              1500.2
+            ],
+            "private_bytes": [
+              485875712,
+              486264832,
+              486313984
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.3,
+              1000.2,
+              1500.1
+            ],
+            "private_bytes": [
+              182538240,
+              182112256,
+              176631808
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        }
+      ],
+      "samples": [
+        {
+          "pair": 1,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.5,
+              1000.2,
+              1500.4
+            ],
+            "private_bytes": [
+              157040640,
+              156975104,
+              161091584
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.2,
+              1000.5,
+              1500.4
+            ],
+            "private_bytes": [
+              487919616,
+              488148992,
+              488206336
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.4,
+              1000.1,
+              1500.4
+            ],
+            "private_bytes": [
+              182374400,
+              181997568,
+              176513024
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 1,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.3,
+              1000.1,
+              1500.1
+            ],
+            "private_bytes": [
+              228782080,
+              235646976,
+              236716032
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.1,
+              1000.4,
+              1500.1
+            ],
+            "private_bytes": [
+              534835200,
+              556060672,
+              556109824
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.6,
+              1000.4,
+              1500.5
+            ],
+            "private_bytes": [
+              557465600,
+              577253376,
+              552062976
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 2,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.4,
+              1000.3,
+              1500.5
+            ],
+            "private_bytes": [
+              224550912,
+              224702464,
+              232521728
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.2,
+              1000.5,
+              1500.1
+            ],
+            "private_bytes": [
+              525529088,
+              546549760,
+              546562048
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.3,
+              1000.3,
+              1500.5
+            ],
+            "private_bytes": [
+              547794944,
+              568307712,
+              543682560
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 2,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.4,
+              1000.6,
+              1500.4
+            ],
+            "private_bytes": [
+              159596544,
+              160088064,
+              164126720
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.4,
+              1500.1
+            ],
+            "private_bytes": [
+              490434560,
+              490725376,
+              490778624
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.3,
+              1000.3,
+              1500.4
+            ],
+            "private_bytes": [
+              183529472,
+              183115776,
+              177627136
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 3,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.5,
+              1000.4,
+              1500.5
+            ],
+            "private_bytes": [
+              158412800,
+              161619968,
+              160677888
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.4,
+              1500.1
+            ],
+            "private_bytes": [
+              484515840,
+              484777984,
+              484835328
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.3,
+              1000.3,
+              1500.4
+            ],
+            "private_bytes": [
+              184487936,
+              184070144,
+              178581504
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 3,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.2,
+              1002.8,
+              1500.2
+            ],
+            "private_bytes": [
+              230141952,
+              238641152,
+              237535232
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.3,
+              1500.5
+            ],
+            "private_bytes": [
+              536920064,
+              557928448,
+              558362624
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.8,
+              1000.3,
+              1500.3
+            ],
+            "private_bytes": [
+              559513600,
+              572121088,
+              554065920
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 4,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.2,
+              1000.1,
+              1500.4
+            ],
+            "private_bytes": [
+              229044224,
+              236294144,
+              236294144
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.4,
+              1500.2
+            ],
+            "private_bytes": [
+              534134784,
+              555331584,
+              555335680
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.5,
+              1000.4,
+              1500.3
+            ],
+            "private_bytes": [
+              556683264,
+              569491456,
+              551510016
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 4,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.1,
+              1000.4,
+              1500.1
+            ],
+            "private_bytes": [
+              156700672,
+              157945856,
+              162004992
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.2,
+              1000.2,
+              1500.4
+            ],
+            "private_bytes": [
+              489439232,
+              489701376,
+              489762816
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.2,
+              1000.1,
+              1500.2
+            ],
+            "private_bytes": [
+              181600256,
+              181190656,
+              175706112
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 5,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.5,
+              1000.3,
+              1500.2
+            ],
+            "private_bytes": [
+              161419264,
+              161640448,
+              165695488
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.5,
+              1500.2
+            ],
+            "private_bytes": [
+              495407104,
+              495583232,
+              495644672
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.3,
+              1000.5,
+              1500.3
+            ],
+            "private_bytes": [
+              188469248,
+              188076032,
+              182587392
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 5,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.4,
+              1000.3,
+              1500.2
+            ],
+            "private_bytes": [
+              219848704,
+              225611776,
+              227889152
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.4,
+              1000.2,
+              1500.1
+            ],
+            "private_bytes": [
+              522829824,
+              544796672,
+              545185792
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.2,
+              1000.3,
+              1500.1
+            ],
+            "private_bytes": [
+              546459648,
+              566714368,
+              541392896
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 6,
+          "browser": "chrome",
+          "one": {
+            "elapsed_ms": [
+              500.4,
+              1000.4,
+              1500.4
+            ],
+            "private_bytes": [
+              226373632,
+              233824256,
+              233828352
+            ],
+            "processes": [
+              11,
+              11,
+              11
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.3,
+              1000.5,
+              1500.2
+            ],
+            "private_bytes": [
+              529190912,
+              551448576,
+              551456768
+            ],
+            "processes": [
+              18,
+              18,
+              18
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.5,
+              1000.3,
+              1500.3
+            ],
+            "private_bytes": [
+              552660992,
+              565362688,
+              550703104
+            ],
+            "processes": [
+              18,
+              20,
+              18
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        },
+        {
+          "pair": 6,
+          "browser": "luma",
+          "one": {
+            "elapsed_ms": [
+              500.4,
+              1000.5,
+              1500.2
+            ],
+            "private_bytes": [
+              158875648,
+              159133696,
+              163217408
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "eight": {
+            "elapsed_ms": [
+              500.2,
+              1000.2,
+              1500.1
+            ],
+            "private_bytes": [
+              486592512,
+              486805504,
+              486871040
+            ],
+            "processes": [
+              15,
+              15,
+              15
+            ]
+          },
+          "after": {
+            "elapsed_ms": [
+              500.1,
+              1000.1,
+              1500.7
+            ],
+            "private_bytes": [
+              182464512,
+              182050816,
+              176562176
+            ],
+            "processes": [
+              8,
+              8,
+              8
+            ]
+          },
+          "loads": [
+            0,
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            0
+          ],
+          "visible": {
+            "one": [
+              "visible"
+            ],
+            "eight": [
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "hidden",
+              "visible"
+            ],
+            "finish": [
+              "visible"
+            ]
+          },
+          "shutdown": "browser"
+        }
+      ],
+      "failures": []
+    }
+  }
+}
