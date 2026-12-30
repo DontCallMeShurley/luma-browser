@@ -133,6 +133,10 @@ async function checkReadingList(wait, url) {
   hide();
 }
 async function checkBookmarkEdits(wait, url) {
+  await wait("saved bookmark icon", () => {
+    const glyph = $("#star.saved svg");
+    return glyph && glyph.getBoundingClientRect().width > 0 && getComputedStyle(glyph).fill !== "none";
+  });
   await checkReadingList(wait, url);
   action("stars");
   $("#rows [data-action=editBookmark]").click();
@@ -323,6 +327,22 @@ async function checkTabGroups(wait) {
     tablist.children[index].dataset.tab === String(id)) && state.active === c &&
     markedTabs.size === 2 && markedTabs.has(a) && markedTabs.has(b) && state.tabs[0].pinned;
   mark(b, a);
+  choose(b, "tabGroup", []);
+  $("#tabGroupName").value = "Test & notes";
+  $("#tabGroupName").dispatchEvent(new Event("input"));
+  $('input[name="tabGroupColor"][value="teal"]').click();
+  $("#saveTabGroup").click();
+  const grouped = () => {
+    const group = tabNodes.get(a).dataset.group;
+    return group && tabNodes.get(b).dataset.group === group && !tabNodes.get(c).dataset.group &&
+      [a, b].every(id => tabNodes.get(id).dataset.groupColor === "teal" &&
+        tabNodes.get(id).getAttribute("aria-label").includes("Test & notes"));
+  };
+  await wait("assign a color and name to marked tabs", () => !panel && grouped());
+  clearMarks();
+  choose(a, "tabGroup", []);
+  $("#markGroup").click();
+  await wait("select a named group without switching pages", () => !panel && ordered([keep, a, b, c]));
   choose(b, "moveMarkedRight", ["moveMarkedLeft"]);
   await wait("move two marked tabs right without changing selection", () => ordered([keep, c, a, b]));
   choose(a, "moveMarkedLeft", ["moveMarkedRight"]);
@@ -335,13 +355,15 @@ async function checkTabGroups(wait) {
   drag(a, c);
   await wait("drop marked tabs together", () => ordered([keep, c, a, b]));
   drag(b, c);
-  await wait("reverse marked drag", () => ordered([keep, a, b, c]));
+  await wait("reverse marked drag", () => grouped() && ordered([keep, a, b, c]));
   clearMarks();
   const order = [keep, a, c, b];
   mark(c, a);
   choose(c, "pinMarked", []);
   await wait("pin marked tabs in strip order", () => !markedTabs.size && state.active === c &&
     state.tabs.every((t, i) => t.id === order[i] && t.pinned === (i < 3)));
+  if (tabNodes.get(a).dataset.group || !tabNodes.get(b).dataset.group)
+    throw Error("Pinning should remove only the pinned tab from its group");
   mark(a, c);
   choose(a, "unpinMarked", []);
   await wait("unpin without selecting or reordering", () => !markedTabs.size && state.active === c &&

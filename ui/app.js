@@ -106,6 +106,7 @@ const ico = {
   sleep: "M20.5 14A9 9 0 0 1 10 3.5 9 9 0 1 0 20.5 14Z",
   history: "M4 10a8.4 8.4 0 1 1 1 7M3 4v6h6m3-3v5l3 2",
   tabs: "M3 4h18v16H3zM3 9h18m-9-5v5",
+  group: "M3 4h13v12H3zM8 20h13V9",
   globe: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3a15 15 0 0 0 0 18 15 15 0 0 0 0-18Z",
   settings:
     "M10 2h4l.7 2.3 2 .9 2.1-1.1 2.4 3.5-1.6 1.9.4 2.4 2 1-1.2 4.2-2.4-.2-1.6 1.8.2 2.2-4 1.1-1.2-2-2.4-.4-1.8 1.6-3.5-2.5 1-2.2-.9-2L2 14v-4l2.3-.7.9-2-1-2L7.6 3l1.8 1.5ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z",
@@ -517,15 +518,34 @@ function renderHome() {
         : "");
   }
 }
+// Native edits replace the entire bookmarks array. Cache by identity so a
+// same-sized replacement cannot reuse the previous membership or retain it.
+const bookmarkLookups = new WeakMap();
+function hasBookmark(url) {
+  const stars = db.stars;
+  if (stars.length < 128) return stars.some(link => link.url === url);
+  const cached = bookmarkLookups.get(stars);
+  if (!cached) {
+    // A single page may update its title and toolbar several times at launch.
+    // Wait for another address before paying for the full index.
+    const saved = stars.some(link => link.url === url);
+    bookmarkLookups.set(stars, {url, saved, index:null});
+    return saved;
+  }
+  if (cached.url === url) return cached.saved;
+  if (!cached.index) {
+    cached.index = new Set();
+    for (const link of stars) cached.index.add(link.url);
+  }
+  return cached.index.has(url);
+}
 function updateStar() {
   const url = current().url;
-  const saved = !state.home && db.stars.some((l) => l.url === url),
+  const saved = !state.home && hasBookmark(url),
     star = $("#star");
   star.classList.toggle("saved", saved);
-  star.title = (saved ? tr("Remove bookmark") : tr("Bookmark this tab")) + " (Ctrl+D)";
-  if (isMac) star.title = star.title.replace("Ctrl+D", "⌘D");
-  star.setAttribute("aria-label", star.title);
-  star.hidden = state.home;
+  toolbarLabel(star, (saved ? tr("Remove bookmark") : tr("Bookmark this tab")) + (isMac ? " (⌘D)" : " (Ctrl+D)"));
+  if (star.hidden !== state.home) star.hidden = state.home;
 }
 // Keep a stable element for each rendered tab. A background title or icon
 // update should leave the other tabs, their images and keyboard focus alone.
@@ -575,6 +595,47 @@ function reconcileMarks() {
   for (const id of markedTabs) if (!live.has(id)) markedTabs.delete(id);
   if (markedTabs.size !== before) drawMarks();
 }
+// Window-local only. Neither the native tab rows nor their order change.
+const tabGroups = new Map(), groupedTabs = new Map();
+let nextGroupId = 1;
+function labelTab(node, tab) {
+  const group = groupedTabs.size && groupedTabs.get(tab.id);
+  node.title = tab.title + (tab.pinned ? tr(" · Pinned") : "") +
+    (tab.sleeping ? tr(" · Loads when selected") : "") +
+    (group ? tr(" · Group: {name}", {name:group.name}) : "");
+  node.setAttribute("aria-label", node.title + (node.marked ? tr(" · Marked") : ""));
+  if (group) {
+    node.dataset.group = group.id;
+    node.dataset.groupColor = group.color;
+  }
+}
+function assignTabGroup(id, group) {
+  const old = groupedTabs.get(id);
+  if (old && old !== group) {
+    old.members.delete(id);
+    if (!old.members.size) tabGroups.delete(old.id);
+    groupedTabs.delete(id);
+  }
+  if (group && old !== group) {
+    group.members.add(id);
+    groupedTabs.set(id, group);
+  }
+  const node = tabNodes.get(id);
+  if (node) {
+    if (!group) {
+      delete node.dataset.group;
+      delete node.dataset.groupColor;
+    }
+    if (node.summary) labelTab(node, node.summary);
+  }
+}
+function reconcileGroups() {
+  const positions = tabPositions || new Map(state.tabs.map((tab, i) => [tab.id, i]));
+  for (const id of groupedTabs.keys()) {
+    const tab = state.tabs[positions.get(id)];
+    if (!tab || tab.pinned) assignTabGroup(id, null);
+  }
+}
 let strip = null;
 
 function updateTabTotal(node) {
@@ -598,10 +659,8 @@ function updateTab(tab, index) {
       old.sleeping !== tab.sleeping || old.busy !== tab.busy || old.mute !== tab.mute ||
       old.icon !== tab.icon || old.url !== tab.url) {
     node.summary = { ...tab };
-    node.title = tab.title + (tab.pinned ? tr(" · Pinned") : "") +
-      (tab.sleeping ? tr(" · Loads when selected") : "");
     node.marked = false;
-    node.setAttribute("aria-label", node.title);
+    labelTab(node, tab);
     node.className = "tab" + (tab.sleeping ? " sleeping" : "") + (tab.pinned ? " pinned" : "");
     const close = tab.pinned ? "" :
       `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
@@ -682,7 +741,7 @@ function renderStrip(reveal = -1) {
     next = node.nextElementSibling;
   }
 }
-function refreshTabs(selection, change, first) {
+function refreshTabs(selection, change) {
   if (dragging) return;
   const { tabs, active } = state;
   const count = tabs.length, windowed = count > 128;
@@ -702,8 +761,7 @@ function refreshTabs(selection, change, first) {
     tablist.insertBefore(source, move.from < move.to ? target.nextElementSibling : target);
     for (let i = Math.min(move.from, move.to); i <= Math.max(move.from, move.to); i++) updateTab(tabs[i], i);
     if (source.contains(focus)) focus.focus({preventScroll:true});
-    if (moved) tabSize();
-    return;
+    return moved;
   }
   // A warm switch preserves every row and its position on a short strip.
   // Long strips also move the window of rendered tabs when selection changes.
@@ -716,9 +774,8 @@ function refreshTabs(selection, change, first) {
       updateTab(tabs[previous], previous);
       const next = updateTab(tabs[selected], selected);
       if (focused) next.focus({ preventScroll: true });
-      tabSize();
     }
-    return;
+    return switched;
   }
   const edit = (change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
     !windowed && !strip?.windowed && strip?.tabs === tabs;
@@ -749,38 +806,43 @@ function refreshTabs(selection, change, first) {
   if (!edit) renderStrip(moved ? selected : -1);
   if (change && !switched && focus?.isConnected && tablist.contains(focus)) focus.focus({preventScroll:true});
   else if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
-  if (resize && !windowed && !first) tabSize();
+  return resize && !windowed;
 }
 function toolbarIcon(button, name) {
   if (button.currentIcon === name) return;
   button.currentIcon = name;
   button.innerHTML = name === "google" ? img("g") : icon(name);
 }
+function toolbarLabel(button, title) {
+  if (button.title !== title) button.title = title;
+  if (button.getAttribute("aria-label") !== title) button.setAttribute("aria-label", title);
+}
 function refresh(selection = false, change = null, toolbar = true) {
-  // Batch the initial strip and toolbar writes before reading the strip width.
-  // A windowed strip already measured its viewport to choose which tabs to draw.
-  const first = !strip;
-  if (change?.kind !== "tabUpdated") refreshTabs(selection, change, first);
+  // Apply the strip and toolbar writes together before measuring a short strip.
+  // Windowed strips measure their viewport when choosing which tabs to draw.
+  let measure = false;
+  if (change?.kind !== "tabUpdated") measure = refreshTabs(selection, change);
   else if (!dragging && tabNodes.has(change.tab.id)) updateTab(change.tab, change.index);
   if (toolbar) refreshToolbar();
-  if (first && strip && !strip.windowed) tabSize();
+  if (measure) tabSize();
   if (panel === "tabs" && !selection) refreshTabSearch();
   if (toolbar && panel === "readingList") $("#readingList").updateAdd();
   if (panel === "menu" && $("#percent")) $("#percent").textContent = state.zoom + "%";
 }
 function refreshToolbar() {
   const t = current();
-  toolbarIcon($("#max"), state.max ? "restore" : "max");
-  $("#max").title = state.max ? tr("Restore") : tr("Maximize");
+  const max = $("#max"), reload = $("#reload"), back = $("#back"), forward = $("#forward"), home = $("#home");
+  toolbarIcon(max, state.max ? "restore" : "max");
+  toolbarLabel(max, state.max ? tr("Restore") : tr("Maximize"));
   if (state.home && hasState && hasLibrary && homeDirty) renderHome();
-  $("#home").hidden = !state.home;
+  if (home.hidden !== !state.home) home.hidden = !state.home;
   document.body.classList.toggle("browsing", !state.home);
-  $("#back").disabled = !state.back;
-  $("#forward").disabled = !state.forward;
-  $("#reload").dataset.action = t.busy ? "stop" : "reload";
-  toolbarIcon($("#reload"), t.busy ? "cross" : "reload");
-  $("#reload").title = t.busy ? tr("Stop") : tr("Reload (Ctrl+R)");
-  for (const el of [$("#reload"), $("#max"), $("#star")]) el.setAttribute("aria-label", el.title);
+  if (back.disabled !== !state.back) back.disabled = !state.back;
+  if (forward.disabled !== !state.forward) forward.disabled = !state.forward;
+  const command = t.busy ? "stop" : "reload";
+  if (reload.dataset.action !== command) reload.dataset.action = command;
+  toolbarIcon(reload, t.busy ? "cross" : "reload");
+  toolbarLabel(reload, t.busy ? tr("Stop") : tr("Reload (Ctrl+R)"));
   toolbarIcon($("#site"), state.home ? (db.engine === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
   if (!editing || priorAddress !== state.active) {
@@ -789,8 +851,8 @@ function refreshToolbar() {
     editing = false;
   }
   if (!state.home) {
-    query.value = "";
-    $("#qclear").hidden = true;
+    if (query.value) query.value = "";
+    if (!$("#qclear").hidden) $("#qclear").hidden = true;
   }
   updateStar();
 }
@@ -844,8 +906,8 @@ function hide() {
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
-  if (panel === "confirmMarked") {
-    const origin = +$("#confirmMarked").dataset.origin;
+  if (panel === "confirmMarked" || panel === "tabGroup") {
+    const origin = +$(panel === "tabGroup" ? "#tabGroupEditor" : "#confirmMarked").dataset.origin;
     (tabNodes.get(origin) || tabNodes.get(state.active))?.focus({preventScroll:true});
   }
   if (panel === "find") {
@@ -1439,7 +1501,13 @@ function refreshTabSearch() {
   const focus = document.activeElement, row = focus?.closest("#rows .tabChoice");
   const scroll = pop.scrollTop, id = row?.querySelector("[data-select]").dataset.select;
   const index = row && [...row.parentNode.children].indexOf(row);
-  $("#rows").reload();
+  if ($("#rows").reload()) {
+    // The last member disappeared. Do not transfer a focused Close button
+    // to an unrelated tab in the unfiltered list.
+    pop.scrollTop = 0;
+    if (row || focus === $("#moreTabs") || focus?.closest("#tabGroupNav")) $("#filter").focus();
+    return;
+  }
   if (row || (focus === $("#moreTabs") && focus.hidden)) {
     const items = $$("#rows .tabChoice");
     const target = items.find(item => item.querySelector("[data-select]").dataset.select === id) ||
@@ -1449,9 +1517,16 @@ function refreshTabSearch() {
   }
   pop.scrollTop = scroll;
 }
-function tabSearchKeys(field, rows, more) {
+function tabSearchKeys(field, rows, more, cycleGroup) {
   field.onkeydown = rows.onkeydown = more.onkeydown = (e) => {
-    if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.altKey) {
+      if ((e.key === "ArrowUp" || e.key === "ArrowDown") && cycleGroup(e.key === "ArrowUp" ? -1 : 1)) {
+        e.preventDefault();
+        field.focus({preventScroll:true});
+      }
+      return;
+    }
     if (e.key === "Enter" && e.target === field) {
       e.preventDefault();
       rows.querySelector("[data-select]")?.click();
@@ -1477,14 +1552,67 @@ function tabSearchKeys(field, rows, more) {
 function showTabSearch(filter) {
   const title = tr("Search tabs");
   const option = (value, label) => `<option value="${value}">${esc(label)}</option>`;
+  const groups = () => [...tabGroups.values()].map(g => option("group:" + g.id, g.name)).join("");
+  const groupButton = (id, label, key, glyph) =>
+    `<button class="icon" id="${id}" aria-label="${esc(label)}" aria-controls="tabFilterMode rows" ` +
+    `aria-keyshortcuts="Alt+Arrow${key}" title="${esc(label)} (${isMac ? "⌥" : "Alt+"}${key === "Up" ? "↑" : "↓"})">${icon(glyph)}</button>`;
+  let groupCount = tabGroups.size, group, indices;
   show("tabs", heading(title, true) +
     `<div class="tabFilters"><input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(filter)}" aria-label="${esc(title)}" aria-controls="rows">` +
     `<select id="tabFilterMode" aria-label="${esc(tr("Filter tabs"))}" aria-controls="rows">` +
     option("all", tr("All tabs")) + option("duplicates", tr("Duplicates")) +
     option("pinned", tr("Pinned")) + option("sleeping", tr("Sleeping")) +
-    `</select></div><div id="rows"></div><button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>${esc(tr("Show more tabs"))}</button>`,
+    (groupCount ? `<optgroup label="${esc(tr("Tab groups"))}">${groups()}</optgroup>` : "") +
+    '</select></div>' +
+    (groupCount ? '<div id="tabGroupNav" hidden><div role="status"><span class="ellipsis" id="tabGroupLabel" dir="auto"></span>' +
+      '<span id="tabGroupCount"></span></div>' +
+      groupButton("prevTabGroup", tr("Previous group"), "Up", "up") +
+      groupButton("nextTabGroup", tr("Next group"), "Down", "down") + '</div>' : "") +
+    `<div id="rows"></div><button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>${esc(tr("Show more tabs"))}</button>`,
     {top:40, left:7, width:370});
   const field = $("#filter"), mode = $("#tabFilterMode"), rows = $("#rows"), more = $("#moreTabs");
+  const nav = groupCount ? $("#tabGroupNav") : null;
+  function syncGroup() {
+    const value = mode.value, grouped = value.startsWith("group:");
+    group = grouped ? tabGroups.get(Number(value.slice(6))) : null;
+    // While this popup is open, groups can only disappear through pin/close.
+    if (groupCount !== tabGroups.size) {
+      groupCount = tabGroups.size;
+      if (groupCount) mode.querySelector("optgroup").innerHTML = groups();
+      else mode.querySelector("optgroup").remove();
+      mode.value = grouped && !group ? "all" : value;
+    }
+    nav.hidden = !group;
+    if (!group) {
+      if (nav.dataset.groupColor) {
+        delete nav.dataset.groupColor;
+        $("#tabGroupLabel").title = $("#tabGroupLabel").textContent = $("#tabGroupCount").textContent = "";
+      }
+      return grouped;
+    }
+    nav.dataset.groupColor = group.color;
+    const label = $("#tabGroupLabel"), count = $("#tabGroupCount");
+    if (label.textContent !== group.name) label.title = label.textContent = group.name;
+    const text = tr("Tabs: {count}", {count:group.members.size});
+    if (count.textContent !== text) count.textContent = text;
+    if (groupCount < 2 && nav.contains(document.activeElement)) field.focus({preventScroll:true});
+    $("#prevTabGroup").hidden = $("#nextTabGroup").hidden = groupCount < 2;
+    // A small group can span thousands of tabs. Use the live strip index
+    // for sparse groups, and keep the bounded sequential scan for large ones.
+    indices = tabPositions && group.members.size <= bookmarkBatch
+      ? [...group.members].map(id => tabPositions.get(id)).sort((a, b) => a - b) : null;
+    return false;
+  }
+  function cycleGroup(step) {
+    if (!group || groupCount < 2 || !mode.isConnected) return false;
+    const start = mode.options.length - groupCount;
+    mode.selectedIndex = start + (mode.selectedIndex - start + step + groupCount) % groupCount;
+    mode.onchange();
+    return true;
+  }
+  if (nav) for (const [button, step] of [[$("#prevTabGroup"), -1], [$("#nextTabGroup"), 1]]) {
+    button.onclick = () => { if (cycleGroup(step)) button.focus({preventScroll:true}); };
+  }
   // The panel owns this cache. Metadata updates replace a row object, so the
   // old text can be collected without re-folding unchanged titles and URLs.
   const words = new WeakMap();
@@ -1513,9 +1641,11 @@ function showTabSearch(filter) {
         else if (exactHost(url)) duplicates.add(url);
       }
     }
-    while (cursor < tabs.length && matches.length <= limit) {
-      const index = cursor++, tab = tabs[index];
-      if (kind === "duplicates" && !duplicates.has(tab.url) ||
+    const length = indices ? indices.length : tabs.length;
+    while (cursor < length && matches.length <= limit) {
+      const index = indices ? indices[cursor] : cursor, tab = tabs[index];
+      cursor++;
+      if (group && !group.members.has(tab.id) || kind === "duplicates" && !duplicates.has(tab.url) ||
           kind === "pinned" && !tab.pinned || kind === "sleeping" && !tab.sleeping) continue;
       if (matchesQuery(index)) matches.push(index);
     }
@@ -1555,7 +1685,11 @@ function showTabSearch(filter) {
     cursor = 0;
     matches = [];
     visible = duplicates = null;
+    indices = null;
+    const expired = nav && syncGroup();
+    if (expired) rows.dataset.limit = bookmarkBatch;
     fill(Number(rows.dataset.limit) || bookmarkBatch);
+    return expired;
   };
   field.oninput = () => { pop.scrollTop = 0; fill(bookmarkBatch); };
   mode.onchange = () => {
@@ -1564,7 +1698,8 @@ function showTabSearch(filter) {
     rows.reload();
   };
   more.onclick = () => fill(Number(rows.dataset.limit) + bookmarkBatch, true);
-  tabSearchKeys(field, rows, more);
+  tabSearchKeys(field, rows, more, cycleGroup);
+  if (nav) nav.onkeydown = e => { if (e.altKey) field.onkeydown(e); };
   rows.reload();
   field.focus();
 }
@@ -2411,6 +2546,137 @@ function confirmUnloadBackground(id, markedOnly = false) {
     send("unloadBackground", { id, targets });
   };
 }
+function groupTargets(origin) {
+  const ids = new Set();
+  if (!Number.isSafeInteger(origin) || origin <= 0 || tabIndex(origin) < 0) return ids;
+  if (markedTabs.has(origin)) {
+    for (const tab of state.tabs) if (!tab.pinned && markedTabs.has(tab.id)) ids.add(tab.id);
+  } else if (!state.tabs[tabIndex(origin)].pinned) ids.add(origin);
+  return ids;
+}
+function editTabGroup(origin, targets = groupTargets(origin)) {
+  if (!targets.size || dragging) return;
+  const unchanged = () => {
+    const live = groupTargets(origin);
+    return live.size === targets.size && [...targets].every(id => live.has(id));
+  };
+  if (!unchanged()) return notify(tr("Open tabs changed. Try again."));
+  const active = state.active, count = tabGroups.size;
+  const first = groupedTabs.get(targets.values().next().value);
+  const common = first && [...targets].every(id => groupedTabs.get(id) === first) ? first : null;
+  const title = tr("Tab group");
+  const colors = {blue:tr("Blue"), teal:tr("Teal"), amber:tr("Amber"), rose:tr("Rose"), purple:tr("Purple")};
+  const nameError = tr("Enter a group name of up to 40 characters.");
+  const options = [...tabGroups.values()].map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join("");
+  const swatches = Object.entries(colors).map(([key, label]) =>
+    `<input type="radio" name="tabGroupColor" value="${key}" data-group-color="${key}" title="${esc(label)}" aria-label="${esc(label)}">`
+  ).join("");
+  show("tabGroup", `<div id="tabGroupEditor" role="dialog" data-origin="${origin}" aria-label="${esc(title)}" aria-describedby="tabGroupNote">` +
+    heading(title, false, `<span class="groupCount">${esc(tr("Selected tabs: {count}", {count:targets.size}))}</span>`) +
+    `<p id="tabGroupNote">${esc(tr("Groups last only in this window. Tabs stay open and in place."))}` +
+    (markedTabs.has(origin) && markedTabs.size > targets.size ? " " + esc(tr("Pinned tabs are excluded.")) : "") + "</p>" +
+    '<form id="tabGroupForm"><div class="groupFields">' +
+    `<label for="tabGroupChoice">${esc(tr("Group"))}</label><select id="tabGroupChoice">` +
+    `<option value="new">${esc(tr("New group"))}</option>${options}</select></div>` +
+    `<div class="groupFields" id="tabGroupDetails"><label for="tabGroupName">${esc(tr("Name"))}</label>` +
+    '<input id="tabGroupName" class="input" autocomplete="off" dir="auto" aria-describedby="tabGroupError">' +
+    `<span id="tabGroupColorLabel">${esc(tr("Color"))}</span><div role="radiogroup" aria-labelledby="tabGroupColorLabel">${swatches}</div></div>` +
+    '<p role="alert" id="tabGroupError" hidden></p><div id="groupManage">' +
+    `<button type="button" id="markGroup">${esc(tr("Mark group tabs"))}</button>` +
+    `<button type="button" id="deleteGroup">${esc(tr("Delete group"))}</button></div>` +
+    '<div class="actions">' +
+    `<button type="button" id="removeFromGroup">${esc(tr("Ungroup"))}</button>` +
+    `<button type="button" data-action="hide">${esc(tr("Cancel"))}</button>` +
+    '<button type="submit" class="primary" id="saveTabGroup"></button></div></form></div>',
+    {width:414, top:45});
+  const editor = $("#tabGroupEditor"), form = $("#tabGroupForm"), choice = $("#tabGroupChoice");
+  const name = $("#tabGroupName"), error = $("#tabGroupError"), save = $("#saveTabGroup");
+  const selected = () => tabGroups.get(Number(choice.value));
+  editor.isCurrent = packet => {
+    if (state.active !== active || count !== tabGroups.size || tabIndex(origin) < 0 || dragging) return false;
+    if (packet && packet.kind !== "state") return packet.kind !== "tabRemoved" || !targets.has(packet.id);
+    return unchanged();
+  };
+  const close = editor.querySelector("h3 [data-action=hide]");
+  editor.onkeydown = event => {
+    if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.target !== (event.shiftKey ? close : save)) return;
+    event.preventDefault();
+    (event.shiftKey ? save : close).focus();
+  };
+  function valid() {
+    if (!editor.isConnected) return false;
+    if (editor.isCurrent()) return true;
+    hide();
+    notify(tr("Open tabs changed. Try again."));
+    return false;
+  }
+  choice.value = common ? String(common.id) : "new";
+  name.oninput = () => {
+    error.hidden = true;
+    name.removeAttribute("aria-invalid");
+  };
+  choice.onchange = () => {
+    const group = selected(), editing = !!group && group === common;
+    name.oninput();
+    $("#groupManage").hidden = !editing;
+    $("#tabGroupDetails").hidden = !!group && !editing;
+    name.value = group?.name || "";
+    form.elements.tabGroupColor.value = group?.color || "blue";
+    save.textContent = editing ? tr("Save") : group ? tr("Add to group") : tr("Create group");
+    bounds();
+  };
+  $("#removeFromGroup").hidden = ![...targets].some(id => groupedTabs.has(id));
+  $("#removeFromGroup").onclick = () => {
+    if (!valid()) return;
+    for (const id of targets) assignTabGroup(id, null);
+    hide();
+  };
+  $("#deleteGroup").onclick = () => {
+    if (!common || selected() !== common || !valid()) return;
+    for (const id of common.members) assignTabGroup(id, null);
+    hide();
+  };
+  $("#markGroup").onclick = () => {
+    if (!common || selected() !== common || !valid()) return;
+    markedTabs.clear();
+    for (const id of common.members) markedTabs.add(id);
+    markAnchor = common.members.has(origin) ? origin : targets.values().next().value;
+    drawMarks();
+    hide();
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    if (!valid()) return;
+    let group = selected();
+    if (choice.value === "new" || (group && group === common)) {
+      const title = name.value.trim(), color = form.elements.tabGroupColor.value;
+      const invalid = !title || title.length > 80 || [...title].length > 40 || /[\x00-\x1f\x7f-\x9f\ud800-\udfff]/u.test(name.value);
+      const duplicate = !invalid && [...tabGroups.values()].some(g => g !== group && g.name.toLowerCase() === title.toLowerCase());
+      if (invalid || duplicate) {
+        error.hidden = false;
+        error.textContent = invalid ? nameError : tr("That group name is already in use.");
+        name.setAttribute("aria-invalid", "true");
+        name.focus();
+        bounds();
+        return;
+      }
+      if (!Object.hasOwn(colors, color)) return;
+      if (!group) {
+        group = {id:nextGroupId++, members:new Set()};
+        tabGroups.set(group.id, group);
+      }
+      group.name = title;
+      group.color = color;
+    }
+    if (!group) return;
+    for (const id of group === common ? common.members : targets) assignTabGroup(id, group);
+    hide();
+  };
+  choice.onchange();
+  name.focus();
+  name.select();
+}
 function markedTargets(cmd, fields, origin) {
   const targets = [];
   const encoder = new TextEncoder();
@@ -2637,6 +2903,11 @@ function action(cmd, id) {
     return;
   }
   if (cmd === "recentTabs") return showRecentTabs(panel === "tabs");
+  if (cmd === "tabGroup") {
+    const targets = $("#tabContext")?.groupTargets;
+    hide();
+    return editTabGroup(id, targets);
+  }
   hide();
   switch (cmd) {
     case "hide":
@@ -3251,17 +3522,16 @@ function tabContext(el, left, top) {
   };
   const entry = (pic, label, cmd, hot = "", disabled = false) =>
     item(pic, label, cmd, hot, 'role="menuitem" tabindex="-1"' +
-      (cmd === "new" ? "" : ` data-onid="${t.id}"`) + (disabled ? " disabled" : ""));
+      (cmd === "new" ? "" : ` data-onid="${t.id}"`) + (disabled ? " disabled" : "") +
+      (cmd === "tabGroup" ? ' aria-haspopup="dialog"' : ""));
   const hints = active && !isMac;
   const modifier = isMac ? tr("⌘+Click") : tr("Ctrl+Click");
   const marked = markedTabs.has(t.id);
-  let unpinned = 0;
-  if (marked) {
-    for (const tab of state.tabs) if (!tab.pinned && markedTabs.has(tab.id)) unpinned++;
-  }
+  const targets = groupTargets(t.id), unpinned = targets.size;
   const items = marked
     ? entry("tabs", tr("Unmark tab"), "markTab", modifier) +
       entry("min", tr("Clear marks"), "clearMarks") + "<hr>" +
+      (unpinned ? entry("group", tr("Group marked tabs"), "tabGroup") : "") +
       (unpinned ? entry("pin", tr("Pin marked tabs"), "pinMarked")
         : entry("pin", tr("Unpin marked tabs"), "unpinMarked")) +
       (canMoveMarked(-1) ? entry("back", tr("Move marked tabs left"), "moveMarkedLeft") : "") +
@@ -3278,6 +3548,7 @@ function tabContext(el, left, top) {
         ? entry(t.mute ? "speaker" : "mute", t.mute ? tr("Unmute tab") : tr("Mute tab"), "mute")
         : "") +
       entry("tabs", tr("Mark tab"), "markTab", modifier) +
+      (t.pinned ? "" : entry("group", tr("Tab group"), "tabGroup")) +
       (active && state.tabs.some(canUnload)
         ? entry("sleep", tr("Unload background tabs"), "unloadBackground")
         : canUnload(t) ? entry("sleep", tr("Unload tab"), "unloadTab") : "") +
@@ -3293,6 +3564,7 @@ function tabContext(el, left, top) {
     { left, top, width: marked ? 348 : hints && (canMove(-1) || canMove(1)) ? 408 : 308 },
   );
   const menu = $("#tabContext"), options = [...menu.querySelectorAll("button:enabled")];
+  menu.groupTargets = targets;
   options[0].focus({ preventScroll: true });
   menu.onkeydown = (e) => {
     if (e.key === "Escape" || e.key === "Tab") {
@@ -3462,6 +3734,7 @@ function receive(m) {
           tabPositions?.delete(id);
           if (markAnchor === id) markAnchor = null;
           if (markedTabs.delete(id)) reportMarks();
+          if (groupedTabs.has(id)) assignTabGroup(id, null);
         }
         indexTabs(next.tabs, index);
       }
@@ -3480,6 +3753,11 @@ function receive(m) {
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
     }
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();
+    if (m.kind === "state" && groupedTabs.size) reconcileGroups();
+    if (panel === "tabGroup" && !$("#tabGroupEditor").isCurrent(m)) {
+      hide();
+      notify(tr("Open tabs changed. Try again."));
+    }
     if (panel === "confirmMarked" && (!update || (urlChanged && markedTabs.has(m.tab.id))) &&
         !$("#confirmMarked").isCurrent()) {
       hide();

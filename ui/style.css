@@ -308,6 +308,17 @@ button:disabled {
 .tab.dragover {
   box-shadow: inset 2px 0 var(--accent);
 }
+[data-group-color="blue"] { --group-color: #397fdd; }
+[data-group-color="teal"] { --group-color: #178f82; }
+[data-group-color="amber"] { --group-color: #bf7c11; }
+[data-group-color="rose"] { --group-color: #d05279; }
+[data-group-color="purple"] { --group-color: #9466d8; }
+#tabs .tab[data-group] {
+  background-image: linear-gradient(var(--group-color), var(--group-color));
+  background-size: calc(100% - 10px) 3px;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+}
 #newtab {
   margin: 5px 0 0 6px;
   width: 29px;
@@ -796,7 +807,7 @@ nav .icon svg {
   gap: 10px;
   padding-inline: 14px;
 }
-#panel:has(> #tabContext, > [role="alertdialog"]) {
+#panel:has(> #tabContext, > #tabGroupEditor, > [role="alertdialog"]) {
   max-height: calc(100vh - 16px);
 }
 #unloadPage {
@@ -814,9 +825,65 @@ nav .icon svg {
 }
 @media (max-height: 390px) {
   #panel #tabContext .row {
-    min-height: 26px;
+    min-height: 24px;
     padding-block: 2px;
   }
+}
+.groupCount {
+  margin: 0 6px 0 auto;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dim);
+}
+#panel #tabGroupNote {
+  margin-top: 0;
+  font-size: 13px;
+}
+#tabGroupForm { margin: 0; }
+.groupFields {
+  margin: 0 16px 8px;
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+}
+#panel .groupFields label, #tabGroupColorLabel { margin: 0; color: var(--dim); }
+#panel .groupFields select, #panel .groupFields .input {
+  min-width: 0;
+  width: 100%;
+  margin: 0;
+  text-overflow: ellipsis;
+}
+#tabGroupDetails [role="radiogroup"] { display: flex; gap: 10px; flex-wrap: wrap; padding: 2px 0; }
+#tabGroupDetails input[type="radio"] {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  margin: 0;
+  border-radius: 50%;
+  background: var(--group-color);
+  border: 3px solid var(--pop);
+}
+#tabGroupDetails input:checked { outline: 2px solid var(--fg); }
+#tabGroupDetails input[type="radio"]:focus-visible { outline: 2px dashed var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  #tabs .tab[data-group] { border-bottom: 3px solid Highlight; }
+  #tabGroupDetails input[type="radio"] { appearance: auto; }
+}
+#panel #tabGroupError { border-inline-start: 3px solid #ef8264; padding-inline-start: 9px; }
+#groupManage, #tabGroupForm .actions { flex-wrap: wrap; }
+#groupManage { display: flex; margin: 0 12px; justify-content: space-between; }
+#groupManage button { padding: 7px 9px; color: var(--accent); border-radius: 15px; }
+#groupManage #deleteGroup { color: var(--dim); }
+#removeFromGroup { margin-inline-end: auto; }
+@media (max-height: 390px) {
+  #panel #tabGroupEditor h3 { padding-block: 0; }
+  #panel #tabGroupNote { margin-bottom: 5px; font-size: 12px; }
+  .groupFields { margin-bottom: 5px; row-gap: 4px; }
+  #panel .groupFields select, #panel .groupFields .input { min-height: 30px; padding-block: 5px; }
+  #panel #tabGroupForm .actions { padding-block: 3px; }
+  #panel #tabGroupForm .actions button { padding: 6px 11px; }
 }
 .row small {
   display: block;
@@ -1151,6 +1218,24 @@ nav .icon svg {
   grid-template-columns: minmax(0, 1fr) 43%;
   margin-top: 6px;
 }
+#tabGroupNav, #tabGroupNav [role="status"] {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#tabGroupNav { margin: -4px 12px 4px 17px; }
+#tabGroupNav [role="status"] { flex: 1; min-width: 0; gap: 9px; }
+#tabGroupNav [role="status"]::before {
+  content: "";
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 4px;
+  background: var(--group-color);
+}
+#tabGroupLabel { font-weight: 600; }
+#tabGroupCount { color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#tabGroupNav .icon { width: 28px; height: 28px; color: var(--accent); }
 #panel .historyFilters select, #panel .tabFilters select, #panel .tabFilters .input {
   margin: 0;
   width: 100%;
