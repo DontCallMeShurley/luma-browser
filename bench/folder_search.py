@@ -17,7 +17,7 @@ from bookmarks import ROOT, shell
 from downloads import commands
 
 
-BASELINE = "0f9dc18b43104f01e0dd98d11efdbb5252e6caea"
+BASELINE = "7d9939dbe7b3d5575066ed105cf239240f52eed6"
 QUERY = "report 4827"
 METRICS = ("open_ms", "search_ms", "combined_ms")
 METHOD = (
