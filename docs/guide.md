@@ -6,9 +6,9 @@
 
 | Platform | Package | How to run |
 | --- | --- | --- |
-| Windows x64 | `Luma-windows-x64.zip` | Extract the ZIP and run `Luma.exe`. Install the [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. |
-| macOS | `Luma-macos-universal2.zip` for Intel and Apple Silicon | Extract `Luma.app` and move it to Applications. Requires macOS 13 or later. The app uses system WebKit. |
-| Linux x64 | `Luma-linux-x64.tar.gz` | On Ubuntu 24.04 install `libgtk-3-0t64` and `libwebkit2gtk-4.1-0`. Extract with `tar -xzf Luma-linux-x64.tar.gz` and run `./luma/luma`. |
+| Windows x64 | `Luma.exe` | Run the standalone executable. Install the [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) if needed. |
+| macOS | `Luma-macos-universal2.dmg` for Intel and Apple Silicon | Open the disk image, drag `Luma.app` to Applications and eject the image. Requires macOS 13 or later. The app uses system WebKit. |
+| Linux x64 | `Luma-linux-x64.deb` | On Ubuntu 24.04, run `sudo apt install ./Luma-linux-x64.deb` in the download folder. Launch Luma from Applications or run `luma`. |
 
 Luma is experimental. Windows and Linux builds are unsigned. The macOS app has an ad hoc signature and has not been notarized. Your OS may block the binary. You can [build from source](../CONTRIBUTING.md). Use test accounts during evaluation. There is no automatic updater or independent security audit.
 

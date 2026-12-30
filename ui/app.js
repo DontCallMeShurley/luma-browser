@@ -768,8 +768,14 @@ function action(cmd, id) {
         "about",
         heading("Luma") +
           `<p>${esc(tr("Version"))} LUMA_BUILD_VERSION · ${isWindows ? "Windows x64" : isMac ? "macOS" : "Linux"}</p><p>${esc(tr(isWindows ? "Rust manages the tabs. Microsoft Edge WebView2 renders pages." : "Rust manages the tabs. WebKit renders pages."))}</p><p>${esc(tr("Preview build with a separate local profile. Chrome sync and the extension store are unavailable."))}</p>` +
+          (isWindows ? `<div class="guide"><button data-action="licenses" class="link">${esc(tr("Open-source licenses"))}</button></div>` : "") +
           `<div class="guide"><button data-action="support" class="link">${esc(tr("Support Luma"))}</button></div>`,
       );
+      break;
+    case "licenses":
+      if (!isWindows) break;
+      show("licenses", heading(tr("Open-source licenses")) + '<pre id="notices" tabindex="0"></pre>', { width: 680 });
+      send("licenses");
       break;
     case "support":
       show(
@@ -1032,6 +1038,11 @@ function receive(m) {
   if (m.kind === "locale") setLocale(m);
   if (m.kind === "sessionStatus") sessionStatus = m;
   if (m.kind === "testFrame") frameValid = m.ok;
+  if (m.kind === "licenses" && panel === "licenses") {
+    $("#notices").textContent = m.text;
+    $("#notices").focus();
+    bounds();
+  }
   if (m.kind === "vault") passwords(m);
   if (m.kind === "vaultError") importGuide(m.message);
   if (m.kind === "imported" && $("#importResult")) {
@@ -1170,6 +1181,11 @@ async function check(url, online) {
     await wait("preview", () => captured);
     checkLargeLibrary();
     passed.push("large bookmark library");
+    action("about");
+    $("#panel [data-action=licenses]").click();
+    await wait("embedded licenses", () => $("#notices")?.textContent.includes("MIT License") &&
+      $("#notices").textContent.includes("Third-party notices"));
+    hide();
     action("about");
     $("#panel [data-action=support]").click();
     await wait("support address", () => $("#supportAddress").value === supportAddress &&

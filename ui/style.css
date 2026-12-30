@@ -640,6 +640,13 @@ nav .icon svg {
   padding: 7px 0;
   scrollbar-width: thin;
 }
+#notices {
+  font: 12px/1.5 ui-monospace, monospace;
+  margin: 8px 18px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
 #panel h3 {
   display: flex;
   align-items: center;

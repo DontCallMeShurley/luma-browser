@@ -11,7 +11,7 @@ Use PowerShell 7, the Rust MSVC toolchain, Visual Studio C++ Build Tools, Window
 .\build.ps1 -Package -Online
 ~~~
 
-The first command runs Rust tests and the hidden browser scenario against a loopback server. It replaces `Luma.exe` in the project folder, so close any running copy first. The second command adds a live HTTPS check and produces a ZIP with its SHA-256 checksum under `dist`. It leaves the existing executable in place.
+The first command runs Rust tests and the hidden browser scenario against a loopback server. It replaces `Luma.exe` in the project folder, so close any running copy first. The second command adds a live HTTPS check and produces a standalone `Luma.exe` with embedded license notices and writes its SHA-256 checksum under `dist`. It leaves the existing executable in place.
 
 A normal launch uses the real Luma profile. For a test launch use `--self-test`. Never use real logins, browser profiles or password exports in a test. See [Windows benchmarks](docs/benchmarks.md) for the separate performance harness.
 
@@ -22,17 +22,20 @@ Use Xcode Command Line Tools. Apple Silicon and Intel builds use Cocoa and WKWeb
 ~~~sh
 cargo test --locked --release
 cargo build --locked --release
-bash scripts/package-webkit.sh
+bash scripts/package-macos.sh
 ~~~
 
-For a Universal 2 build, install both targets with `rustup target add x86_64-apple-darwin aarch64-apple-darwin` and run `bash scripts/package-webkit.sh --universal`. The script creates the app bundle, applies an ad hoc signature, checks all included architectures, exercises the host architecture against a local page and archives the app. Distribution builds still need a verified signing identity and notarization.
+For a Universal 2 build, install both targets with `rustup target add x86_64-apple-darwin aarch64-apple-darwin` and run `bash scripts/package-macos.sh --universal`. The script creates the app bundle, applies an ad hoc signature, checks all included architectures, exercises the host architecture against a local page and repeats the launch check from a verified, read-only DMG. Distribution builds still need a verified signing identity and notarization.
 
 ## Linux
 
-On Ubuntu 24.04 install the native dependencies, then use the same Cargo and packaging commands as macOS. The packaging script uses Xvfb to run the test browser without opening a visible window.
+On Ubuntu 24.04 build a Debian package with Python 3.11 or newer and the tools below. The package script checks the dependencies and desktop launcher, then uses Xvfb to run the extracted app.
 
 ~~~sh
-sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth
+sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev xvfb xauth dpkg-dev desktop-file-utils
+cargo test --locked --release
+cargo build --locked --release
+bash scripts/package-linux.sh
 ~~~
 
 ## How the project fits together

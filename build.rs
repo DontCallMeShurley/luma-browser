@@ -6,6 +6,15 @@ fn main() {
         return;
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
+    println!("cargo:rerun-if-env-changed=LUMA_NOTICES_FILE");
+    let notices = out.join("notices.txt");
+    if let Some(path) = env::var_os("LUMA_NOTICES_FILE") {
+        let path = PathBuf::from(path);
+        println!("cargo:rerun-if-changed={}", path.display());
+        fs::copy(path, notices).expect("Embed Windows dependency notices");
+    } else {
+        fs::write(notices, "").expect("Create development notice file");
+    }
     let sizes = [16u32, 24, 32, 48, 64, 128, 256];
     let mut ico = vec![0, 0, 1, 0, sizes.len() as u8, 0];
     let mut data = vec![];

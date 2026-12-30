@@ -4,7 +4,7 @@ The [MIT license](LICENSE) covers Luma's own code. Third-party code and marks re
 
 ## Components
 
-- Rust dependencies and versions are in [Cargo.lock](Cargo.lock). Windows release archives include dependency notices in `DEPENDENCIES.txt`.
+- Rust dependencies and versions are in [Cargo.lock](Cargo.lock). Windows releases embed the notices under **About Luma → Open-source licenses**. macOS and Linux packages include the notices as text files.
 - The [Rust WebView2 bindings](https://github.com/wravery/webview2-rs) include Microsoft's WebView2 loader. The [WebView2 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/) and separately installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are Microsoft components governed by their respective terms.
 
 ## Shortcut and search artwork

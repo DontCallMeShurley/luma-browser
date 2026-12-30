@@ -2,7 +2,7 @@
 param([switch]$Test,[switch]$Online,[switch]$Package)
 $ErrorActionPreference = 'Stop'
 $toolsDir = Join-Path $env:LOCALAPPDATA 'LumaBuild'
-$names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS')
+$names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS','LUMA_NOTICES_FILE')
 $before = @{}
 foreach($name in $names){ $before[$name] = [Environment]::GetEnvironmentVariable($name) }
 Push-Location -LiteralPath $PSScriptRoot
@@ -35,9 +35,14 @@ try {
             "-Clink-arg=/PDBALTPATH:%_PDB%"
         ) -join [char]31
     }
+    $env:LUMA_NOTICES_FILE = $null
     if($Test -or $Online){
         cargo.exe test --release --locked
         if($LASTEXITCODE){throw 'Unit tests failed'}
+    }
+    if($Package){
+        $env:LUMA_NOTICES_FILE = Join-Path $env:CARGO_TARGET_DIR 'LumaNotices.txt'
+        & (Join-Path $PSScriptRoot 'scripts\notices-windows.ps1') -Destination $env:LUMA_NOTICES_FILE
     }
     cargo.exe build --release --locked
     if($LASTEXITCODE){throw 'Build failed'}

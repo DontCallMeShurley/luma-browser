@@ -599,6 +599,16 @@ impl Browser {
                 }
                 return Ok(false);
             }
+            "licenses" => {
+                const NOTICES: &str = concat!(
+                    include_str!("../LICENSE"),
+                    "\n",
+                    include_str!("../THIRD_PARTY.md"),
+                    "\n",
+                    include_str!(concat!(env!("OUT_DIR"), "/notices.txt"))
+                );
+                self.tell(json!({"kind":"licenses","text":NOTICES}));
+            }
             "vault" => self.password_panel(),
             "importCSV" if !self.testing => match vault::picker(self.frame.hwnd, &self.dir) {
                 Ok(Some(result)) => {

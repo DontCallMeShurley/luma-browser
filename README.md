@@ -12,7 +12,7 @@
 
 ## Downloads
 
-[Windows x64](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-windows-x64.zip) · [macOS Intel and Apple Silicon](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-macos-universal2.zip) · [Linux x64](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-linux-x64.tar.gz)
+[Windows x64 · EXE](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma.exe) · [macOS Intel & Apple Silicon · DMG](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-macos-universal2.dmg) · [Ubuntu 24.04 x64 · DEB](https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-linux-x64.deb)
 
 Experimental builds. Windows needs WebView2. Linux needs GTK 3 and WebKitGTK 4.1. Packages lack a verified publisher signature. [Setup and limitations](docs/guide.md)
 
