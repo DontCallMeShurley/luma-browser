@@ -127,13 +127,14 @@ const favicon = (t) =>
       : !t.url
         ? img("app")
         : icon(t.mute ? "mute" : "globe");
-const urlHost = (url) => {
+const exactHost = (url) => {
   try {
-    return new URL(url).hostname.replace(/^www\./, "");
+    return new URL(url).hostname;
   } catch {
     return "";
   }
 };
+const urlHost = (url) => exactHost(url).replace(/^www\./, "");
 let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" },
   state = { active: 1, tabs: [{ id: 1, title: tr("New tab"), url: "" }], home: true, zoom: 100 },
   panel = "",
@@ -322,7 +323,8 @@ function library() {
         : "");
   }
   updateStar();
-  if (panel === "stars" || panel === "history") list(panel);
+  if (panel === "stars") list(panel);
+  if (panel === "history") refreshHistory();
 }
 function updateStar() {
   const saved = db.stars.some((l) => l.url === current().url),
@@ -512,7 +514,43 @@ function menu() {
     { width: 344 },
   );
 }
-function list(which) {
+function historyFilters() {
+  return `<div class="historyFilters">
+    <select id="historyHost" aria-label="${esc(tr("Filter by site"))}"></select>
+    <select id="historyRange" aria-label="${esc(tr("Filter by date"))}">
+      <option value="">${esc(tr("All dates"))}</option>
+      <option value="1">${esc(tr("Today"))}</option>
+      <option value="7">${esc(tr("Last 7 days"))}</option>
+      <option value="30">${esc(tr("Last 30 days"))}</option>
+    </select></div>`;
+}
+function historySites(select, hosts) {
+  const selected = select.value, names = new Set(hosts.filter(Boolean));
+  // Removing the last visit to the selected site must not broaden the search.
+  if (selected) names.add(selected);
+  const sorted = [...names].sort();
+  if (select.length === sorted.length + 1 && sorted.every((h, i) => select.options[i + 1].value === h)) return;
+  select.replaceChildren(new Option(tr("All sites"), ""), ...sorted.map(h => new Option(h, h)));
+  select.value = selected;
+}
+function historyDates(days) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth(), d = now.getDate();
+  // Local calendar days can be shorter or longer than 24 hours.
+  return [new Date(y, m, d + 1 - days) / 1000, new Date(y, m, d + 1) / 1000];
+}
+function refreshHistory() {
+  // Keep the live search input (including its selection) and any focused result.
+  const focus = document.activeElement, row = focus?.closest("#rows [data-go]");
+  const scroll = pop.scrollTop;
+  list("history", true);
+  if (row) {
+    const next = $$("#rows [data-go]").find(el => el.dataset.go === row.dataset.go);
+    const target = focus === row ? next : next?.querySelector("[data-remove]");
+    (target || $("#filter")).focus({ preventScroll: true });
+  }
+  pop.scrollTop = scroll;
+}
+function list(which, reuse = false) {
   const tabs = which === "tabs", hist = which === "history", stars = which === "stars";
   const title = tabs ? tr("Search tabs") : hist ? tr("History") : tr("Bookmarks");
   const a = tabs ? state.tabs : hist ? db.history : db.stars;
@@ -520,20 +558,39 @@ function list(which) {
   const tools = stars ? '<div class="bookmarkTools">' +
     '<button data-action="addBookmark">' + icon("plus") + esc(tr("Add bookmark")) + '</button>' +
     '<button data-action="bookmarkAll">' + esc(tr("Bookmark all tabs")) + '</button></div>' : "";
-  show(
+  if (!reuse) show(
     which,
     heading(title) + tools +
-      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}"><div id="rows"></div>` +
+      `<input class="input" id="filter" placeholder="${esc(tr("Search"))}" value="${esc(old)}" aria-label="${esc(tr("Search"))}">` +
+      (hist ? historyFilters() : "") + '<div id="rows"></div>' +
       (stars ? '<button class="moreBookmarks" id="moreBookmarks" hidden>' + esc(tr("Show more bookmarks")) + '</button>' : "") +
-      (hist && a.length ? "<hr>" + item("bin", tr("Clear history"), "clear") : ""),
-    tabs ? { top: 40, left: 7, width: 370 } : { width: stars ? 434 : 384 },
+      (hist ? '<div id="historyTools" hidden><hr>' + item("bin", tr("Clear history"), "clear") + "</div>" : ""),
+    tabs ? { top: 40, left: 7, width: 370 } : { width: stars ? 434 : 416 },
   );
   const field = $("#filter"), rows = $("#rows"), more = $("#moreBookmarks");
+  const site = hist && $("#historyHost"), range = hist && $("#historyRange");
+  const hosts = hist && a.map(l => exactHost(l.url));
+  if (hist) {
+    historySites(site, hosts);
+    $("#historyTools").hidden = !a.length;
+    site.onchange = () => {
+      historySites(site, hosts);
+      fill();
+    };
+    range.onchange = () => fill();
+  }
   const date = hist && new Intl.DateTimeFormat(locale, {day:"numeric", month:"short"});
   // Keep the original library index. A search can return several entries with the same URL.
   let cursor = 0;
   function fill(append = false) {
     const q = field.value.toLowerCase();
+    const host = site && site.value, days = range && Number(range.value);
+    const filtered = q || host || days;
+    const dates = days && historyDates(days);
+    if (hist) {
+      site.title = host || tr("All sites");
+      $("#historyTools [data-action=clear] span").textContent = filtered ? tr("Clear all history") : tr("Clear history");
+    }
     if (!append) {
       rows.replaceChildren();
       cursor = 0;
@@ -542,6 +599,8 @@ function list(which) {
     const html = [];
     for (; cursor < a.length; cursor++) {
       const l = a[cursor];
+      if (host && hosts[cursor] !== host) continue;
+      if (dates && !(l.time >= dates[0] && l.time < dates[1])) continue;
       if (q && ![l.title, l.url, stars ? pathOf(l) : ""].join(" ").toLowerCase().includes(q)) continue;
       if (stars && html.length === 80) break;
       const id = tabs ? `data-select="${l.id}"` : `data-go="${esc(l.url)}"`;
@@ -550,11 +609,12 @@ function list(which) {
         : `data-remove="${hist ? "forget" : "unstar"}" data-target="${esc(l.url)}" data-index="${hist ? -1 : cursor}"`;
       const when = hist && Number.isFinite(l.time) && Math.abs(l.time) < 8.64e12 ? date.format(l.time * 1000) + " · " : "";
       const edit = stars ? `<button class="icon" title="${esc(tr("Edit bookmark"))}" data-action="editBookmark" data-onid="${cursor}">${icon("edit")}</button>` : "";
-      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(urlHost(l.url))}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
+      const hostname = hist ? hosts[cursor] : urlHost(l.url);
+      html.push(`<div class="row" role="button" tabindex="0" ${id} title="${esc(l.url)}">${tabs ? favicon(l) : icon(hist ? "history" : "star")}<span class="ellipsis">${esc(l.title)}<small>${stars ? esc(pathOf(l)) + " · " : ""}${when}${esc(hostname)}</small></span>${edit}<button class="icon" title="${esc(tr("Remove"))}" ${remove}>${icon("cross")}</button></div>`);
     }
     if (more) more.hidden = cursor >= a.length;
     if (!append && !html.length)
-      html.push(`<p>${esc(q ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
+      html.push(`<p>${esc(filtered ? tr("No matches") : hist ? tr("No browsing history yet") : tr("Press Ctrl+D to bookmark a page."))}</p>`);
     rows.insertAdjacentHTML("beforeend", html.join(""));
     if (append) previous?.nextElementSibling?.focus();
     bounds();
@@ -562,7 +622,7 @@ function list(which) {
   field.oninput = () => fill();
   if (more) more.onclick = () => fill(true);
   fill();
-  field.focus();
+  if (!reuse) field.focus();
 }
 // Keep original paths separate from the localized option text. Imported names can
 // contain slashes and other characters that must not be parsed as separators.
@@ -1394,6 +1454,11 @@ function receive(m) {
     if (panel === "recovery" && !state.recovery) hide();
     refresh();
   }
+  if (m.kind === "historyUpdated") {
+    db.history = m.history;
+    if (panel === "history") refreshHistory();
+    if (panel === "profile") $("#panel [data-action=history] kbd").textContent = String(db.history.length);
+  }
   if (m.kind === "library") {
     db = m.data;
     if ($("#startup")) $("#startup").value = db.startup || "new";
@@ -1416,6 +1481,13 @@ function receive(m) {
   if (m.kind === "notice") notify(m.text);
   if (m.kind === "action") action(m.cmd);
   if (m.kind === "region") regionOK = m.ok;
+  if (m.kind === "visitCheck") {
+    const ok = !state.home && state.active === m.id && state.tabs.length === 1 &&
+      current().url === m.url && !current().busy && addr.value === m.url &&
+      addr.offsetWidth > 0 && db.history.length === m.step + 1 &&
+      db.history[0]?.url === m.url && tablist.querySelector('[aria-selected="true"]')?.dataset.tab === String(m.id);
+    send("visitReady", {id: m.id, step: m.step, ok});
+  }
   if (m.kind === "benchmarkShell") {
     const report = async () => {
       await document.fonts.ready;
@@ -1474,6 +1546,22 @@ function checkLargeLibrary() {
     db = previous;
     renderBar();
   }
+}
+async function checkHistoryFilters(wait, url) {
+  await wait("visit history reaches shell", () => db.history[0]?.url === url + "second" &&
+    db.history[1]?.url === url);
+  action("history");
+  const host = $("#historyHost"), range = $("#historyRange"), filter = $("#filter");
+  host.value = new URL(url).hostname;
+  host.dispatchEvent(new Event("change"));
+  range.value = "7";
+  range.dispatchEvent(new Event("change"));
+  filter.value = "second";
+  filter.dispatchEvent(new Event("input"));
+  await wait("combined history filters", () => host.value === "127.0.0.1" && range.value === "7" &&
+    $$("#rows [data-go]").length === 1 && $("#rows [data-go]").dataset.go === url + "second" &&
+    $("#historyTools [data-action=clear]").textContent.includes("Clear all history"));
+  hide();
 }
 async function checkBookmarkEdits(wait, url) {
   action("stars");
@@ -1585,6 +1673,7 @@ async function checkDesktop(url) {
     await checkBookmarkEdits(wait, url);
     go(url + "second");
     await wait("WebKit second page", () => current().title === "Luma Second" && !current().busy);
+    await checkHistoryFilters(wait, url);
     send("back");
     await wait("WebKit history", () => current().title === "Luma First" && !current().busy);
     go(url + "download");
@@ -1675,6 +1764,7 @@ async function check(url, online) {
     await checkBookmarkEdits(wait, url);
     go(url + "second");
     await wait("second page", () => current().title === "Luma Second" && !current().busy);
+    await checkHistoryFilters(wait, url);
     $("#back").click();
     await wait("back", () => current().title === "Luma First" && !current().busy && state.forward);
     $("#forward").click();

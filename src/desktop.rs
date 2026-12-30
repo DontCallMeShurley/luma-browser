@@ -159,11 +159,19 @@ impl App {
         i18n::select(self.db.locale);
         tell(json!({"kind":"locale","locale":self.db.locale,"labels":self.db.locale.labels()}));
     }
-    fn save(&self) {
+    fn persist(&self) {
         if self.db.save(&self.dir).is_err() {
             notice("Could not save the profile or update its backup")
         }
+    }
+    fn save(&self) {
+        self.persist();
         self.library();
+    }
+    fn save_visit(&self) {
+        // The next state message already carries the active tab's zoom.
+        self.persist();
+        tell(json!({"kind":"historyUpdated","history":self.db.history}));
     }
     fn sync(&self) {
         let t = self.current();
@@ -365,7 +373,7 @@ impl App {
                 tab.zoom = self.db.zoom(&tab.url);
                 native("zoom", id, &tab.zoom.to_string());
                 self.db.visit(tab.link());
-                self.save();
+                self.save_visit();
             }
         }
         self.sync();

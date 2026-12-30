@@ -28,6 +28,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def handle_one_request(self):
+        # A browser can close a speculative socket without sending an HTTP
+        # request. Preserve errors on any actual request or response.
+        try:
+            super().handle_one_request()
+        except ConnectionResetError:
+            if getattr(self, "raw_requestline", None):
+                raise
+            self.close_connection = True
+
     def reply(self, body=b""):
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")

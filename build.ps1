@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$Test,[switch]$Online,[switch]$Package)
+param([switch]$Test,[switch]$Online,[switch]$Package,[switch]$MeasureBackups)
 $ErrorActionPreference = 'Stop'
 $toolsDir = Join-Path $env:LOCALAPPDATA 'LumaBuild'
 $names = @('Path','Lib','Include','RUSTUP_HOME','CARGO_HOME','CARGO_TARGET_DIR','CARGO_BUILD_JOBS','CARGO_ENCODED_RUSTFLAGS','LUMA_NOTICES_FILE')
@@ -36,9 +36,16 @@ try {
         ) -join [char]31
     }
     $env:LUMA_NOTICES_FILE = $null
-    if($Test -or $Online){
+    if($Test -or $Online -or $MeasureBackups){
         cargo.exe test --release --locked
         if($LASTEXITCODE){throw 'Unit tests failed'}
+    }
+    if($MeasureBackups){
+        $lines = cargo.exe test --locked --release profile::tests::measure_backup_preparation -- --exact --ignored --nocapture --test-threads=1
+        if($LASTEXITCODE){throw 'Backup measurement failed'}
+        $sample = @($lines | Where-Object { $_.StartsWith('BACKUP_MEASUREMENT ') })
+        if($sample.Count -ne 1){throw 'Missing backup measurement'}
+        $sample[0].Substring('BACKUP_MEASUREMENT '.Length) | Set-Content backup.json -Encoding utf8
     }
     if($Package){
         $env:LUMA_NOTICES_FILE = Join-Path $env:CARGO_TARGET_DIR 'LumaNotices.txt'

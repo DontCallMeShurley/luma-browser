@@ -9,6 +9,7 @@ use std::{
 
 const PRIMARY: &str = "library.json";
 const BACKUP: &str = "library.recovery.json";
+const EMPTY_HISTORY: &[u8] = br#"{"history":[]"#;
 
 pub struct Opened {
     pub library: Library,
@@ -75,11 +76,39 @@ fn load(path: &Path) -> io::Result<Library> {
     Ok(library)
 }
 
-fn snapshot(dir: &Path, library: &Library) -> io::Result<()> {
-    let path = dir.join(BACKUP);
+// Only examine bytes just serialized from Library. Let serde find the end of
+// history, including nested arrays and escaped strings in page titles.
+fn recovery_tail(primary: &[u8]) -> Option<&[u8]> {
+    let fields = primary.strip_prefix(br#"{"history":"#)?;
+    if !fields.starts_with(b"[") {
+        return None;
+    }
+    let mut stream =
+        serde_json::Deserializer::from_slice(fields).into_iter::<serde::de::IgnoredAny>();
+    stream.next()?.ok()?;
+    let (history, tail) = fields.split_at_checked(stream.byte_offset())?;
+    (history.ends_with(b"]") && tail.starts_with(br#","stars":["#) && tail.ends_with(b"}"))
+        .then_some(tail)
+}
+
+fn structured_backup(library: &Library) -> io::Result<Vec<u8>> {
     let mut data = serde_json::to_value(library)?;
     data["history"] = serde_json::json!([]);
-    let bytes = serde_json::to_vec(&data)?;
+    Ok(serde_json::to_vec(&data)?)
+}
+
+fn snapshot(dir: &Path, library: &Library, primary: &[u8]) -> io::Result<()> {
+    let path = dir.join(BACKUP);
+    if let Some(tail) = recovery_tail(primary) {
+        // Match the actual bytes, even if a replacement kept the size and
+        // timestamp. On a visit, usually no new backup buffer is needed.
+        if fs::read(&path).is_ok_and(|s| s.strip_prefix(EMPTY_HISTORY) == Some(tail)) {
+            return Ok(());
+        }
+        return atomic_write(&path, &[EMPTY_HISTORY, tail].concat());
+    }
+    // A future schema or serializer may put history elsewhere.
+    let bytes = structured_backup(library)?;
     if fs::read(&path).is_ok_and(|s| s == bytes) {
         return Ok(());
     }
@@ -91,7 +120,8 @@ pub fn open(dir: &Path) -> io::Result<Opened> {
     let backup = dir.join(BACKUP);
     match load(&path) {
         Ok(library) => {
-            let recovery_ready = snapshot(dir, &library).is_ok();
+            let recovery_ready = serde_json::to_vec(&library)
+                .is_ok_and(|bytes| snapshot(dir, &library, &bytes).is_ok());
             Ok(Opened {
                 library,
                 recovered: false,
@@ -127,13 +157,15 @@ pub fn open(dir: &Path) -> io::Result<Opened> {
     }
 }
 
-fn write_primary(dir: &Path, library: &Library) -> io::Result<()> {
-    atomic_write(&dir.join(PRIMARY), &serde_json::to_vec(library)?)
+fn write_primary(dir: &Path, library: &Library) -> io::Result<Vec<u8>> {
+    let bytes = serde_json::to_vec(library)?;
+    atomic_write(&dir.join(PRIMARY), &bytes)?;
+    Ok(bytes)
 }
 
 pub fn save(dir: &Path, library: &Library) -> io::Result<()> {
-    write_primary(dir, library)?;
-    snapshot(dir, library)
+    let primary = write_primary(dir, library)?;
+    snapshot(dir, library, &primary)
 }
 
 // If the primary file fails, keep both the previous library and the editor.
@@ -147,11 +179,11 @@ pub fn change_bookmarks(
     let mut edited = library.stars.clone();
     let count = crate::bookmarks::apply(&mut edited, msg, tabs)?;
     std::mem::swap(&mut library.stars, &mut edited);
-    if write_primary(dir, library).is_err() {
+    let Ok(primary) = write_primary(dir, library) else {
         library.stars = edited;
         return Err("Could not save bookmarks. Check the profile folder.");
-    }
-    Ok((count, snapshot(dir, library).is_ok()))
+    };
+    Ok((count, snapshot(dir, library, &primary).is_ok()))
 }
 
 #[cfg(test)]
@@ -220,12 +252,17 @@ pub(crate) mod tests {
         let tmp = Temp::new();
         let path = tmp.0.join(PRIMARY);
         fs::write(&path,br#"{"stars":[{"url":"https://example.org","title":"Demo"}],"pins":[],"history":[{"url":"https://history.invalid/"}]}"#).unwrap();
+        let original = fs::read(&path).unwrap();
+        let mut old = serde_json::to_value(load(&path).unwrap()).unwrap();
+        old["history"] = serde_json::json!([]);
+        let backup = tmp.0.join(BACKUP);
+        fs::write(&backup, serde_json::to_vec(&old).unwrap()).unwrap();
         let opened = open(&tmp.0).unwrap();
         assert!(opened.recovery_ready && !opened.recovered);
         assert_eq!(opened.library.history.len(), 1);
-        assert!(!fs::read_to_string(tmp.0.join(BACKUP))
-            .unwrap()
-            .contains("history.invalid"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_recovery(&tmp.0, &opened.library);
+        assert!(recovery_tail(&fs::read(&backup).unwrap()).is_some());
         fs::write(&path, b"{").unwrap();
         let restored = open(&tmp.0).unwrap();
         assert!(restored.recovered && restored.library.history.is_empty());
@@ -250,5 +287,165 @@ pub(crate) mod tests {
         let restored = open(&tmp.0).unwrap();
         assert_eq!(restored.library.theme, "green");
         assert!(restored.library.stars.is_empty() && restored.recovered);
+    }
+
+    fn assert_recovery(dir: &Path, db: &Library) {
+        let mut expected = serde_json::to_value(db).unwrap();
+        expected["history"] = serde_json::json!([]);
+        let bytes = fs::read(dir.join(BACKUP)).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            expected
+        );
+    }
+
+    #[test]
+    fn recovery_skips_nested_and_escaped_history_as_one_value() {
+        let tmp = Temp::new();
+        let mut db = Library::default();
+        db.history.push(Link {
+            title: "Private\u{0}\n\\\"}],\"stars\":[{\"history\":[]}".into(),
+            url: r#"https://private.invalid/?"}],"stars":[{\"url\":\"secret\"}]"#.into(),
+            folders: vec![r#"],"stars":["#.into(), "Café 📚".into()],
+            ..Default::default()
+        });
+        db.stars
+            .push(Link::new(r#"Keep ],"history":["#, "https://saved.invalid/"));
+        db.save(&tmp.0).unwrap();
+        let primary = fs::read(tmp.0.join(PRIMARY)).unwrap();
+        assert_eq!(primary, serde_json::to_vec(&db).unwrap());
+        assert!(recovery_tail(&primary).is_some());
+        assert_recovery(&tmp.0, &db);
+
+        // Unexpected shapes must fall back to the structured library.
+        for invalid in [
+            br#"{"history":[{"title":"unterminated"#.as_slice(),
+            br#"{"history":"[]","stars":[]}"#,
+            br#"{"history":[],"other":[],"stars":[]}"#,
+            br#"{"stars":[],"history":[]}"#,
+        ] {
+            assert!(recovery_tail(invalid).is_none());
+            snapshot(&tmp.0, &db, invalid).unwrap();
+            assert_recovery(&tmp.0, &db);
+        }
+    }
+
+    #[test]
+    fn visits_keep_current_backup_and_repair_changed_or_missing_copies() {
+        let tmp = Temp::new();
+        let path = tmp.0.join(BACKUP);
+        let mut db = Library::default();
+        db.site_zoom.insert("example.org".into(), 1.25);
+        db.save(&tmp.0).unwrap();
+        let original = fs::read(&path).unwrap();
+        let stamp = UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+        let set_stamp = || {
+            OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(stamp)
+                .unwrap();
+        };
+        set_stamp();
+        db.visit(Link::new("Private", "https://history.invalid/"));
+        db.save(&tmp.0).unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), stamp);
+        assert_eq!(load(&tmp.0.join(PRIMARY)).unwrap().history.len(), 1);
+
+        db.theme = "custom".into();
+        db.save(&tmp.0).unwrap();
+        assert_recovery(&tmp.0, &db);
+        set_stamp();
+        let current = fs::read(&path).unwrap();
+        assert_eq!(original.len(), current.len());
+        assert_ne!(original, current);
+        for changed in [Some(original), Some(b"{".to_vec()), None] {
+            if let Some(bytes) = changed {
+                fs::write(&path, bytes).unwrap();
+                set_stamp();
+            } else {
+                fs::remove_file(&path).unwrap();
+            }
+            db.visit(Link::new("Reloaded", "https://history.invalid/"));
+            db.save(&tmp.0).unwrap();
+            assert_eq!(fs::read(&path).unwrap(), current);
+        }
+    }
+
+    #[test]
+    fn failed_backup_does_not_undo_bookmarks_and_next_visit_retries() {
+        let tmp = Temp::new();
+        let path = tmp.0.join(BACKUP);
+        fs::create_dir(&path).unwrap();
+        let mut db = Library::default();
+        let msg = serde_json::json!({"cmd":"saveBookmark","url":"https://saved.invalid/","title":"Keep","folder":""});
+        let edited = change_bookmarks(&tmp.0, &mut db, &msg, []);
+        let failed = db.save(&tmp.0);
+        fs::remove_dir(&path).unwrap();
+        assert_eq!(edited, Ok((1, false)));
+        assert!(failed.is_err());
+        assert_eq!(load(&tmp.0.join(PRIMARY)).unwrap().stars[0].title, "Keep");
+        db.visit(Link::new("Private", "https://history.invalid/"));
+        db.save(&tmp.0).unwrap();
+        assert_recovery(&tmp.0, &db);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode measurement, no filesystem access"]
+    fn measure_backup_preparation() {
+        use std::{hint::black_box, time::Instant};
+        let links = |kind: &str, count: u64| -> Vec<Link> {
+            (0..count)
+                .map(|i| Link {
+                    title: format!("{kind} {i}"),
+                    url: format!("https://example.test/{kind}/{i}"),
+                    time: 1_700_000_000 + i,
+                    ..Default::default()
+                })
+                .collect()
+        };
+        let db = Library {
+            stars: links("bookmark", 5_000),
+            history: links("visit", 400),
+            pins: vec![],
+            ..Default::default()
+        };
+        let old = structured_backup(&db).unwrap();
+        let bytes = serde_json::to_vec(&db).unwrap();
+        let new = [EMPTY_HISTORY, recovery_tail(&bytes).unwrap()].concat();
+        let parse = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).unwrap();
+        let expected = parse(&old);
+        assert_eq!(expected["history"], serde_json::json!([]));
+        assert_eq!(parse(&new), expected);
+
+        // Both routes include primary serialization and compare the exact
+        // bytes of their own previous backup. Alternate which runs first.
+        let mut samples = [Vec::new(), Vec::new()];
+        for i in 0..22usize {
+            for mode in [i % 2, 1 - i % 2] {
+                let start = Instant::now();
+                let primary = serde_json::to_vec(black_box(&db)).unwrap();
+                let matches = if mode == 0 {
+                    structured_backup(black_box(&db)).unwrap() == old
+                } else {
+                    new.strip_prefix(EMPTY_HISTORY) == Some(recovery_tail(&primary).unwrap())
+                };
+                black_box(matches);
+                drop(black_box(primary));
+                let ns = start.elapsed().as_nanos();
+                assert!(matches);
+                if i >= 2 {
+                    samples[mode].push(ns);
+                }
+            }
+        }
+        println!(
+            "\nBACKUP_MEASUREMENT {}",
+            serde_json::json!({
+                "bookmarks":db.stars.len(), "history":db.history.len(), "unit":"ns",
+                "warmup_pairs":2, "old":samples[0], "new":samples[1]
+            })
+        );
     }
 }

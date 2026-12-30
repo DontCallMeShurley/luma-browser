@@ -135,6 +135,7 @@ pub struct Browser {
     session_write_failed: bool,
     test_origin: Option<String>,
     benchmark_url: Option<String>,
+    visits: Option<crate::visit_check::Visits>,
     startup_notice: Option<&'static str>,
     page_controller: Option<Event>,
 }
@@ -169,6 +170,8 @@ impl Browser {
             last_session: None,
             session_write_failed: false,
             test_origin: None,
+            visits: (testing && std::env::args_os().any(|a| a == "--benchmark-visits"))
+                .then(crate::visit_check::Visits::default),
             benchmark_url: if testing {
                 std::env::args_os()
                     .filter_map(|a| {
@@ -189,6 +192,9 @@ impl Browser {
             testing,
             video: false,
         };
+        if app.visits.is_some() && app.benchmark_url.is_none() {
+            return Err("The navigation test requires a loopback benchmark port".into());
+        }
         app.prepare_startup();
         Ok(app)
     }
@@ -319,7 +325,7 @@ impl Browser {
         self.tell(json!({"kind":"locale","locale":locale,"labels":locale.labels()}));
     }
     fn library(&self) {
-        // Serialize the borrowed library directly on every visit.
+        // Serialize a full snapshot for startup and explicit library changes.
         #[derive(serde::Serialize)]
         struct LibraryMessage<'a> {
             kind: &'static str,
@@ -330,11 +336,30 @@ impl Browser {
             data: &self.db,
         })
     }
-    fn save(&self) {
-        if self.db.save(&self.dir).is_err() {
-            self.notify("Could not save the profile or update its backup")
+    fn persist(&self) -> bool {
+        let saved = self.db.save(&self.dir).is_ok();
+        if !saved {
+            self.notify("Could not save the profile or update its backup");
         }
+        saved
+    }
+    fn save(&self) {
+        self.persist();
         self.library();
+    }
+    fn save_visit(&self) -> bool {
+        // The next state message already carries the active tab's zoom.
+        #[derive(serde::Serialize)]
+        struct HistoryMessage<'a> {
+            kind: &'static str,
+            history: &'a [Link],
+        }
+        let saved = self.persist();
+        self.tell(HistoryMessage {
+            kind: "historyUpdated",
+            history: &self.db.history,
+        });
+        saved
     }
     unsafe fn sync(&self) {
         if !self.ready {
@@ -534,6 +559,19 @@ impl Browser {
                     self.tell(json!({"kind":"benchmarkShell","id":self.active,"url":url}));
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
+                }
+            }
+            "visitReady" if self.testing && self.ready => {
+                if let (Some(visits), Some(base)) = (&mut self.visits, &self.benchmark_url) {
+                    if m["ok"] != true
+                        || m["id"].as_u64() != Some(self.active)
+                        || self.tabs.len() != 1
+                    {
+                        return Err("Navigation shell did not show the selected page".into());
+                    }
+                    let step = m["step"].as_u64().ok_or("Missing visit step")? as usize;
+                    visits.confirm(base, step, &self.db.history)?;
+                    fs::File::create_new(self.dir.join(format!("benchmark-visit-{step}")))?;
                 }
             }
             "benchmarkShellReady" if self.testing && self.ready && self.benchmark_url.is_some() => {
@@ -1128,9 +1166,21 @@ impl Browser {
                     }
                     let valid_page = t.update();
                     if valid_page && matches!(e, Event::Visit(_)) {
-                        if let Some(origin) = &self.benchmark_url {
-                            return Ok(t.url != format!("{origin}finish"));
-                        }
+                        let visit = if let Some(origin) = &self.benchmark_url {
+                            if let Some(visits) = &mut self.visits {
+                                if self.active != id {
+                                    return Err("Unexpected background benchmark navigation".into());
+                                }
+                                match visits.begin(origin, &t.url)? {
+                                    None => return Ok(false),
+                                    Some(step) => Some((step, t.url.clone())),
+                                }
+                            } else {
+                                return Ok(t.url != format!("{origin}finish"));
+                            }
+                        } else {
+                            None
+                        };
                         t.resumable = session::eligible(&t.url, self.test_origin.as_deref());
                         let target = self.db.zoom(&t.url);
                         if let Some(v) = &t.view {
@@ -1141,7 +1191,17 @@ impl Browser {
                             }
                         }
                         self.db.visit(t.link());
-                        self.save()
+                        let saved = self.save_visit();
+                        if let Some((step, url)) = visit {
+                            if !saved {
+                                return Err(
+                                    "Navigation benchmark could not save the test profile".into()
+                                );
+                            }
+                            self.sync();
+                            self.tell(json!({"kind":"visitCheck","step":step,"id":id,"url":url}));
+                            return Ok(true);
+                        }
                     }
                     self.sync()
                 }

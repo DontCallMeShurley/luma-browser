@@ -824,6 +824,18 @@ nav .icon svg {
 #panel .input:focus {
   border-color: var(--accent);
 }
+.historyFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  margin: 0 14px 10px;
+}
+#panel .historyFilters select {
+  margin: 0;
+  width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 #panel label,
 #panel p {
   display: block;

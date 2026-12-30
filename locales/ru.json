@@ -225,5 +225,13 @@
   "Use up to 160 characters for the bookmark title": "Название закладки должно содержать до 160 символов",
   "This bookmark changed. Open it again.": "Закладка изменилась. Откройте её заново.",
   "This folder no longer exists": "Эта папка больше не существует",
-  "Open tabs changed. Try again.": "Список вкладок изменился. Повторите попытку."
+  "Open tabs changed. Try again.": "Список вкладок изменился. Повторите попытку.",
+  "Filter by site": "Фильтр по сайту",
+  "All sites": "Все сайты",
+  "Filter by date": "Фильтр по дате",
+  "All dates": "Все даты",
+  "Today": "Сегодня",
+  "Last 7 days": "Последние 7 дней",
+  "Last 30 days": "Последние 30 дней",
+  "Clear all history": "Очистить всю историю"
 }

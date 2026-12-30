@@ -7,6 +7,8 @@ mod session;
 mod shell;
 mod smoke;
 mod tab_order;
+#[cfg(any(windows, test))]
+mod visit_check;
 
 #[cfg(windows)]
 include!("windows.rs");

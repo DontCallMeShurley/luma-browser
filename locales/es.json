@@ -225,5 +225,13 @@
   "Use up to 160 characters for the bookmark title": "Usa hasta 160 caracteres para el título del marcador",
   "This bookmark changed. Open it again.": "El marcador ha cambiado. Vuelve a abrirlo.",
   "This folder no longer exists": "Esta carpeta ya no existe",
-  "Open tabs changed. Try again.": "Las pestañas abiertas han cambiado. Vuelve a intentarlo."
+  "Open tabs changed. Try again.": "Las pestañas abiertas han cambiado. Vuelve a intentarlo.",
+  "Filter by site": "Filtrar por sitio",
+  "All sites": "Todos los sitios",
+  "Filter by date": "Filtrar por fecha",
+  "All dates": "Todas las fechas",
+  "Today": "Hoy",
+  "Last 7 days": "Últimos 7 días",
+  "Last 30 days": "Últimos 30 días",
+  "Clear all history": "Borrar todo el historial"
 }

@@ -52,7 +52,9 @@ fn post(e: Event) {
     });
 }
 fn trace(line: &str) {
-    if std::env::args_os().any(|s| s == "--self-test") {
+    if std::env::args_os().any(|s| s == "--self-test")
+        && !std::env::args_os().any(|s| s.to_string_lossy().starts_with("--benchmark-port="))
+    {
         use std::io::Write;
         let dir = std::env::temp_dir().join(format!("LumaCheck-{}", std::process::id()));
         if let Ok(mut file) = fs::OpenOptions::new()

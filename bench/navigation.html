@@ -1,0 +1,39 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Local navigation STEP_NUMBER</title>
+<link rel="icon" href="data:,">
+<style>
+  body { margin: 0; font: 16px/32px Arial, sans-serif; }
+  a { display: block; width: 320px; height: 32px; }
+</style>
+<a href="NEXT_PATH">Next page after STEP_NUMBER</a>
+<script>
+"use strict";
+const run = "RUN_TOKEN";
+const step = STEP_NUMBER;
+const next = document.querySelector("a");
+
+addEventListener("load", async () => {
+  await document.fonts.ready;
+  const rect = next.getBoundingClientRect();
+  const elapsed = performance.now();
+  const nav = performance.getEntriesByType("navigation")[0];
+  const response = await fetch("/layout", {
+    method: "POST",
+    body: JSON.stringify({
+      run, step, prior: window.name, origin: performance.timeOrigin, elapsed,
+      loaded: nav.loadEventStart, type: nav.type,
+      valid: document.readyState === "complete" && document.fonts.status === "loaded" &&
+        rect.width === 320 && rect.height === 32 && rect.left >= 0 && rect.top >= 0 &&
+        rect.right <= innerWidth && rect.bottom <= innerHeight
+    })
+  });
+  if (!response.ok) return;
+
+  // The same-origin browsing context carries the click time across documents.
+  // Start after the server has released this step. No storage or network calls.
+  const prefix = run + ":" + (step + 1) + ":";
+  window.name = prefix + (performance.timeOrigin + performance.now());
+  next.click();
+}, { once: true });
+</script>
