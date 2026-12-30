@@ -25,7 +25,7 @@ cargo build --locked --release
 bash scripts/package-webkit.sh
 ~~~
 
-The script creates the app bundle, applies an ad hoc signature, exercises the shell against a local page and archives the app. Distribution builds still need a verified signing identity and notarization.
+For a Universal 2 build, install both targets with `rustup target add x86_64-apple-darwin aarch64-apple-darwin` and run `bash scripts/package-webkit.sh --universal`. The script creates the app bundle, applies an ad hoc signature, checks all included architectures, exercises the host architecture against a local page and archives the app. Distribution builds still need a verified signing identity and notarization.
 
 ## Linux
 
@@ -44,7 +44,7 @@ sudo apt-get install build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-d
 
 ## Releases
 
-[Desktop CI](.github/workflows/desktop.yml) tests pushes and pull requests on Windows x64, Ubuntu x64, macOS arm64 and macOS x64. Only a push to `main` can publish. Set a new numeric version in `Cargo.toml` and `Cargo.lock` and write brief English notes under `.github/releases/vX.Y.Z.md`. Once the matrix passes, CI verifies the packages and creates a release with checksums. Existing releases are skipped.
+[Desktop CI](.github/workflows/desktop.yml) tests pushes and pull requests on Windows x64, Ubuntu x64 and macOS Intel. The same Mac app includes Intel and Apple Silicon code. Select **Run workflow → Run the Universal 2 app on Apple Silicon** to run the native tests on arm64 when a runner is available. Only a push to `main` can publish. Set a new numeric version in `Cargo.toml` and `Cargo.lock` and write brief English notes under `.github/releases/vX.Y.Z.md`. Once the matrix passes, CI verifies the packages and creates a release with checksums. Existing releases are skipped.
 
 ## Contributions
 

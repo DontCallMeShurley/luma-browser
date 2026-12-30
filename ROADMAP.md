@@ -8,7 +8,7 @@
 - Single-writer profiles, atomic library updates and automatic bookmark recovery.
 - Optional recovery of up to 64 eligible HTTPS tabs. Background pages load on selection.
 - A bookmark bar that lays out only a window-sized set of links and groups folders in one pass.
-- Four desktop builds in CI and [reproducible Windows performance measurements](docs/benchmarks.md).
+- Three desktop packages in CI, including a Universal 2 Mac app, and [reproducible Windows performance measurements](docs/benchmarks.md).
 
 ## Next
 

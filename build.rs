@@ -118,7 +118,13 @@ fn build_webkit() {
     cc.args(["-O2", "-c", source, "-o"]).arg(&obj);
     println!("cargo:rustc-link-arg={}", obj.display());
     if mac {
-        cc.args(["-fobjc-arc", "-fblocks"]);
+        println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+        let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+            "aarch64" => "arm64",
+            "x86_64" => "x86_64",
+            other => panic!("Unsupported macOS architecture: {other}"),
+        };
+        cc.args(["-arch", arch, "-fobjc-arc", "-fblocks"]);
         for name in ["Cocoa", "WebKit", "QuartzCore", "CoreGraphics"] {
             println!("cargo:rustc-link-lib=framework={name}");
         }

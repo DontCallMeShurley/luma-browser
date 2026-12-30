@@ -4,15 +4,18 @@ from pathlib import Path
 import subprocess
 import sys
 
-target = next(s[6:] for s in subprocess.check_output(
+targets = sys.argv[2:] or [next(s[6:] for s in subprocess.check_output(
     ["rustc", "-vV"], text=True
-).splitlines() if s.startswith("host: "))
-metadata = json.loads(subprocess.check_output([
-    "cargo", "metadata", "--locked", "--format-version", "1",
-    "--offline", "--filter-platform", target,
-]))
+).splitlines() if s.startswith("host: "))]
+packages = {}
+for target in targets:
+    metadata = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--locked", "--format-version", "1",
+        "--offline", "--filter-platform", target,
+    ]))
+    packages.update((crate["id"], crate) for crate in metadata["packages"])
 notices = {}
-for crate in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
+for crate in sorted(packages.values(), key=lambda p: (p["name"], p["version"])):
     if not crate["source"]:
         continue
     folder = Path(crate["manifest_path"]).parent
