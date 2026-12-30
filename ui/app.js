@@ -503,7 +503,7 @@ function prepareSetting() {
     '<div id="nextViewSetting" data-setting="prepareNextView">' +
     optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true) +
     '<p class="note" id="nextViewNote">' +
-    esc(tr("After you open a page, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
+    esc(tr("When you open a page or a new tab, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
     '</p></div>';
 }
 document.addEventListener("change", (e) => {

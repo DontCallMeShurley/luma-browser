@@ -597,6 +597,20 @@ async function checkNextView(wait, url) {
   if (released.pending || released.reserved || released.source) throw Error("Kept inherited view");
   send("close", {id:live.reserved});
   await wait("back to original after cancelling", () => state.active === original && !state.home);
+  const none = await status("no spare after returning to the previous tab", true);
+  if (none.pending || none.source || none.reserved) throw Error("Rearmed on selection");
+  send("new");
+  await wait("focus a fresh tab without a spare", () => state.home && state.active > live.reserved &&
+    state.tabs.length === count + 1 && !current().url && document.activeElement === addr);
+  const fresh = await status("prepare after opening a fresh tab", true, true);
+  if (!fresh.pending || fresh.reserved !== state.active || fresh.source !== "next")
+    throw Error("Missing fresh Home reservation");
+  send("cancelPrepare", {id:live.reserved});
+  if ((await status("ignore cancellation for closed tab", true, true)).reserved !== fresh.reserved)
+    throw Error("Stale cancellation removed the new reservation");
+  send("close", {id:fresh.reserved});
+  await wait("return from newly prepared Home", () => state.active === original && !state.home);
+  if ((await status("release reservation on close", true)).pending) throw Error("Retained closed tab");
   send("open", {url});
   await wait("navigate with preparation enabled", () => current().url === url &&
     current().title === "Luma First" && !current().busy && state.tabs.length === count + 1);

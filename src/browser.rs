@@ -1283,8 +1283,20 @@ impl Browser {
         if focus {
             if self.active().home {
                 self.ui_cmd("address");
-                if keep && inserted {
-                    self.tell(json!({"kind":"preparedHome","id":id}));
+                // The spare may have expired while the reader was on the
+                // previous page. Start a blank only on a fresh foreground
+                // insertion, without renewing an inherited spare's timer.
+                let slot = Reservation::Next(id);
+                if inserted
+                    && slot.enabled(&self.db)
+                    && slot.keep(self.active(), true, id, self.seq)
+                {
+                    if !keep {
+                        self.reserve_blank(slot);
+                    }
+                    if self.blank.is_some() {
+                        self.tell(json!({"kind":"preparedHome","id":id}));
+                    }
                 }
             } else if !self.testing {
                 if let Some(v) = &self.active().view {

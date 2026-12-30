@@ -225,7 +225,7 @@
   "Pause timers and updates on eligible unpinned tabs after 5 minutes. Select to resume. This turns off Reduce background memory.": "Приостанавливает таймеры и обновления на подходящих незакреплённых вкладках через 5 минут. Выберите вкладку для продолжения. Отключает экономию памяти в фоне.",
   "Prepare new tabs while typing": "Готовить новые вкладки при вводе текста",
   "Keep a new tab ready": "Держать новую вкладку наготове",
-  "After you open a page, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.": "Когда вы открываете страницу, Luma до 10 секунд держит наготове одну пустую область для новой вкладки. Это расходует дополнительную память. Страницы заранее не загружаются.",
+  "When you open a page or a new tab, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.": "Когда вы открываете страницу или новую вкладку, Luma до 10 секунд держит наготове одну пустую область для новой вкладки. Это расходует дополнительную память. Страницы заранее не загружаются.",
   "Uses extra memory. Luma waits for Enter or a click before requesting a page.": "Расходует дополнительную память. Luma запрашивает страницу только после нажатия Enter или щелчка мышью.",
   "WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.": "WebView2 может экономить память, не закрывая неактивные вкладки. Возврат к ним может занять больше времени.",
   "WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords.": "Пароли сохраняет WebView2 в профиле Luma после вашего подтверждения. Отключение убирает новые предложения, уже сохранённые данные остаются.",
