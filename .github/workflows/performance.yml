@@ -80,6 +80,10 @@ jobs:
     name: Check desktop controls and measure history and bookmark updates
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Playwright Python 1.58.0 on Ubuntu 24.04 includes matching browser builds.
+    container:
+      image: mcr.microsoft.com/playwright/python@sha256:678457c4c323b981d8b4befc57b95366bb1bb6aa30057b1269f6b171e8d9975a
+      options: --shm-size=1g
     steps:
       - uses: actions/checkout@v6
         with:
@@ -87,10 +91,8 @@ jobs:
           persist-credentials: false
       - name: Set up isolated browser engines
         run: |
-          python3 -m venv "$RUNNER_TEMP/bench"
-          echo "$RUNNER_TEMP/bench/bin" >> "$GITHUB_PATH"
-          "$RUNNER_TEMP/bench/bin/python" -m pip install playwright==1.58.0 psutil==7.2.2
-          "$RUNNER_TEMP/bench/bin/python" -m playwright install --with-deps chromium webkit
+          python -m pip install --disable-pip-version-check playwright==1.58.0 psutil==7.2.2
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Check tab controls, bookmark editing, downloads and history filters
         run: |
           python -B bench/tabs.py
