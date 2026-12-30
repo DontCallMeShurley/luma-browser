@@ -82,6 +82,50 @@ def check_folder_speedup(message, machine):
             require(f"{ratio:.1f}×" in message.splitlines()[0], "folder speedup in release notes")
 
 
+def validate_pairs(section, metrics):
+    rows = section["samples"]
+    require(len(rows) == 12 and [(s["pair"], s["variant"]) for s in section["warmup"]] ==
+            [(0, "candidate"), (0, "baseline")], "sample count and warm-up")
+    for i, row in enumerate(rows):
+        pair = i // 2 + 1
+        variant = "baseline" if (pair + i) % 2 else "candidate"
+        require(row["pair"] == pair and row["variant"] == variant, "alternating shell order")
+    for metric in metrics:
+        for variant in ["baseline", "candidate"]:
+            times = [s[metric] for s in rows if s["variant"] == variant]
+            require(all(math.isfinite(t) and t > 0 for t in times), metric)
+            require(section["summary"][variant][metric] ==
+                    dict(median=median(times), min=min(times), max=max(times)), "shell summary")
+
+
+def check_first_layout(message, machine):
+    if machine["luma"] != "0.14.0":
+        return
+    report = json.loads((ROOT / "bench" / "first-layout-0.14.0.json").read_text(encoding="utf-8"))
+    require(report["revision"] == machine["revision"] and report["run"] == machine["run"]
+            and report["baseline"] == "885aa195a2314290f5a9ea900e760bf09a67f49e", "layout versions")
+    require(report["pairs"] == 6 and report["warmup_pairs"] == 1, "layout workload")
+    for case, size in [("default", (0, 0, 6)), ("populated", (5000, 400, 8))]:
+        profile = report["scenarios"][case]
+        require((profile["bookmarks"], profile["history"], profile["pins"]) == size and
+                profile["show_bar"] == bool(size[0]) and profile["packet_count"] == 4 and
+                profile["total_bytes"] == sum(profile["packet_bytes"].values()), "startup profile")
+        for name, host in [("chromium", "windows"), ("webkit", "linux")]:
+            engine = report["engines"][name]
+            require(engine["host"] == host, "layout platform")
+            section = engine["scenarios"][case]
+            validate_pairs(section, ["layout_ms"])
+            require(section["calls"] == dict(baseline=dict(library=3, refresh=4),
+                                             candidate=dict(library=1, refresh=1)), "render counts")
+            visible = {s["visible_bookmarks"] for s in section["samples"] + section["warmup"]}
+            require(len(visible) == 1 and (min(visible) > 0 if size[0] else visible == {0}), "bar layout")
+    summary = report["engines"]["chromium"]["scenarios"]["populated"]["summary"]
+    before, after = (summary[v]["layout_ms"]["median"] for v in ("baseline", "candidate"))
+    intro = message.splitlines()[0]
+    require(f"**{before / after:.2f}× faster**" in intro and f"({before:.2f} → {after:.2f} ms" in intro,
+            "populated first layout in release notes")
+
+
 def check_large_tabs(message, machine):
     if machine["luma"] != "0.13.0":
         return
@@ -94,24 +138,15 @@ def check_large_tabs(message, machine):
     for name in ["chromium", "webkit"]:
         engine = report["engines"][name]
         require(engine["host"] == ("windows" if name == "chromium" else "linux"), "tab shell")
+        validate_pairs(engine, ["initial_ms", "updates_ms"])
         rows = engine["samples"]
-        require(len(rows) == 12 and [(s["pair"], s["variant"]) for s in engine["warmup"]] ==
-                [(0, "candidate"), (0, "baseline")], "tab sample count and warm-up")
         for key in ["initial_bytes", "updates_bytes", "visible_tabs"]:
             require(len({s[key] for s in rows + engine["warmup"]}) == 1 and rows[0][key] > 0, key)
-        for i, row in enumerate(rows):
-            pair = i // 2 + 1
-            variant = "baseline" if (pair + i) % 2 else "candidate"
-            require(row["pair"] == pair and row["variant"] == variant, "tab sample order")
+        for row in rows:
+            variant = row["variant"]
             require(row["visible_tabs"] <= row["rendered_tabs"] and
                     (row["rendered_tabs"] == 1000 if variant == "baseline" else row["rendered_tabs"] <= 128),
                     "tab layout")
-        for metric in ["initial_ms", "updates_ms"]:
-            for variant in ["baseline", "candidate"]:
-                times = [s[metric] for s in rows if s["variant"] == variant]
-                require(all(math.isfinite(t) and t > 0 for t in times), metric)
-                require(engine["summary"][variant][metric] ==
-                        dict(median=median(times), min=min(times), max=max(times)), "tab summary")
     summary = report["engines"]["chromium"]["summary"]
     before, after = (summary[v]["updates_ms"]["median"] for v in ("baseline", "candidate"))
     intro = message.splitlines()[0]
@@ -155,6 +190,7 @@ def main():
         message = render_notes(version, heading.group(), rows)
         check_folder_speedup(message, machine)
         check_large_tabs(message, machine)
+        check_first_layout(message, machine)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

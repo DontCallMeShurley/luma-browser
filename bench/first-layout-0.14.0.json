@@ -1,0 +1,540 @@
+{
+  "revision": "0d9ef6fd09c3cf9bd46e797aed1e2b67514e09c2",
+  "run": "52675221537",
+  "baseline": "885aa195a2314290f5a9ea900e760bf09a67f49e",
+  "candidate": "workspace",
+  "viewport": {
+    "width": 1280,
+    "height": 900
+  },
+  "pairs": 6,
+  "playwright": "1.58.0",
+  "warmup_pairs": 1,
+  "engines": {
+    "chromium": {
+      "version": "145.0.7632.6",
+      "host": "windows",
+      "html_sha256": {
+        "baseline": "f8bf7df5aad972712ccf829becd884a6aca04359e0f70673b8d05a8345fce12d",
+        "candidate": "64d2e733246d06128c2243af19232cf960dd5eb607bae58759a411fa705f06e2"
+      },
+      "scenarios": {
+        "default": {
+          "warmup": [
+            {
+              "pair": 0,
+              "variant": "candidate",
+              "layout_ms": 19,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 0,
+              "variant": "baseline",
+              "layout_ms": 13,
+              "visible_bookmarks": 0
+            }
+          ],
+          "samples": [
+            {
+              "pair": 1,
+              "variant": "baseline",
+              "layout_ms": 11.200000000011642,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 1,
+              "variant": "candidate",
+              "layout_ms": 10.200000000011642,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 2,
+              "variant": "candidate",
+              "layout_ms": 10.799999999988358,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 2,
+              "variant": "baseline",
+              "layout_ms": 12,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 3,
+              "variant": "baseline",
+              "layout_ms": 12.400000000023283,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 3,
+              "variant": "candidate",
+              "layout_ms": 11.400000000023283,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 4,
+              "variant": "candidate",
+              "layout_ms": 11.100000000034925,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 4,
+              "variant": "baseline",
+              "layout_ms": 11.5,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 5,
+              "variant": "baseline",
+              "layout_ms": 11.700000000011642,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 5,
+              "variant": "candidate",
+              "layout_ms": 11.100000000034925,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 6,
+              "variant": "candidate",
+              "layout_ms": 11.099999999976717,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 6,
+              "variant": "baseline",
+              "layout_ms": 11.799999999988358,
+              "visible_bookmarks": 0
+            }
+          ],
+          "calls": {
+            "baseline": {
+              "library": 3,
+              "refresh": 4
+            },
+            "candidate": {
+              "library": 1,
+              "refresh": 1
+            }
+          },
+          "summary": {
+            "baseline": {
+              "layout_ms": {
+                "median": 11.75,
+                "min": 11.200000000011642,
+                "max": 12.400000000023283
+              }
+            },
+            "candidate": {
+              "layout_ms": {
+                "median": 11.10000000000582,
+                "min": 10.200000000011642,
+                "max": 11.400000000023283
+              }
+            }
+          }
+        },
+        "populated": {
+          "warmup": [
+            {
+              "pair": 0,
+              "variant": "candidate",
+              "layout_ms": 20.5,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 0,
+              "variant": "baseline",
+              "layout_ms": 22.20000000001164,
+              "visible_bookmarks": 7
+            }
+          ],
+          "samples": [
+            {
+              "pair": 1,
+              "variant": "baseline",
+              "layout_ms": 20.20000000001164,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 1,
+              "variant": "candidate",
+              "layout_ms": 16.900000000023283,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 2,
+              "variant": "candidate",
+              "layout_ms": 16.400000000023283,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 2,
+              "variant": "baseline",
+              "layout_ms": 23.5,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 3,
+              "variant": "baseline",
+              "layout_ms": 22.70000000001164,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 3,
+              "variant": "candidate",
+              "layout_ms": 19.79999999998836,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 4,
+              "variant": "candidate",
+              "layout_ms": 15.299999999988358,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 4,
+              "variant": "baseline",
+              "layout_ms": 19.599999999976717,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 5,
+              "variant": "baseline",
+              "layout_ms": 19.20000000001164,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 5,
+              "variant": "candidate",
+              "layout_ms": 16.600000000034925,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 6,
+              "variant": "candidate",
+              "layout_ms": 19.79999999998836,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 6,
+              "variant": "baseline",
+              "layout_ms": 22.900000000023283,
+              "visible_bookmarks": 7
+            }
+          ],
+          "calls": {
+            "baseline": {
+              "library": 3,
+              "refresh": 4
+            },
+            "candidate": {
+              "library": 1,
+              "refresh": 1
+            }
+          },
+          "summary": {
+            "baseline": {
+              "layout_ms": {
+                "median": 21.45000000001164,
+                "min": 19.20000000001164,
+                "max": 23.5
+              }
+            },
+            "candidate": {
+              "layout_ms": {
+                "median": 16.750000000029104,
+                "min": 15.299999999988358,
+                "max": 19.79999999998836
+              }
+            }
+          }
+        }
+      }
+    },
+    "webkit": {
+      "version": "26.0",
+      "host": "linux",
+      "html_sha256": {
+        "baseline": "53c98eee6c933b8fb78fb03ca5f6001d013c9dd2224f0afbc713a5b14921e643",
+        "candidate": "1a9eec5eda80e12c60049b696e64f5db271f3002442d8c51a619a5e0ba68dfd6"
+      },
+      "scenarios": {
+        "default": {
+          "warmup": [
+            {
+              "pair": 0,
+              "variant": "candidate",
+              "layout_ms": 41.000000000000014,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 0,
+              "variant": "baseline",
+              "layout_ms": 47.000000000000014,
+              "visible_bookmarks": 0
+            }
+          ],
+          "samples": [
+            {
+              "pair": 1,
+              "variant": "baseline",
+              "layout_ms": 48,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 1,
+              "variant": "candidate",
+              "layout_ms": 44,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 2,
+              "variant": "candidate",
+              "layout_ms": 42,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 2,
+              "variant": "baseline",
+              "layout_ms": 41,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 3,
+              "variant": "baseline",
+              "layout_ms": 44,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 3,
+              "variant": "candidate",
+              "layout_ms": 45.000000000000014,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 4,
+              "variant": "candidate",
+              "layout_ms": 41,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 4,
+              "variant": "baseline",
+              "layout_ms": 44,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 5,
+              "variant": "baseline",
+              "layout_ms": 46,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 5,
+              "variant": "candidate",
+              "layout_ms": 39,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 6,
+              "variant": "candidate",
+              "layout_ms": 45,
+              "visible_bookmarks": 0
+            },
+            {
+              "pair": 6,
+              "variant": "baseline",
+              "layout_ms": 38,
+              "visible_bookmarks": 0
+            }
+          ],
+          "calls": {
+            "baseline": {
+              "library": 3,
+              "refresh": 4
+            },
+            "candidate": {
+              "library": 1,
+              "refresh": 1
+            }
+          },
+          "summary": {
+            "baseline": {
+              "layout_ms": {
+                "median": 44,
+                "min": 38,
+                "max": 48
+              }
+            },
+            "candidate": {
+              "layout_ms": {
+                "median": 43,
+                "min": 39,
+                "max": 45.000000000000014
+              }
+            }
+          }
+        },
+        "populated": {
+          "warmup": [
+            {
+              "pair": 0,
+              "variant": "candidate",
+              "layout_ms": 52.00000000000001,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 0,
+              "variant": "baseline",
+              "layout_ms": 93,
+              "visible_bookmarks": 7
+            }
+          ],
+          "samples": [
+            {
+              "pair": 1,
+              "variant": "baseline",
+              "layout_ms": 77,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 1,
+              "variant": "candidate",
+              "layout_ms": 72,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 2,
+              "variant": "candidate",
+              "layout_ms": 55,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 2,
+              "variant": "baseline",
+              "layout_ms": 78,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 3,
+              "variant": "baseline",
+              "layout_ms": 75,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 3,
+              "variant": "candidate",
+              "layout_ms": 55,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 4,
+              "variant": "candidate",
+              "layout_ms": 64,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 4,
+              "variant": "baseline",
+              "layout_ms": 77,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 5,
+              "variant": "baseline",
+              "layout_ms": 76,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 5,
+              "variant": "candidate",
+              "layout_ms": 56,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 6,
+              "variant": "candidate",
+              "layout_ms": 64,
+              "visible_bookmarks": 7
+            },
+            {
+              "pair": 6,
+              "variant": "baseline",
+              "layout_ms": 75,
+              "visible_bookmarks": 7
+            }
+          ],
+          "calls": {
+            "baseline": {
+              "library": 3,
+              "refresh": 4
+            },
+            "candidate": {
+              "library": 1,
+              "refresh": 1
+            }
+          },
+          "summary": {
+            "baseline": {
+              "layout_ms": {
+                "median": 76.5,
+                "min": 75,
+                "max": 78
+              }
+            },
+            "candidate": {
+              "layout_ms": {
+                "median": 60,
+                "min": 55,
+                "max": 72
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "metric": "Page clock from immediately before the original inline shell script through synchronous layout after the address action. Includes the ready handshake and decoding four prebuilt JSON messages in order. Message delivery is immediate in the same task.",
+  "excludes": "Browser startup, earlier document setup, native profile loading and serialization, real IPC and scheduling, paint, Playwright round trips, interaction checks and call counts.",
+  "scenarios": {
+    "default": {
+      "bookmarks": 0,
+      "history": 0,
+      "pins": 6,
+      "locale": "en",
+      "theme": "system",
+      "show_bar": false,
+      "revision": 1,
+      "packet_count": 4,
+      "packet_bytes": {
+        "locale": 43,
+        "library": 642,
+        "state": 245,
+        "action": 33
+      },
+      "total_bytes": 963,
+      "payload_sha256": "b66b5ec3685410884be330286d34942ac3d0cf1d05e5e1300918a195ef903d78"
+    },
+    "populated": {
+      "bookmarks": 5000,
+      "history": 400,
+      "pins": 8,
+      "locale": "es",
+      "theme": "dark",
+      "show_bar": true,
+      "revision": 1,
+      "packet_count": 4,
+      "packet_bytes": {
+        "locale": 15434,
+        "library": 497285,
+        "state": 252,
+        "action": 33
+      },
+      "total_bytes": 513004,
+      "payload_sha256": "afa787f1a1d10ae486908e3e03b755dd2f20d02d46af95fbb0dc90fa97038aa4"
+    }
+  },
+  "fixture_sha256": "178c90a06233ddbb1ee92051b7c2c412269af667b9fbe5be7a4eb9000d584c59"
+}

@@ -60,6 +60,7 @@ python bench/tabs.py
 python bench/tab_scrolling.py
 python bench/tab_search.py
 python bench/large_tabs.py --pairs 6 --output large-tabs.json
+python bench/first_layout.py --pairs 6 --output first-layout.json
 python bench/tab_switch.py --pairs 6 --output tab-switch.json
 python bench/downloads.py
 python bench/history_filters.py

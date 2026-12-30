@@ -16,7 +16,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Search engine choice | Partial | Partial | Partial | Three providers. Custom search templates and site shortcuts remain open. |
 | Local address suggestions | Partial | Partial | Partial | [Shell](../ui/app.js) suggests six distinct local matches. No synced suggestions. |
 | Address-bar actions | Gap | Gap | Gap | Test action keywords separately from ordinary web searches. |
-| Back, forward, reload and stop | Route | Route | Route | Follow two local links and traverse both directions. |
+| Back, forward, reload and stop | Route | Route | Route | Follow two local links in both directions. [Verify an updated script](../src/smoke.rs) after a forced reload. |
 | Open local files | Gap | Gap | Gap | Define isolated file handling before accepting local URLs. |
 | Find on page | Route | Route | Route | Test mixed case, next, previous, no results, clear and Escape. |
 | Print and save to PDF | Partial | Partial | Partial | Dialog entry points exist. Check cancellation, page ranges, printers and PDF output manually. |

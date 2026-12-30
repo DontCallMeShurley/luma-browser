@@ -28,6 +28,7 @@ English is the default even if your Windows, macOS or Linux account uses a diffe
 | Move the current tab left or right | Ctrl+Shift+Page Up / Page Down | Window → Move Tab Left / Right |
 | Reopen a closed tab | Ctrl+Shift+T | ⇧⌘T |
 | Reload | Ctrl+R | ⌘R |
+| Reload without cache | Ctrl+Shift+R or Ctrl+F5 | ⇧⌘R |
 | Toggle bookmark | Ctrl+D | ⌘D |
 | Bookmark all tabs | Ctrl+Shift+D | ⇧⌘D |
 | Open bookmarks | Ctrl+Shift+O | ⇧⌘O |

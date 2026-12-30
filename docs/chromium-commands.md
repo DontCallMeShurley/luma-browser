@@ -2,7 +2,7 @@
 
 This audit tracks **448 definitions** in [Chromium 159.0.8154.113’s command header](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h).
 The baseline for the three platform columns is [Luma at 64728d8](https://github.com/DontCallMeShurley/luma-browser/tree/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e).
-Rows updated through 0.13.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
+Rows updated through 0.14.0 link to the commits that added each command. See also [features outside this header](feature-coverage.md).
 The count includes platform branches, aliases, reserved ranges and menu placeholders.
 It measures how much of this one file is indexed. It cannot establish how many Chrome features Luma implements.
 
@@ -29,9 +29,9 @@ The page-menu sections below refer to actions in that menu, even when similar co
 
 | Platform | Mapped | Partial | Gap | Review | Platform-specific | External | Internal | Marker |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Windows | 49 | 41 | 125 | 89 | 16 | 68 | 7 | 53 |
-| macOS | 50 | 30 | 137 | 87 | 16 | 68 | 7 | 53 |
-| Linux | 45 | 33 | 133 | 92 | 17 | 68 | 7 | 53 |
+| Windows | 50 | 41 | 124 | 89 | 16 | 68 | 7 | 53 |
+| macOS | 50 | 31 | 136 | 87 | 16 | 68 | 7 | 53 |
+| Linux | 46 | 33 | 132 | 92 | 17 | 68 | 7 | 53 |
 
 Each row counts all 448 definitions. **Platform-specific** counts definitions for a different operating system. A mapped command may still have gaps in the [full workflow](feature-coverage.md).
 
@@ -84,8 +84,8 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 | [29](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L29 "IDC_HOME") | Navigate to the home page | Partial | Gap | Partial | [Windows][w-keys] · [Linux][l-keys] Alt+Home opens a new tab. |
 | [30](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L30 "IDC_OPEN_CURRENT_URL") | Open the entered address | Mapped | Mapped | Mapped | [Input][search] · [Windows][w-go] · [WebKit][k-go] |
 | [31](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L31 "IDC_STOP") | Stop loading | Mapped | Mapped | Mapped | [Windows][w-nav] · [WebKit][k-nav] · [macOS][m-view] |
-| [32](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L32 "IDC_RELOAD_BYPASSING_CACHE") | Reload without using cached resources | Gap | Gap | Gap | [Windows][w-nav] · [WebKit][k-nav] Only ordinary reload is wired. |
-| [33](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L33 "IDC_RELOAD_CLEARING_CACHE") | Clear the cache and reload | Gap | Gap | Gap | [Windows][w-nav] · [WebKit][k-nav] Only ordinary reload is wired. |
+| [32](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L32 "IDC_RELOAD_BYPASSING_CACHE") | Reload without using cached resources | Mapped | Partial | Mapped | [Windows][bypass-win] · [WebKit][bypass-host] · [Linux][bypass-linux] · [Test][bypass-test]. [macOS][bypass-mac] asks the origin to revalidate cached resources. |
+| [33](https://github.com/chromium/chromium/blob/159.0.8154.113/chrome/app/chrome_command_ids.h#L33 "IDC_RELOAD_CLEARING_CACHE") | Clear the cache and reload | Gap | Gap | Gap | [Reload][bypass-test] leaves the rest of the cache in place. |
 
 ## Windows and tab selection
 
@@ -703,6 +703,11 @@ python scripts/check-commands.py --evidence --header chrome_command_ids.h
 [w-keys]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/engine.rs#L67-L106
 [w-mute]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/browser.rs#L747-L761
 [w-nav]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/browser.rs#L773-L805
+[bypass-win]: https://github.com/DontCallMeShurley/luma-browser/blob/f4b060844f520842052a46ba90b92a576fc90ea4/src/engine.rs#L370-L377
+[bypass-host]: https://github.com/DontCallMeShurley/luma-browser/blob/f4b060844f520842052a46ba90b92a576fc90ea4/src/desktop.rs#L553-L557
+[bypass-mac]: https://github.com/DontCallMeShurley/luma-browser/blob/f4b060844f520842052a46ba90b92a576fc90ea4/native/macos.m#L573-L584
+[bypass-linux]: https://github.com/DontCallMeShurley/luma-browser/blob/f4b060844f520842052a46ba90b92a576fc90ea4/native/linux.c#L961-L966
+[bypass-test]: https://github.com/DontCallMeShurley/luma-browser/blob/f4b060844f520842052a46ba90b92a576fc90ea4/ui/app.js#L2011-L2028
 [w-new]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/browser.rs#L708-L746
 [w-open]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/browser.rs#L482-L497
 [w-star]: https://github.com/DontCallMeShurley/luma-browser/blob/64728d88bee9e8eeb1f5b06a8d8bbe17c2ba616e/src/browser.rs#L825-L846
