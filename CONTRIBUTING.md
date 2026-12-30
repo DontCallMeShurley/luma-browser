@@ -69,6 +69,8 @@ python bench/tab_switch.py --pairs 6 --output tab-switch.json
 python bench/selection.py --pairs 6 --output selection.json
 python bench/downloads.py
 python bench/history_filters.py
+python bench/history_groups.py
+python bench/history_list.py --pairs 6 --output history-list.json
 python bench/history_delta.py --pairs 6 --output history-updates.json
 python bench/bookmark_edit.py
 python bench/bookmark_folder.py --pairs 6 --output folder-list.json

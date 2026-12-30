@@ -66,6 +66,8 @@ Select a folder on the bookmarks bar or use **Bookmarks → Folders** for nested
 
 ## History
 
+Choose **Group by site** to expand visits under each hostname. The first 32 visits or sites appear immediately. **Show all** reveals the rest. Search and **Delete matches** include results outside the first page and in collapsed groups.
+
 Open **Menu → History** with **Ctrl+H** on Windows and Linux or **⌘Y** on macOS. Search titles and URLs, then narrow the results by exact hostname and date. `example.com` and `www.example.com` are separate sites. **Today**, **Last 7 days** and **Last 30 days** count local calendar days, including today.
 
 Luma keeps up to 400 distinct HTTP or HTTPS URLs, newest first. Revisiting a URL moves it to the top. Luma skips URLs over 4,096 bytes or containing a username or password.

@@ -62,7 +62,7 @@ Google account integration has separate [access requirements](https://www.chromi
 | Manage bookmark folders | Partial | Partial | Partial | [Open](../bench/bookmark_folder.py) or [rename](../bench/folder_rename.py) nested folders, move entries or bookmark all tabs. Manual reordering is missing. |
 | Import and export bookmarks | Gap | Gap | Gap | Provide an explicit file picker and an import preview. |
 | History list, search and remove | Route | Route | Route | Local history has a 400-entry cap. |
-| Filter history by date, site or visit group | Partial | Partial | Partial | [Tests](../bench/history_filters.py) cover exact hostnames and local dates. Related visits are not grouped. |
+| Filter history by date, site or visit group | Partial | Partial | Partial | [Group visits by hostname](../bench/history_groups.py) or [filter by date and site](../bench/history_filters.py). Topic grouping remains open. |
 | Clear history and recovery | Route | Route | Route | [Tests](../bench/history_filters.py) cover filtered deletion, cancellation and new visits during confirmation. |
 | Clear cookies, site storage and cached files | Gap | Gap | Gap | Require clear scope, time range and confirmation. |
 | Save and manage downloads | Partial | Partial | Partial | Windows opens WebView2. Mac and Linux support save, progress, cancel and reveal. [Tests](../bench/downloads.py) cover the panel. Check dialogs and file managers manually. Resume and retry are missing on WebKit. |

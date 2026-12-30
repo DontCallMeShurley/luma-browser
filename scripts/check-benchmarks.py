@@ -93,7 +93,8 @@ def validate_pairs(section, metrics, count=6):
     for metric in metrics:
         for variant in ["baseline", "candidate"]:
             times = [s[metric] for s in rows if s["variant"] == variant]
-            require(all(math.isfinite(t) and (t >= 0 if metric == "startup_minus_page_ms" else t > 0)
+            coarse = metric in ("startup_minus_page_ms", "open_ms", "full_ms", "search_ms", "search_full_ms")
+            require(all(math.isfinite(t) and (t >= 0 if coarse else t > 0)
                         for t in times), metric)
             require(section["summary"][variant][metric] ==
                     dict(median=median(times), min=min(times), max=max(times)), "shell summary")
@@ -386,6 +387,52 @@ def check_launch_claims(message, pair):
             "paired comparison baseline and wins")
 
 
+def check_history(report):
+    machine = report["machine"]
+    data = report["history_list"]
+    require(data["revision"] == machine["revision"] and data["baseline"] == "84a02aa1539e0e8bccd66992aa00d132a447517c"
+            and data["pairs"] == 6 and data["warmup_pairs"] == 1, "history source and pairs")
+    require((data["visits"], data["sites"], data["batch"], data["search_hits"]) == (400, 20, 32, 134),
+            "history workload")
+    for engine, host in [("chromium", "windows"), ("webkit", "linux")]:
+        section = data["engines"][engine]
+        require(section["host"] == host, "history platform")
+        validate_pairs(section, ["open_ms", "full_ms", "search_ms", "search_full_ms"])
+        for row in section["samples"] + section["warmup"]:
+            candidate = row["variant"] == "candidate"
+            require(row["last_found"] is True and row["full_rows"] == 400 and row["search_full_rows"] == 134
+                    and row["open_rows"] == (32 if candidate else 400)
+                    and row["search_rows"] == (32 if candidate else 134)
+                    and row["full_clicks"] == row["search_clicks"] == int(candidate), "history page sizes")
+            require(row["full_ms"] >= row["open_ms"] and row["search_full_ms"] >= row["search_ms"],
+                    "history timing order")
+    checkpoint = report["checkpoint"]
+    cases = [("unchanged", 8), ("unchanged", 64), ("active_beyond_cap", 96),
+             ("pending_recovery", 64), ("selection_changed", 64)]
+    require(checkpoint["pairs"] == 20 and checkpoint["warmup_pairs"] == 2
+            and checkpoint["unit"] == "ns_per_batch"
+            and [(c["name"], c["tabs"]) for c in checkpoint["cases"]] == cases, "checkpoint workload")
+    for case in checkpoint["cases"]:
+        for variant in ("previous", "current"):
+            require(case["iterations"] == 1000 and len(case[variant]) == 20 and
+                    all(isinstance(n, int) and n > 0 for n in case[variant]), "checkpoint timings")
+    return data["engines"]["chromium"]
+
+
+def check_history_claims(message, section):
+    intro = message.splitlines()[0]
+    require("0.20.0" in intro and "Chromium" in intro and "400" in intro and "32" in intro,
+            "history comparison scope")
+    for key in ("open_ms", "full_ms"):
+        before, after = (section["summary"][v][key]["median"] for v in ("baseline", "candidate"))
+        require(f"{before:.2f} → {after:.2f} ms" in intro, "history timing in release notes")
+        if key == "open_ms" and "× faster" in intro:
+            rows = sorted(section["samples"], key=lambda r: (r["pair"], r["variant"]))
+            wins = sum(a[key] > b[key] for a, b in zip(rows[::2], rows[1::2]))
+            require(wins >= 5 and before > after > 0 and f"**{before / after:.2f}× faster**" in intro,
+                    "history first layout gain")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -402,14 +449,17 @@ def main():
     require(not report["navigation"]["failures"], "navigation failures")
     if version == "0.15.0":
         require("relaunch" in report and "profile_load" in report, "missing launch measurements")
-    if version in ("0.19.0", "0.20.0"):
+    if version in ("0.19.0", "0.20.0", "0.21.0"):
         require("traversal" in report, "missing history traversals")
     if version == "0.19.0":
         restore = check_restore(machine)
     if version == "0.20.0":
         require("launch_pair" in report, "missing paired launch measurement")
         launch = check_launch_pair(report)
-    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0"):
+    if version == "0.21.0":
+        check_launch_pair(report)
+        history = check_history(report)
+    if version in ("0.16.0", "0.17.0", "0.18.0", "0.19.0", "0.20.0", "0.21.0"):
         require("relaunch" in report and "memory" in report, "missing multi-tab measurements")
     rows = []
     memory = check_memory(report["memory"]) if "memory" in report else None
@@ -487,6 +537,8 @@ def main():
                     and f"{first:.2f} → {last:.2f} ms in Chromium" in message, "restore and new tab timings")
         if version == "0.20.0":
             check_launch_claims(message, launch)
+        if version == "0.21.0":
+            check_history_claims(message, history)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
