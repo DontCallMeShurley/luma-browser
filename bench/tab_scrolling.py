@@ -124,6 +124,8 @@ def exercise(page, host):
         page.keyboard.press(name)
         return page.evaluate("([name,i]) => qa.after(name, i, i)", [name, index])
 
+    # The toolbar becomes focusable when the first native tab state arrives.
+    page.evaluate("qa.state(0, 'initial')")
     page.locator("#address").focus()
     page.evaluate("qa.state(2500, 'middle', 'address')")
     page.locator("#tabs [aria-selected=true]").focus()
