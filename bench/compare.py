@@ -191,7 +191,7 @@ def command(name, exe, folder, port):
     ], env
 
 
-def measure(server, root, name, folder, slot=None):
+def measure(server, root, name, folder, slot=None, desktop=None):
     deadline = server.start + 35
     if not server.page_ready.wait(max(0, deadline - time.perf_counter())):
         raise TimeoutError(f"{name} did not report page layout")
@@ -203,6 +203,9 @@ def measure(server, root, name, folder, slot=None):
             if time.perf_counter() >= deadline or not root.is_running():
                 raise TimeoutError("Luma did not confirm shell layout. Check the executable version.")
             time.sleep(0.002)
+        startup = (time.perf_counter() - server.start) * 1000
+    if desktop:
+        bounds = desktop.wait_window(root, name, deadline)
         startup = (time.perf_counter() - server.start) * 1000
     server.release.set()
     if not server.loaded.wait(max(0, deadline - time.perf_counter())):
@@ -228,6 +231,8 @@ def measure(server, root, name, folder, slot=None):
     first = min(server.root_gets, default=0)
     if not 0 < first <= page <= startup:
         raise ValueError(f"{name} returned invalid first GET timing")
+    if desktop:
+        sample["window_size"] = bounds
     sample["first_get_ms"] = first
     sample["first_get_to_page_ms"] = page - first
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
@@ -235,7 +240,7 @@ def measure(server, root, name, folder, slot=None):
     return sample, tree[1:]
 
 
-def run(name, exe, profile=None, *, prepared=False):
+def run(name, exe, profile=None, *, prepared=False, desktop=None):
     if prepared and (name != "luma" or not profile or not profile.slot):
         raise ValueError("Preparation requires a Luma relaunch slot")
     slot = profile.slot if profile else None
@@ -258,15 +263,21 @@ def run(name, exe, profile=None, *, prepared=False):
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
+        launch = desktop.launch if desktop else subprocess.Popen
+        env.pop("LUMA_WINDOW_TEST", None)
+        if desktop and name == "luma":
+            env["LUMA_WINDOW_TEST"] = desktop.name
+        if desktop and name == "chrome":
+            args.remove("--headless=new")
         Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         server.start = time.perf_counter()
-        with subprocess.Popen(
+        with launch(
             args, env=env, startupinfo=startup,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as process:
             try:
-                sample, children = measure(server, psutil.Process(process.pid), name, folder, slot)
+                sample, children = measure(server, psutil.Process(process.pid), name, folder, slot, desktop)
                 # The sample is complete. Allow slow hosts time to flush the profile.
                 try:
                     status = process.wait(timeout=SHUTDOWN_TIMEOUT)
@@ -297,16 +308,20 @@ def run(name, exe, profile=None, *, prepared=False):
         return sample
 
 
-def compare(browsers, pairs, reuse_profiles, *, prepared=False):
+def compare(browsers, pairs, reuse_profiles, *, prepared=False, windowed=False):
     if prepared and not reuse_profiles:
         raise ValueError("Preparation requires reused test profiles")
     samples = []
     with ExitStack() as stack:
+        kwargs = {}
+        if windowed:
+            from windowed import Desktop
+            kwargs['desktop'] = stack.enter_context(Desktop())
         profiles = {name: ReusedProfile(name, stack) for name in browsers} if reuse_profiles else {}
         for pair in range(pairs + 1):
             order = list(browsers) if pair % 2 else list(reversed(browsers))
             for name in order:
-                result = run(name, browsers[name], profiles.get(name), prepared=prepared and name == "luma")
+                result = run(name, browsers[name], profiles.get(name), prepared=prepared and name == "luma", **kwargs)
                 if name == "luma":
                     if not pair:
                         has_phases = "phases_ms" in result
@@ -328,6 +343,7 @@ def main():
                         help="Restart each browser using its own temporary profile initialized by warm-up")
     parser.add_argument("--prepared", action="store_true",
                         help="Enable Keep a new tab ready for Luma with --reuse-profiles")
+    parser.add_argument("--windowed", action="store_true", help="Verify both window frames on a separate Windows desktop (requires pywin32)")
     parser.add_argument("--output", type=Path, help="Save measured samples as JSON")
     args = parser.parse_args()
     if os.name != "nt":
@@ -337,7 +353,7 @@ def main():
         parser.error("Provide both browser executables and a positive number of pairs")
     if args.prepared and not args.reuse_profiles:
         parser.error("--prepared requires --reuse-profiles")
-    samples = compare(browsers, args.pairs, args.reuse_profiles, prepared=args.prepared)
+    samples = compare(browsers, args.pairs, args.reuse_profiles, prepared=args.prepared, windowed=args.windowed)
     for name in browsers:
         for metric in (*METRICS, "first_get_ms", "first_get_to_page_ms"):
             values = [s[metric] for s in samples if s["browser"] == name]

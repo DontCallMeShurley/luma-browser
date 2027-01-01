@@ -1721,7 +1721,9 @@ impl Browser {
                 self.library();
                 if self.testing && self.benchmark_url.is_none() {
                     self.test_origin = Some(smoke::server()?);
-                } else if !self.testing {
+                } else if !self.testing
+                    || (self.benchmark_url.is_some() && startup::on_test_desktop())
+                {
                     let _ = ShowWindow(self.frame.hwnd, SW_SHOW);
                 }
                 self.startup();

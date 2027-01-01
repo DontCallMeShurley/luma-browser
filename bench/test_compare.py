@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
-from unittest.mock import Mock, call, patch
+from unittest.mock import MagicMock, Mock, call, patch
 
 import compare
 
@@ -23,13 +23,30 @@ class FirstGetTest(unittest.TestCase):
         self.clock = self.enterContext(patch.object(compare, "time"))
         self.enterContext(patch.object(Path, "is_file", return_value=True))
 
-    def measure(self, browser):
+    def measure(self, browser, desktop=None):
         root, child = Mock(pid=42), Mock()
         root.children.return_value = [child]
         child.name.return_value = "msedgewebview2.exe" if browser == "luma" else "chrome.exe"
         root.memory_info.return_value.private = child.memory_info.return_value.private = 2**20
         self.clock.perf_counter.return_value = 10.5
-        return compare.measure(self.server, root, browser, "synthetic")[0]
+        return compare.measure(self.server, root, browser, "synthetic", desktop=desktop)[0]
+
+    def test_windowed_requires_the_root_frame_after_layout(self):
+        self.server.root_gets = [100]
+        for browser in BROWSERS:
+            desktop = Mock()
+            desktop.wait_window.return_value = (1000, 800)
+            self.server.release.reset_mock()
+            row = self.measure(browser, desktop)
+            self.assertEqual(row["startup_ms"], 500.0)
+            self.assertEqual(row["page_ms"], 321.0)
+            self.assertEqual(row["window_size"], (1000, 800))
+            desktop.wait_window.assert_called_once()
+            self.server.release.reset_mock()
+            desktop.wait_window.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                self.measure(browser, desktop)
+            self.server.release.set.assert_not_called()
 
     def test_only_valid_root_dispatches_count(self):
         handler = Mock(server=self.server, path="/", headers={"Host": "wrong.invalid"})
@@ -77,7 +94,7 @@ class LaunchTest(unittest.TestCase):
         self.phases = PHASES
         self.prefs = b"{}"
 
-    def simulate(self, server, root, name, folder, slot):
+    def simulate(self, server, root, name, folder, slot, desktop=None):
         args = self.sub.Popen.call_args.args[0]
         env = self.sub.Popen.call_args.kwargs["env"]
         self.assertEqual(env["TMP"], folder)
@@ -119,6 +136,30 @@ class LaunchTest(unittest.TestCase):
         for call_args in self.sub.Popen.call_args_list:
             args = call_args.args[0]
             self.assertEqual("--benchmark-prepared-launch" in args, "--self-test" in args)
+
+    def test_windowed_uses_its_own_desktop_for_both_browsers(self):
+        windows = MagicMock()
+        desktop = windows.Desktop.return_value.__enter__.return_value
+        desktop.name = "LumaTrial-" + "a" * 24
+        desktop.launch = self.sub.Popen
+        with patch.dict("sys.modules", windowed=windows):
+            compare.compare(BROWSERS, 1, True, windowed=True)
+        windows.Desktop.assert_called_once()
+        windows.Desktop.return_value.__exit__.assert_called_once()
+        self.assertEqual(desktop.launch.call_count, 4)
+        for entry in desktop.launch.call_args_list:
+            args = entry.args[0]
+            self.assertNotIn("--headless=new", args)
+            self.assertEqual(entry.kwargs["env"].get("LUMA_WINDOW_TEST"),
+                             desktop.name if "--self-test" in args else None)
+
+    def test_headless_does_not_inherit_the_window_test(self):
+        with patch.dict("os.environ", LUMA_WINDOW_TEST="unexpected"):
+            compare.compare(BROWSERS, 1, False)
+        for entry in self.sub.Popen.call_args_list:
+            args = entry.args[0]
+            self.assertNotIn("LUMA_WINDOW_TEST", entry.kwargs["env"])
+            self.assertEqual("--headless=new" in args, "--self-test" not in args)
 
     def test_restarts(self):
         rows = compare.compare(BROWSERS, 6, True)

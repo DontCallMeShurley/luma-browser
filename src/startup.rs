@@ -55,6 +55,44 @@ pub fn test_dir(origin: Instant) -> Outcome<PathBuf> {
     Ok(std::env::temp_dir().join(format!("LumaCheck-{name}")))
 }
 
+/// Never display a test frame on the interactive desktop, even if a launcher
+/// drops lpDesktop or an environment variable is inherited unexpectedly.
+pub unsafe fn on_test_desktop() -> bool {
+    use windows::Win32::{
+        Foundation::HANDLE,
+        System::{
+            StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME},
+            Threading::GetCurrentThreadId,
+        },
+    };
+    let Ok(expected) = std::env::var("LUMA_WINDOW_TEST") else {
+        return false;
+    };
+    if !expected
+        .strip_prefix("LumaTrial-")
+        .is_some_and(|nonce| nonce.len() == 24 && nonce.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return false;
+    }
+    let Ok(desktop) = GetThreadDesktop(GetCurrentThreadId()) else {
+        return false;
+    };
+    let mut name = [0u16; 64];
+    GetUserObjectInformationW(
+        HANDLE(desktop.0),
+        UOI_NAME,
+        Some(name.as_mut_ptr().cast()),
+        std::mem::size_of_val(&name) as u32,
+        None,
+    )
+    .is_ok()
+        && name
+            .iter()
+            .copied()
+            .take_while(|u| *u != 0)
+            .eq(expected.encode_utf16())
+}
+
 pub fn mark(key: &'static str) {
     TIMELINE.with(|cell| {
         if let Some(Timeline { origin, phases, .. }) = cell.borrow_mut().as_mut() {
