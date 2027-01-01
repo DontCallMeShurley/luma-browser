@@ -14,9 +14,10 @@ BROWSERS = ("default", "prepared", "chrome")
 METRICS = ("one_to_eight_ms", "one_mib", "eight_mib")
 
 
-def measure(name, exe):
+def measure(name, exe, *, spare_renderer=False):
     prepared = name == "prepared"
-    row = memory.run("chrome" if name == "chrome" else "luma", exe, prepared=prepared)
+    row = memory.run("chrome" if name == "chrome" else "luma", exe, prepared=prepared,
+                     spare_renderer=prepared and spare_renderer)
     ram = memory.stage_medians(row, "private_working_set_bytes")
     result = {stage + "_mib": round(ram[stage] / 2**20, 2) for stage in ("one", "eight")}
     result["one_to_eight_ms"] = row["one_to_eight_ms"]
@@ -39,6 +40,8 @@ def main():
     chrome = Path(os.environ.get("ProgramFiles", "")) / "Google/Chrome/Application/chrome.exe"
     cli.add_argument("--chrome", type=Path, default=chrome)
     cli.add_argument("--output", type=Path, required=True)
+    cli.add_argument("--spare-renderer", action="store_true",
+                     help="Also request WebView2's experimental spare renderer in the prepared arm")
     args = cli.parse_args()
     if args.output.exists() or not memory.windows_memory.reader():
         cli.error("Choose a new file and enable Windows private working set counters")
@@ -49,11 +52,13 @@ def main():
 
     report = dict(method=memory.SAMPLING + memory.EX2 + memory.WORKLOAD + memory.PAGE_CLOCKS +
                   " One warm-up each, then all six orders. Both Luma runs use one executable. "
-                  "Only prepared turns on Keep a new tab ready. Preparation can begin before timing.",
+                  "Only prepared turns on Keep a new tab ready. Preparation can begin before timing." +
+                  (" Prepared also requests a spare renderer at launch (experimental)." if args.spare_renderer else ""),
+                  spare_renderer=args.spare_renderer,
                   sha256=hashes(), workload=sha256(memory.PAGE.encode()).hexdigest(), warmup=[], samples=[])
     for index, order in enumerate([BROWSERS, *permutations(BROWSERS)]):
         for name in order:
-            row = measure(name, paths["chrome" if name == "chrome" else "luma"])
+            row = measure(name, paths["chrome" if name == "chrome" else "luma"], spare_renderer=args.spare_renderer)
             report["samples" if index else "warmup"].append(dict(round=index, **row))
             print(index or "warmup", name, row["metrics"], flush=True)
     if hashes() != report["sha256"]:

@@ -18,6 +18,19 @@ def layout(i, visible=True):
                 visibility="visible" if visible else "hidden")
 
 
+class SpareRendererTest(unittest.TestCase):
+    def test_only_with_explicit_preparation(self):
+        flags = memory.luma_flags
+        self.assertEqual(flags("luma", False, next_view=True, spare_renderer=True),
+                         ["--benchmark-memory", "--benchmark-next-renderer"])
+        self.assertEqual(flags("luma", False, next_view=True), ["--benchmark-memory", "--benchmark-next-view"])
+        for options in ({}, dict(next_view=False), dict(next_view=True, wake=True)):
+            with self.assertRaises(ValueError):
+                flags("luma", False, spare_renderer=True, **options)
+        with self.assertRaises(ValueError):
+            flags("chrome", False, next_view=True, spare_renderer=True)
+
+
 class ShutdownTest(unittest.TestCase):
     @patch.object(memory.psutil, "wait_procs", side_effect=memory.psutil.AccessDenied(42))
     @patch.object(memory.time, "sleep")

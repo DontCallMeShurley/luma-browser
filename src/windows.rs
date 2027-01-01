@@ -197,7 +197,10 @@ unsafe fn run(dir: &Path, test: bool) -> Outcome<()> {
     Frame::init_dpi();
     i18n::select(loaded.library.locale);
     let lang = Some(loaded.library.locale.web());
-    let (env, frame) = environment(&dir.join("WebView2"), lang)?;
+    if test && std::env::args_os().any(|a| a == "--benchmark-next-renderer") {
+        loaded.library.spare_renderer = true;
+    }
+    let (env, frame) = environment(&dir.join("WebView2"), lang, loaded.library.spare_renderer)?;
     let h = frame.hwnd;
     // Cancel the startup watchdog on ready. Smoke runs keep it until exit.
     if SetTimer(Some(h), 44, 45000, None) == 0 {

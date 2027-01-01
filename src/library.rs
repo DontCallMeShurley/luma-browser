@@ -92,6 +92,12 @@ pub struct Library {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub prepare_next_view: bool,
+    #[serde(
+        default,
+        deserialize_with = "optional_setting",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub spare_renderer: bool,
     pub startup: crate::session::Startup,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub startup_pages: Vec<String>,
@@ -128,6 +134,7 @@ impl Default for Library {
             pause_idle_tabs: false,
             prepare_new_tabs: false,
             prepare_next_view: false,
+            spare_renderer: false,
             startup: crate::session::Startup::default(),
             startup_pages: vec![],
             accent: String::new(),
@@ -706,6 +713,8 @@ mod tests {
         let mut data = json!({"history":[{"title":"Keep"}],"stars":[],"pins":[]});
         let old = Library::from_profile(&data.to_string()).unwrap();
         assert!(!old.prepare_next_view);
+        assert!(!old.spare_renderer);
+        assert!(json!(old).get("spare_renderer").is_none());
         assert!(json!(old).get("prepare_next_view").is_none());
         for typing in [false, true] {
             data["prepare_new_tabs"] = json!(typing);
@@ -719,12 +728,15 @@ mod tests {
                 json!(true),
             ] {
                 let enabled = value == true;
+                data["spare_renderer"] = value.clone();
                 data["prepare_next_view"] = value;
                 let db = Library::from_profile(&data.to_string()).unwrap();
                 assert_eq!(db.history[0].title, "Keep");
+                assert_eq!(db.spare_renderer, enabled);
                 assert_eq!(db.prepare_next_view, enabled);
                 let saved = serde_json::to_string(&db).unwrap();
                 let restored = Library::from_profile(&saved).unwrap();
+                assert_eq!(restored.spare_renderer, enabled);
                 assert_eq!(restored.prepare_next_view, enabled);
                 assert_eq!(restored.prepare_new_tabs, typing);
             }

@@ -302,10 +302,18 @@ impl Drop for View {
 pub unsafe fn environment(
     folder: &Path,
     language: Option<&str>,
+    spare_renderer: bool,
 ) -> Outcome<(ICoreWebView2Environment, Frame)> {
     let (tx, rx) = mpsc::channel();
     let path = HSTRING::from(folder.as_os_str());
     let options = CoreWebView2EnvironmentOptions::default();
+    // Experimental, off by default. WebView2 owns the process lifetime and
+    // may ignore this hint. Never change the user's global runtime options.
+    if spare_renderer {
+        options.set_additional_browser_arguments(
+            "--enable-features=SpareRendererForSitePerProcess".into(),
+        );
+    }
     if let Some(lang) = language
         .filter(|l| l.len() < 36 && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'))
     {
@@ -491,6 +499,15 @@ impl BlankController {
                 move |status, controller| {
                     let controller = controller.and_then(|c| {
                         if status.is_ok() && c.SetIsVisible(false).is_ok() {
+                            // Size the hidden view off the navigation path.
+                            // A new View still applies the live bounds on use.
+                            let mut rect = RECT::default();
+                            if GetClientRect(host, &mut rect).is_ok()
+                                && rect.right > 0
+                                && rect.bottom > 0
+                            {
+                                let _ = c.SetBounds(rect);
+                            }
                             return Some(c);
                         }
                         let _ = c.Close();

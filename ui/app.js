@@ -504,6 +504,11 @@ function prepareSetting() {
     optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true) +
     '<p class="note" id="nextViewNote">' +
     esc(tr("When you open a page or a new tab, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
+    '</p></div>' +
+    '<div id="spareRendererSetting" data-setting="spareRenderer">' +
+    optionSwitch("spareRenderer", tr("Keep a spare renderer (experimental)"), db.spare_renderer === true) +
+    '<p class="note" id="spareRendererNote">' +
+    esc(tr("WebView2 may keep an extra process in memory while Luma runs. Restart Luma to apply this change.")) +
     '</p></div>';
 }
 document.addEventListener("change", (e) => {
@@ -513,7 +518,7 @@ document.addEventListener("change", (e) => {
     const enabled = e.target.checked;
     e.target.checked = db.pause_idle_tabs === true;
     send(key, {enabled});
-  } else if (key === "prepareNewTabs" || key === "prepareNextView") {
+  } else if (key === "prepareNewTabs" || key === "prepareNextView" || key === "spareRenderer") {
     if (isWindows) send(key, { enabled: e.target.checked });
   } else if (key) send(key);
 });
@@ -3293,6 +3298,7 @@ function prefs() {
   $("#idleSetting input")?.setAttribute("aria-describedby", "idleNote");
   $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
   $("#nextViewSetting input")?.setAttribute("aria-describedby", "nextViewNote");
+  $("#spareRendererSetting input")?.setAttribute("aria-describedby", "spareRendererNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   syncEngine();
@@ -5358,6 +5364,7 @@ function receive(m) {
       pauseIdleTabs: db.pause_idle_tabs === true,
       prepareNewTabs: db.prepare_new_tabs === true,
       prepareNextView: db.prepare_next_view === true,
+      spareRenderer: db.spare_renderer === true,
       togglePins: db.show_pins,
       toggleBar: db.show_bar,
     })) {

@@ -443,7 +443,10 @@ def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False
     return result
 
 
-def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None, wake=False):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None, wake=False,
+               spare_renderer=False):
+    if type(spare_renderer) is not bool or (spare_renderer and (next_view is not True or wake)):
+        raise ValueError("Spare renderer requires the prepared tab workload")
     if type(wake) is not bool or (wake and next_view is None):
         raise ValueError("Wake timing requires the paired Luma next-view workload")
     if next_view is not None and (type(next_view) is not bool or browser != "luma" or
@@ -468,7 +471,7 @@ def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, id
     if wake:
         flags.append("--benchmark-wake-warm" if next_view else "--benchmark-wake")
     elif next_view:
-        flags.append("--benchmark-next-view")
+        flags.append("--benchmark-next-renderer" if spare_renderer else "--benchmark-next-view")
     return flags
 
 
@@ -527,7 +530,9 @@ def typed_tab_times(profile, ids, mode):
 
 
 def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False,
-        next_view=None, wake=False, prepared=False):
+        next_view=None, wake=False, prepared=False, spare_renderer=False):
+    if spare_renderer and not prepared:
+        raise ValueError("A spare renderer requires prepared browsing")
     ordinary = typing is None and not switch_test and not reduce_background and next_view is None
     if prepared:
         # Keep EX2 and browser phase probes identical to the Chrome comparison.
@@ -535,7 +540,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
             raise ValueError("Prepared browsing requires the ordinary Luma workload")
         next_view = True
     flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
-                       next_view=next_view, wake=wake)
+                       next_view=next_view, wake=wake, spare_renderer=spare_renderer)
     reader = windows_memory.reader() if ordinary or wake else None
     if wake:
         require(reader is not None, "The wake comparison requires private working set counters")

@@ -17,6 +17,7 @@ from settings_search import reachable, settle
 IDLE = dict(kind="idleControl", available=True)
 TITLE = "Pause inactive tabs"
 NEXT = "Keep a new tab ready"
+SPARE = "Keep a spare renderer (experimental)"
 
 
 def exercise(page, host):
@@ -25,6 +26,8 @@ def exercise(page, host):
     switch = find('#idleSetting[data-setting="pauseIdleTabs"] input[data-switch="pauseIdleTabs"]')
     memory, prepare = find('[data-switch="toggleMemory"]'), find('[data-switch="prepareNewTabs"]')
     ready = find('#nextViewSetting[data-setting="prepareNextView"] input[data-switch="prepareNextView"]')
+
+    spare = find('#spareRendererSetting[data-setting="spareRenderer"] input[data-switch="spareRenderer"]')
 
     def unavailable():
         expect(find("#idleSetting, #idleNote, [data-switch=pauseIdleTabs]")).to_have_count(0)
@@ -58,6 +61,7 @@ def exercise(page, host):
         deliver(page, library(2, prepare_next_view=True))
         search.fill(NEXT)
         expect(find("#nextViewSetting, #nextViewNote, [data-switch=prepareNextView]")).to_have_count(0)
+        expect(find("#spareRendererSetting, #spareRendererNote, [data-switch=spareRenderer]")).to_have_count(0)
         expect(empty).to_be_visible()
         return
     expect(switch).to_be_checked()
@@ -141,9 +145,26 @@ def exercise(page, host):
     deliver(page, library(10, prepare_next_view=True, prepare_new_tabs=True))
     ready.click()
     assert commands(page) == [dict(cmd="prepareNextView", enabled=False)]
-    deliver(page, library(11, prepare_new_tabs=True))
+    deliver(page, library(11, prepare_new_tabs=True, spare_renderer="true"))
     expect(ready).not_to_be_checked()
     expect(prepare).to_be_checked()
+    search.fill(SPARE)
+    expect(spare).to_have_accessible_name(SPARE)
+    spare_note = find("#spareRendererNote").inner_text()
+    assert "memory" in spare_note and "Restart Luma" in spare_note
+    expect(spare).to_have_accessible_description(spare_note)
+    expect(spare).not_to_be_checked()
+    reachable(spare)
+    spare.click()
+    assert commands(page) == [dict(cmd="spareRenderer", enabled=True)]
+    deliver(page, library(12, spare_renderer=True))
+    expect(spare).to_be_checked()
+    expect(ready).not_to_be_checked()
+    spare.click()
+    assert commands(page) == [dict(cmd="spareRenderer", enabled=False)]
+    deliver(page, library(13, prepare_next_view=True))
+    expect(spare).not_to_be_checked()
+    expect(ready).to_be_checked()
     press("Escape")
     expect(pages).to_have_value(draft + "start")
     expect(home).to_have_value(draft + "home")
@@ -158,6 +179,10 @@ def exercise(page, host):
         expect(ready).to_have_accessible_name(labels[NEXT])
         expect(ready).to_have_accessible_description(labels[next_note])
         reachable(ready)
+        search.fill(labels[SPARE])
+        expect(spare).to_have_accessible_name(labels[SPARE])
+        expect(spare).to_have_accessible_description(labels[spare_note])
+        reachable(spare)
     assert not commands(page)
 
 

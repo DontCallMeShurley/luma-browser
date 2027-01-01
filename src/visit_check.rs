@@ -40,12 +40,14 @@ fn launch_options(
         } else if arg == "--benchmark-memory-low" {
             low = true;
         } else if arg == "--benchmark-next-view"
+            || arg == "--benchmark-next-renderer"
             || arg == "--benchmark-wake"
             || arg == "--benchmark-wake-warm"
         {
             next_view = true;
         } else if [
             "--benchmark-next-view=",
+            "--benchmark-next-renderer=",
             "--benchmark-wake=",
             "--benchmark-wake-warm=",
         ]
@@ -264,6 +266,7 @@ mod tests {
             ("--benchmark-home-paste-warm", Some(true)),
             ("--benchmark-memory-idle", None),
             ("--benchmark-next-view", None),
+            ("--benchmark-next-renderer", None),
             ("--benchmark-wake", None),
             ("--benchmark-wake-warm", None),
         ] {
@@ -297,6 +300,7 @@ mod tests {
                 "--benchmark-memory-low",
                 "--benchmark-memory-idle",
                 "--benchmark-next-view",
+                "--benchmark-next-renderer",
                 "--benchmark-wake",
                 "--benchmark-wake-warm",
                 "--benchmark-traversal",

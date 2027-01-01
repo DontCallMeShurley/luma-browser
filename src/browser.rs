@@ -970,8 +970,11 @@ impl Browser {
             // The ordinary launch and memory comparisons never opt in.
             app.db.prepare_next_view = app.memory_test
                 && app.typing.is_none()
-                && std::env::args_os()
-                    .any(|a| a == "--benchmark-next-view" || a == "--benchmark-wake-warm");
+                && std::env::args_os().any(|a| {
+                    a == "--benchmark-next-view"
+                        || a == "--benchmark-next-renderer"
+                        || a == "--benchmark-wake-warm"
+                });
             app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
             if home_paste {
                 app.db.prepare_next_view = typing == Some(true);
@@ -1322,6 +1325,38 @@ impl Browser {
             self.reserve_blank(Reservation::Next(next));
         }
     }
+    // Start the request before any synchronous window placement. The caller
+    // publishes the resulting tab (including a failed mute restore) and lays
+    // it out before the next Windows message can be dispatched.
+    unsafe fn attach_page(&mut self, i: usize, c: ICoreWebView2Controller) -> Outcome<bool> {
+        let id = self.tabs[i].id;
+        self.tabs[i].pending_controller = None;
+        if self.memory_test && self.typing.is_none() && i > 0 {
+            startup::mark_tab(id, "controller");
+        }
+        let v = View::attach(c, id, self.db.save_passwords)?;
+        let url = self.tabs[i].url.clone();
+        if let Some(zoom) = self.tabs[i].resume_zoom {
+            let _ = v.ctl.SetZoomFactor(zoom);
+        }
+        let mute_changed = self.tabs[i].restore_mute(|| {
+            v.web
+                .cast::<ICoreWebView2_8>()
+                .and_then(|w| w.SetIsMuted(true))
+                .is_ok()
+        });
+        self.tabs[i].view = Some(v);
+        let v = self.tabs[i].view.as_ref().unwrap();
+        startup::mark("page_nav");
+        if self.memory_test && self.typing.is_none() && i > 0 {
+            startup::mark_tab(id, "navigate");
+        }
+        let submitted = v.navigate(&url);
+        if !submitted {
+            v.navigation_error(id)
+        }
+        Ok(mute_changed)
+    }
     unsafe fn start_controller(&mut self, index: usize, claim: Option<BlankClaim>) {
         let tab = &mut self.tabs[index];
         let id = tab.id;
@@ -1380,7 +1415,18 @@ impl Browser {
                     trial.record(&claim);
                 }
             }
-            self.start_controller(i, claim);
+            // A ready controller can start the real navigation now. This
+            // avoids a layout with no selected page and a second layout
+            // after Created. An unfinished request still uses the event path.
+            match claim {
+                Some(BlankClaim::Ready(c)) => {
+                    if self.attach_page(i, c.clone()).is_err() {
+                        let _ = c.Close();
+                        self.start_controller(i, None);
+                    }
+                }
+                other => self.start_controller(i, other),
+            }
         }
         if self.active != id || self.tabs[i].home {
             self.frame.fullscreen(false);
@@ -1468,8 +1514,6 @@ impl Browser {
                     .push(matches!(claim, Some(BlankClaim::Pending(_))));
             }
             self.start_controller(idx, claim);
-        } else if attached {
-            self.prepare_next_view(id);
         }
         self.choose_with(id, true, SyncMode::Update(idx));
         Ok(())
@@ -1732,6 +1776,14 @@ impl Browser {
                     self.db.prepare_new_tabs = enabled;
                     self.release_unused_blank();
                     self.save();
+                }
+            }
+            "spareRenderer" if self.ready && self.benchmark_url.is_none() => {
+                if let Some(enabled) = m["enabled"].as_bool() {
+                    if enabled != self.db.spare_renderer {
+                        self.db.spare_renderer = enabled;
+                        self.save();
+                    }
                 }
             }
             "prepareNextView" if self.ready && self.benchmark_url.is_none() => {
@@ -2839,40 +2891,13 @@ impl Browser {
                     let _ = c.Close();
                     return Ok(true);
                 };
-                self.tabs[i].pending_controller = None;
-                if self.memory_test && self.typing.is_none() && i > 0 {
-                    startup::mark_tab(id, "controller");
-                }
-                let v = View::attach(c, id, self.db.save_passwords)?;
-                let url = self.tabs[i].url.clone();
-                if let Some(zoom) = self.tabs[i].resume_zoom {
-                    let _ = v.ctl.SetZoomFactor(zoom);
-                }
-                let mute_changed = self.tabs[i].restore_mute(|| {
-                    v.web
-                        .cast::<ICoreWebView2_8>()
-                        .and_then(|w| w.SetIsMuted(true))
-                        .is_ok()
-                });
-                self.tabs[i].view = Some(v);
-                if mute_changed {
+                if self.attach_page(i, c)? {
                     self.sync_with(SyncMode::Update(i));
                 }
                 self.resize();
                 let v = self.tabs[i].view.as_ref().unwrap();
-                startup::mark("page_nav");
-                if self.memory_test && self.typing.is_none() && i > 0 {
-                    startup::mark_tab(id, "navigate");
-                }
-                let submitted = v.navigate(&url);
-                if !submitted {
-                    v.navigation_error(id)
-                }
                 if self.ready && self.active == id && !self.testing && !self.active().home {
                     v.focus()
-                }
-                if submitted {
-                    self.prepare_next_view(id);
                 }
             }
             Event::Error(0, msg) => return Err(msg.into()),
@@ -2960,6 +2985,12 @@ impl Browser {
                         // Publish the completed row and restored zoom together,
                         // before synchronous profile I/O can delay the toolbar.
                         self.sync_with(SyncMode::Update(i));
+                        // Give the requested page first use of the renderer.
+                        // Never replace an inherited or queued blank, or extend
+                        // its deadline, on a late navigation completion.
+                        if self.blank.is_none() {
+                            self.prepare_next_view(id);
+                        }
                         let saved = recorded && self.save_visit();
                         if let Some((step, url, history_urls)) = visit {
                             if !saved {

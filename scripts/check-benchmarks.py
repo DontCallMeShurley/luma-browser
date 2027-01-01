@@ -368,6 +368,7 @@ def check_launch_pair(report, populated=False):
             "0.35.0": "e5642c8bfd5470d6986d13a2c32c4814b5dded0bc7b07947575f00b5998da28b",
             "0.36.0": "57212b02f81115eeecb54c9800d71defaf989cc082dadc1b6115f9c577512b26",
             "0.37.0": "76ecb153b4a1cca77ed0505c8ed9a08e0c5534edf5593ccf7f0dba5e45656e9d",
+            "0.38.0": "796da59ef7aee5784ef7986efbcb05e370d8771fe8b84a02f8549ab8833ba91c",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
