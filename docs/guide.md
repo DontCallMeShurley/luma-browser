@@ -43,6 +43,8 @@ Right-click **Back** or **Forward** for this tab’s history. In Find, press Ent
 
 **Menu → Share page** strips the query and fragment. Review the remaining address before copying it or showing a locally generated QR code.
 
+To switch back to the tab you just left, open **Search tabs**, leave the search empty and keep **All tabs** selected. Click **Previous tab** or press Ctrl+Enter (⌘Enter on Mac). A sleeping tab loads only when selected.
+
 In **Search tabs**, choose **Recently closed tabs** to search the closed list with the same text. The back button restores your open tabs query and filter. Changes to the closed tabs query stay in that panel.
 
 **Search tabs → Duplicates → Mark extra copies** selects matching copies across all results. Nothing closes automatically. URLs must match, including queries and fragments. Luma skips grouped and loading tabs. It keeps active and pinned copies. Otherwise it keeps the first loaded copy, or the first tab if all are sleeping.
