@@ -260,6 +260,7 @@ struct App {
     history_revision: crate::shell::HistoryRevision,
     page_history: crate::page_history::Menu,
     tab_revision: TabRevision,
+    positions: crate::tab_order::RecentPositions,
     tabs: Vec<Tab>,
     active: u64,
     seq: u64,
@@ -283,6 +284,7 @@ impl App {
             history_revision: Default::default(),
             page_history: Default::default(),
             tab_revision: TabRevision::default(),
+            positions: Default::default(),
             tabs: vec![Tab::new(1)],
             active: 1,
             seq: 1,
@@ -298,7 +300,7 @@ impl App {
         }
     }
     fn index(&self, id: u64) -> Option<usize> {
-        self.tabs.iter().position(|t| t.id == id)
+        self.positions.find(&self.tabs, id, |t| t.id)
     }
     fn current(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]

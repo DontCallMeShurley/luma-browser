@@ -1524,6 +1524,15 @@ nav .icon svg {
   grid-template-columns: minmax(0, 1fr) 43%;
   margin-top: 6px;
 }
+#panel #previousTab {
+  min-height: 30px;
+  margin-block: -4px 4px;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--accent);
+}
+#previousTab bdi { flex: 1; color: var(--dim); text-align: start; }
+#previousTab kbd { white-space: nowrap; }
 #tabGroupNav, #tabGroupNav [role="status"] {
   display: flex;
   align-items: center;

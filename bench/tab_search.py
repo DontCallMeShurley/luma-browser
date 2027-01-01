@@ -5,7 +5,7 @@ import psutil
 from playwright.sync_api import expect, sync_playwright
 
 from bookmarks import shell
-from downloads import commands
+from downloads import commands, deliver
 from tabs import BRIDGE
 
 
@@ -124,6 +124,89 @@ def exercise(page):
     expect(field).to_have_count(0)
 
 
+def previous_tab(page, host):
+    press = page.keyboard.press
+    field, mode = page.locator("#filter"), page.locator("#tabFilterMode")
+    previous = page.locator("#previousTab")
+    shortcut = "Meta+Enter" if host == "macos" else "Control+Enter"
+    tabs = [dict(id=i, title=f"Page {i}", url=f"https://site-{i}.invalid/", pinned=False, busy=False,
+                 sleeping=False, icon="", mute=False) for i in (101, 202, 303)]
+
+    def publish(kind, active, revision=1, **fields):
+        deliver(page, dict(kind=kind, revision=revision, active=active, back=False, forward=False,
+                           max=False, full=False, home=False, zoom=100, recovery=0, reopen=False, **fields))
+
+    def search():
+        deliver(page, dict(kind="action", cmd="tabs"))
+        expect(field).to_be_focused()
+
+    publish("state", 202, tabs=tabs)
+    search()
+    expect(previous).to_have_count(0)
+    press(shortcut)
+    assert not commands(page)
+
+    # The previous selection is neither the first row nor a second result.
+    publish("selection", 303)
+    expect(previous).to_have_attribute("aria-keyshortcuts", shortcut)
+    expect(previous).to_have_accessible_name(previous.get_attribute("title"))
+    assert "Previous tab · Page 202" in previous.get_attribute("title")
+    assert page.locator("#rows [data-select]").evaluate_all(
+        "rows => rows.map(row => +row.dataset.select)") == [101, 202, 303]
+    field.fill("Page")
+    expect(previous).to_have_count(0)
+    press(shortcut)
+    field.fill("")
+    mode.select_option("pinned")
+    expect(previous).to_have_count(0)
+    field.focus()
+    press(shortcut)
+    mode.select_option("all")
+    field.focus()
+    field.evaluate("""(el, mac) => el.dispatchEvent(new KeyboardEvent("keydown",
+        {key:"Enter", bubbles:true, ctrlKey:!mac, metaKey:mac, isComposing:true}))""", host == "macos")
+    assert not commands(page)
+    press("Enter")
+    assert commands(page) == [dict(cmd="select", id=101)]
+
+    # Change active ID only when the host confirms a selection.
+    search()
+    press(shortcut)
+    assert commands(page) == [dict(cmd="select", id=202)]
+    publish("selection", 202)
+    search()
+    previous.click()
+    assert commands(page) == [dict(cmd="select", id=303)]
+    publish("selection", 303)
+    search()
+    old = previous.element_handle()
+    publish("selection", 101)
+    old.evaluate("el => el.click()")
+    tabs[2].update(title='<b data-fake>Sleeping</b>', sleeping=True)
+    publish("tabUpdated", 101, 2, index=2, tab=tabs[2])
+    expect(previous).to_contain_text(tabs[2]["title"])
+    expect(previous.locator("[data-fake]")).to_have_count(0)
+    assert "Loads when selected" in previous.get_attribute("title")
+    assert not commands(page), "Opening search woke a background tab"
+
+    # Reject stale updates, find the target by ID after a reorder, and
+    # retire both mouse and keyboard actions when the target disappears.
+    publish("tabRemoved", 101, 4, id=303, index=2, count=2)
+    expect(previous).to_have_count(0)
+    assert commands(page) == [dict(cmd="syncTabs")]
+    publish("state", 101, 5, tabs=[tabs[2], *tabs[:2]])
+    expect(previous).to_contain_text(tabs[2]["title"])
+    previous.focus()
+    removed = previous.element_handle()
+    publish("tabRemoved", 101, 6, id=303, index=0, count=2)
+    expect(previous).to_have_count(0)
+    expect(field).to_be_focused()
+    removed.evaluate("el => el.click()")
+    press(shortcut)
+    assert not commands(page)
+    press("Escape")
+
+
 def main():
     if os.name == "nt":
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
@@ -144,6 +227,7 @@ def main():
                 page.set_content(source.replace('const platform = "windows";', f'const platform = "{host}";'))
                 assert page.evaluate("document.documentElement.dataset.platform") == host
                 exercise(page)
+                previous_tab(page, host)
                 assert not errors, errors
                 print(engine.name, browser.version, host, "PASS", flush=True)
             finally:

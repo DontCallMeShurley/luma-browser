@@ -170,6 +170,9 @@ const exactHost = (url) => {
   }
 };
 const urlHost = (url) => exactHost(url).replace(/^www\./, "");
+// Only the last selected tab ID survives the search popup. No titles,
+// addresses or references to closed pages are retained for this shortcut.
+let previousTabId = 0;
 let hasLibrary = false, hasState = false;
 let db = { stars: [], history: [], pins: [], theme: "system", engine: "Google" },
   state = { active: 1, tabs: [{ id: 1, title: tr("New tab"), url: "" }], home: true, zoom: 100 },
@@ -1014,7 +1017,10 @@ function refresh(selection = false, change = null, toolbar = true) {
   }
   if (toolbar) refreshToolbar();
   if (measure) tabSize();
-  if (panel === "tabs" && !selection) refreshTabSearch();
+  if (panel === "tabs") {
+    if (selection) $("#rows").updatePrevious();
+    else refreshTabSearch();
+  }
   if (toolbar && panel === "readingList") $("#readingList").updateAdd();
   if (panel === "menu" && $("#percent")) {
     $("#percent").textContent = state.zoom + "%";
@@ -2095,7 +2101,15 @@ function refreshTabSearch() {
 }
 function tabSearchKeys(field, rows, more, cycleGroup) {
   field.onkeydown = rows.onkeydown = more.onkeydown = (e) => {
-    if (e.isComposing || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    if (e.isComposing || e.keyCode === 229 || e.shiftKey) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.target === field && e.key === "Enter" && !e.altKey && !e.repeat &&
+          e.metaKey === isMac && e.ctrlKey !== isMac && rows.previousTab) {
+        e.preventDefault();
+        rows.previousTab.click();
+      }
+      return;
+    }
     if (e.altKey) {
       if ((e.key === "ArrowUp" || e.key === "ArrowDown") && cycleGroup(e.key === "ArrowUp" ? -1 : 1)) {
         e.preventDefault();
@@ -2188,6 +2202,44 @@ function showTabSearch(filter, previousMode = "all") {
     mode.value = previousMode;
     if (mode.selectedIndex < 0) mode.value = "all";
   }
+  // Keep the shortcut outside the results. Plain Enter and arrow keys
+  // still visit rows in strip order, including members of collapsed groups.
+  function previousTarget() {
+    if (!previousTabId || previousTabId === state.active || awaitingTabList ||
+        mode.value !== "all" || field.value) return;
+    const tab = state.tabs[tabIndex(previousTabId)];
+    if (tab?.id === previousTabId) return tab;
+  }
+  rows.updatePrevious = () => {
+    const target = previousTarget();
+    let button = rows.previousTab;
+    if (button && button.tabId !== target?.id) {
+      if (document.activeElement === button) field.focus({preventScroll:true});
+      button.remove();
+      button = rows.previousTab = null;
+    }
+    if (!target) return;
+    const label = tr("Previous tab"), keys = isMac ? "⌘↵" : "Ctrl+Enter";
+    if (!button) {
+      button = rows.previousTab = document.createElement("button");
+      button.id = "previousTab";
+      button.className = "row";
+      button.tabId = target.id;
+      button.setAttribute("aria-keyshortcuts", isMac ? "Meta+Enter" : "Control+Enter");
+      button.innerHTML = icon("back") + esc(label) + '<bdi class="ellipsis"></bdi><kbd>' + keys + '</kbd>';
+      button.onclick = () => {
+        if (!button.isConnected || panel !== "tabs" || previousTarget()?.id !== button.tabId) return;
+        hide();
+        send("select", {id:button.tabId});
+      };
+      rows.before(button);
+    }
+    const title = target.title || urlHost(target.url) || tr("New tab");
+    const name = button.querySelector("bdi");
+    if (name.textContent !== title) name.textContent = title;
+    const hint = target.sleeping ? tr(" · Loads when selected") : "";
+    toolbarLabel(button, label + " · " + title + hint + " (" + keys + ")");
+  };
   const nav = groupCount ? $("#tabGroupNav") : null;
   function syncGroup() {
     const value = mode.value, grouped = value.startsWith("group:");
@@ -2247,6 +2299,7 @@ function showTabSearch(filter, previousMode = "all") {
   }
   function fill(limit, append = false) {
     const tabs = state.tabs, kind = mode.value, previous = query;
+    rows.updatePrevious();
     query = field.value.toLowerCase();
     // A longer query can only narrow the scanned prefix. Resume at the first
     // untested row and stop after one extra hit to decide whether to show More.
@@ -5362,6 +5415,7 @@ function receive(m) {
   if (compact && !validCompactState(m)) {
     if (!activate && (panel === "sharePage" || panel === "site")) hide();
     awaitingTabList = true;
+    if (panel === "tabs") $("#rows").updatePrevious();
     if (panel === "performance") refreshPerformance();
     if (panel === "suggest") updateSuggestionTabs();
     return send("syncTabs");
@@ -5397,6 +5451,12 @@ function receive(m) {
   if (m.kind === "downloadEvent") reportTransfer(m);
   if (m.kind === "findResult") showFindResult(m);
   if (m.kind === "locale") {
+    if (isWindows && !hasState && !hasLibrary && m.controls) {
+      memoryControl = m.controls.memory === true;
+      idleControl = m.controls.idle === true;
+      // The initial markup and icon labels already contain the English text.
+      if (locale === "en" && m.locale === "en" && !Object.keys(m.labels || {}).length) return;
+    }
     setLocale(m);
     refreshSuggestions("locale");
   }
@@ -5432,6 +5492,7 @@ function receive(m) {
       if (m.active !== findTab || m.home || (loading && !current().busy)) hide();
     }
     if (panel === "suggest" && m.active !== state.active) hide();
+    if (hasState && m.active !== state.active) previousTabId = state.active;
     if (compact) {
       const {index, tab, from, to, id, target, count, added, ...next} = m;
       next.kind = "state";
@@ -5447,6 +5508,7 @@ function receive(m) {
         else {
           next.tabs.splice(index, 1);
           tabPositions?.delete(id);
+          if (previousTabId === id) previousTabId = 0;
           if (markAnchor === id) markAnchor = null;
           if (markedTabs.delete(id)) reportMarks();
           if (groupedTabs.has(id)) assignTabGroup(id, null);
@@ -5473,6 +5535,7 @@ function receive(m) {
       awaitingTabList = false;
       tabPositions = null;
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
+      if (previousTabId && tabIndex(previousTabId) < 0) previousTabId = 0;
     }
     if (preparation && (preparation.id !== state.active || !blankTab())) cancelPreparation();
     if (m.kind === "state" && (markedTabs.size || markAnchor != null)) reconcileMarks();

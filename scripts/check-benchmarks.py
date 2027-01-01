@@ -372,6 +372,7 @@ def check_launch_pair(report, populated=False):
             "0.39.0": "95cee9c60fe93b30f2cbac64c2db4561e7551627a0dc6cf23c193601b569e694",
             "0.40.0": "6fe7c51f6a209e81a7ecf7871d47223c524f1ef308dc50013f8ef30111103d2e",
             "0.41.0": "e1ed75b27b6c9a6f3dbc4b610dedfad6dfb9e7830ba7fadbfc31d59b32b9f8fd",
+            "0.42.0": "b108c144c2096e35ab01ee37ff607eeac602aa624e79b7a23ad072a7a33c531a",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1761,8 +1762,8 @@ def main():
                 check_prepared_wins(message.splitlines()[0], report)
             if version == "0.41.0":
                 check_strip_growth(report, message)
-            if version in ("0.40.0", "0.41.0"):
-                previous = "0.39.0" if version == "0.40.0" else "0.40.0"
+            if version in ("0.40.0", "0.41.0", "0.42.0"):
+                previous = f"0.{release[1] - 1}.0"
                 pair = report["launch_pair"]
                 old, new = (pair["summary"][key]["startup_ms"]["median"] for key in ("baseline", "candidate"))
                 wins = len(pair["wins"]["startup_ms"]["candidate"])

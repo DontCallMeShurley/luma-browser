@@ -846,6 +846,7 @@ pub struct Browser {
     bookmark_transfer: crate::bookmark_transfer::Transfer,
     history_revision: crate::shell::HistoryRevision,
     tab_revision: TabRevision,
+    positions: crate::tab_order::RecentPositions,
     sent_mode: SentMode,
     dir: PathBuf,
     rect: Option<[i32; 4]>,
@@ -943,6 +944,7 @@ impl Browser {
             bookmark_transfer: Default::default(),
             history_revision: Default::default(),
             tab_revision: TabRevision::default(),
+            positions: Default::default(),
             sent_mode: SentMode::default(),
             dir: dir.to_path_buf(),
             rect: None,
@@ -1116,7 +1118,7 @@ impl Browser {
         }
     }
     fn index(&self, id: u64) -> Option<usize> {
-        self.tabs.iter().position(|t| t.id == id)
+        self.positions.find(&self.tabs, id, |t| t.id)
     }
     fn active(&self) -> &Tab {
         &self.tabs[self.index(self.active).unwrap()]
@@ -1709,16 +1711,18 @@ impl Browser {
                     let _ = KillTimer(Some(self.frame.hwnd), 44);
                 }
                 self.ready = true;
-                self.send_locale();
-                if self.ui.as_ref().is_some_and(View::supports_memory_control) {
-                    self.tell(json!({"kind":"memoryControl","available":true}));
-                }
-                if self.ui.as_ref().is_some_and(View::supports_idle_control) {
-                    self.tell(json!({"kind":"idleControl","available":true}));
-                    if self.db.pause_idle_tabs && !self.set_idle_timer(true) {
-                        self.db.pause_idle_tabs = false;
-                        self.notify("WebView2 does not support this setting");
-                    }
+                // Send capabilities with the initial locale, before the first
+                // library and tab state. Later language changes keep the same host.
+                let locale = self.db.locale;
+                let memory = self.ui.as_ref().is_some_and(View::supports_memory_control);
+                let idle = self.ui.as_ref().is_some_and(View::supports_idle_control);
+                self.tell(
+                    json!({"kind":"locale","locale":locale,"labels":locale.labels(),
+                    "controls":{"memory":memory,"idle":idle}}),
+                );
+                if idle && self.db.pause_idle_tabs && !self.set_idle_timer(true) {
+                    self.db.pause_idle_tabs = false;
+                    self.notify("WebView2 does not support this setting");
                 }
                 self.resize();
                 if let Some(message) = self.profile_notice.take() {

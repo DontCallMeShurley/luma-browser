@@ -1,6 +1,31 @@
 //! Pinned tabs form a prefix. These operations do not select or wake a page.
 use crate::{recent::RecentTabs, tab_state::Describe};
 use serde_json::Value;
+use std::cell::Cell;
+
+/// Repeated callbacks usually refer to the active tab or the one just left.
+/// Store only offsets. Check the live ID even after a hit, since a close,
+/// pin, drag or recovery can change the order between any two calls.
+#[derive(Default)]
+pub struct RecentPositions(Cell<[usize; 2]>);
+
+impl RecentPositions {
+    pub fn find<T>(&self, tabs: &[T], id: u64, key: impl Fn(&T) -> u64) -> Option<usize> {
+        let [first, second] = self.0.get();
+        if tabs.get(first).is_some_and(|t| key(t) == id) {
+            return Some(first);
+        }
+        let found = if second != first && tabs.get(second).is_some_and(|t| key(t) == id) {
+            second
+        } else if tabs.last().is_some_and(|t| key(t) == id) {
+            tabs.len() - 1
+        } else {
+            tabs.iter().position(|t| key(t) == id)?
+        };
+        self.0.set([found, first]);
+        Some(found)
+    }
+}
 
 pub fn toggle<T>(tabs: &mut Vec<T>, index: usize, pin: impl Fn(&mut T) -> &mut bool) {
     if index >= tabs.len() {
@@ -323,6 +348,44 @@ mod tests {
                 icon: "",
             }
         }
+    }
+
+    #[test]
+    fn recent_positions_revalidate_both_slots_after_edits() {
+        let positions = RecentPositions::default();
+        let mut tabs = vec![32, 11, 7, 6, 14];
+        let find = |tabs: &[u64], id| positions.find(tabs, id, |t| *t);
+        assert_eq!(find(&tabs, 7), Some(2));
+        assert_eq!(find(&tabs, 14), Some(4));
+        tabs.swap(2, 4);
+        assert_eq!(find(&tabs, 7), Some(4));
+        tabs.remove(2);
+        assert_eq!(find(&tabs, 14), None);
+        assert_eq!(find(&tabs, 7), Some(3));
+        tabs.insert(0, 12);
+        assert_eq!(find(&tabs, 6), Some(3));
+        assert_eq!(find(&tabs, 7), Some(4));
+        assert_eq!(find(&[], 7), None);
+        assert_eq!(find(&[8, 9], 9), Some(1));
+        assert_eq!(find(&[8, 9], 7), None);
+    }
+
+    #[test]
+    fn alternating_between_distant_tabs_checks_at_most_two_ids_after_warmup() {
+        let tabs: Vec<u64> = (1..=5000).rev().collect();
+        let positions = RecentPositions::default();
+        for i in [1290, 4980] {
+            assert_eq!(positions.find(&tabs, tabs[i], |t| *t), Some(i));
+        }
+        let reads = Cell::new(0);
+        for i in [1290, 4980].into_iter().cycle().take(24) {
+            let found = positions.find(&tabs, tabs[i], |t| {
+                reads.set(reads.get() + 1);
+                *t
+            });
+            assert_eq!(found, Some(i));
+        }
+        assert!(reads.get() <= 48);
     }
 
     // Reverse the IDs so the movement direction cannot be inferred from them.

@@ -21,6 +21,33 @@ def library(revision, **settings):
                           show_pins=True, show_bar=False, save_passwords=False, **settings))
 
 
+def startup_controls(page, host, language):
+    labels = {} if language == "en" else json.loads((ROOT / "locales" / f"{language}.json").read_text("utf-8"))
+    # Capture only label writes. Resizing the window can also trigger layout work.
+    page.evaluate("""() => {
+      window.writes = 0;
+      new MutationObserver(records => writes += records.length).observe(document.documentElement,
+        {subtree:true, attributes:true, attributeFilter:["title","aria-label"]});
+    }""")
+    packet = dict(kind="locale", locale=language, labels=labels, controls=dict(memory=True, idle=True))
+    deliver(page, packet)
+    if host == "windows" and language == "en":
+        assert page.evaluate("writes") == 0
+    expect(page.locator("html")).to_have_attribute("lang", language)
+    deliver(page, library(1), dict(kind="state", revision=1, active=1, home=True, zoom=100,
+                                  tabs=[dict(id=1, title="New tab", url="")]), dict(kind="action", cmd="settings"))
+    memory = page.locator('[data-switch="toggleMemory"]')
+    idle = page.locator('[data-switch="pauseIdleTabs"]')
+    expect(memory).to_have_count(int(host == "windows"))
+    expect(idle).to_have_count(int(host == "windows"))
+    if host == "windows":
+        expect(memory).to_have_accessible_name(labels.get(TITLE, TITLE))
+        deliver(page, dict(kind="locale", locale="en", labels={}))
+        expect(memory).to_have_accessible_name(TITLE)
+        expect(idle).to_have_count(1)
+    assert not commands(page)
+
+
 def exercise(page, host, enabled):
     page.set_viewport_size(dict(width=560, height=320))
     page.evaluate("() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
@@ -101,6 +128,9 @@ def main():
             browser = engine.launch(headless=True, args=flags if engine == p.chromium else [])
             try:
                 for host in hosts:
+                    for language in ("en", "es"):
+                        with offline(browser, document(html, host), host) as page:
+                            startup_controls(page, host, language)
                     for enabled in (False, True):
                         with offline(browser, document(html, host), host) as page:
                             exercise(page, host, enabled)
