@@ -1,4 +1,11 @@
-"""Exercise actual top-level windows on a fresh, noninteractive Windows desktop."""
+"""Exercise actual top-level windows on a fresh, noninteractive Windows desktop.
+
+Use a Windows development build that understands LUMA_WINDOW_TEST. Install
+pywin32 and psutil, then run bench/compare.py with --windowed. Both browser
+frames must be visible to Windows. Nothing switches the user's input desktop.
+This measures confirmed layout and frame visibility, not display presentation.
+Keep samples containing window_size separate from hidden/headless runs.
+"""
 
 import ctypes as c
 from ctypes import wintypes as w
