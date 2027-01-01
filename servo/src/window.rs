@@ -8,6 +8,11 @@ use servo::{
 use softbuffer::{Context, Surface};
 use std::num::NonZeroU32;
 use std::sync::Arc;
+use std::{
+    cell::Cell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton as Button, MouseScrollDelta, WindowEvent},
@@ -36,7 +41,7 @@ struct Frame {
 }
 
 impl Frame {
-    fn new(events: &ActiveEventLoop, wake: Wake) -> Result<Self, String> {
+    fn new(events: &ActiveEventLoop, wake: Wake, hidden: bool) -> Result<Self, String> {
         let window = Arc::new(
             events
                 .create_window(
@@ -51,7 +56,9 @@ impl Frame {
         let ctx = Context::new(window.clone()).map_err(|e| e.to_string())?;
         let surface = Surface::new(&ctx, window.clone()).map_err(|e| e.to_string())?;
         let browser = Browser::new(window.inner_size(), None, None, Box::new(wake))?;
-        window.set_visible(true);
+        if !hidden {
+            window.set_visible(true);
+        }
         Ok(Self {
             browser,
             surface,
@@ -97,14 +104,23 @@ impl Frame {
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
         let name = match &e.logical_key {
-            Logical::Character(c) => c.to_ascii_lowercase(),
+            Logical::Character(c) => c.as_str().to_ascii_lowercase(),
             Logical::Named(Named::Tab) => "tab".into(),
             Logical::Named(Named::F5) => "f5".into(),
             Logical::Named(Named::ArrowLeft) => "left".into(),
             Logical::Named(Named::ArrowRight) => "right".into(),
             _ => String::new(),
         };
+        if ctrl && let Ok(n @ 1..=9) = name.parse::<u8>() {
+            if e.state.is_pressed() && !e.repeat {
+                self.browser.command("position", &json!(n))?;
+            }
+            return Ok(());
+        }
         let shortcut = match name.as_str() {
+            "+" | "=" if ctrl => "zoomIn",
+            "-" if ctrl => "zoomOut",
+            "0" if ctrl => "resetZoom",
             "l" if ctrl => "address",
             "t" if ctrl => "new",
             "w" if ctrl => "close",
@@ -221,6 +237,54 @@ struct App {
     wake: Wake,
     frame: Option<Frame>,
     error: Option<String>,
+    test: Option<WindowTest>,
+}
+
+// Exercise the native event loop, keyboard routing and software presentation
+// without showing a window or sending OS input to any application.
+#[derive(Default)]
+struct WindowTest {
+    sent: Option<Instant>,
+    pending: bool,
+    result: Rc<Cell<Option<bool>>>,
+}
+impl WindowTest {
+    fn step(&mut self, frame: &mut Frame) -> Result<bool, String> {
+        if let Some(ok) = self.result.get() {
+            if !ok {
+                return Err("Servo did not type in the address bar".into());
+            }
+            frame.draw()?;
+            return Ok(true);
+        }
+        if self.sent.is_none()
+            && frame.browser.layout_ready()
+            && frame.browser.page().load_status() == servo::LoadStatus::Complete
+        {
+            self.sent = Some(Instant::now());
+            frame.draw()?;
+            frame.browser.command("address", &json!(null))?;
+            let view = &frame.browser.toolbar;
+            for state in [KeyState::Down, KeyState::Up] {
+                let key = KeyboardEvent::from_state_and_key(state, Key::Character("x".into()));
+                view.notify_input_event(InputEvent::Keyboard(key));
+            }
+        }
+        // Input and JS evaluation travel through separate Servo queues.
+        if !self.pending
+            && self
+                .sent
+                .is_some_and(|t| t.elapsed() > Duration::from_millis(300))
+        {
+            self.pending = true;
+            let result = self.result.clone();
+            frame.browser.toolbar.evaluate_javascript(
+                "document.activeElement === address && address.value === 'x'",
+                move |r| result.set(Some(matches!(r, Ok(servo::JSValue::Boolean(true))))),
+            );
+        }
+        Ok(false)
+    }
 }
 impl App {
     fn pump(&mut self, events: &ActiveEventLoop, event: Option<WindowEvent>) {
@@ -246,7 +310,7 @@ impl ApplicationHandler<()> for App {
         if self.frame.is_some() {
             return;
         }
-        match Frame::new(events, self.wake.clone()) {
+        match Frame::new(events, self.wake.clone(), self.test.is_some()) {
             Ok(frame) => {
                 self.frame = Some(frame);
                 self.pump(events, None);
@@ -257,6 +321,24 @@ impl ApplicationHandler<()> for App {
             }
         }
     }
+    fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        if self.test.is_none() || events.exiting() {
+            return;
+        }
+        self.pump(events, None);
+        if let (Some(test), Some(frame)) = (&mut self.test, &mut self.frame) {
+            match test.step(frame) {
+                Ok(true) => events.exit(),
+                Err(e) => {
+                    self.error = Some(e);
+                    events.exit();
+                }
+                Ok(false) => events.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
+                    Instant::now() + Duration::from_millis(16),
+                )),
+            }
+        }
+    }
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, e: WindowEvent) {
         self.pump(events, Some(e));
     }
@@ -264,7 +346,7 @@ impl ApplicationHandler<()> for App {
         self.pump(events, None);
     }
 }
-pub fn run() -> Result<(), String> {
+pub fn run(hidden: bool) -> Result<(), String> {
     let events = EventLoop::<()>::with_user_event()
         .build()
         .map_err(|e| e.to_string())?;
@@ -272,6 +354,7 @@ pub fn run() -> Result<(), String> {
         wake: Wake(events.create_proxy()),
         frame: None,
         error: None,
+        test: hidden.then(WindowTest::default),
     };
     events.run_app(&mut app).map_err(|e| e.to_string())?;
     app.error.map_or(Ok(()), Err)

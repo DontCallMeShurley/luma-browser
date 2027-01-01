@@ -169,6 +169,7 @@ pub struct Browser {
     servo: Servo,
     pub size: Size,
     pub bar_focus: bool,
+    focus_address: bool,
     local: Option<u16>,
     ready: bool,
     pub exit: bool,
@@ -212,6 +213,7 @@ impl Browser {
             servo,
             size,
             bar_focus: false,
+            focus_address: false,
             local,
             ready: false,
             exit: false,
@@ -220,7 +222,7 @@ impl Browser {
         Ok(browser)
     }
 
-    fn open(&mut self, url: Option<Url>) -> Result<(), String> {
+    pub(crate) fn open(&mut self, url: Option<Url>) -> Result<(), String> {
         if self.tabs.len() >= MAX_TABS {
             return Ok(());
         }
@@ -238,6 +240,7 @@ impl Browser {
         self.select(self.tabs.len() - 1);
         if url.is_none() {
             self.focus(true);
+            self.focus_address = true;
         }
         Ok(())
     }
@@ -258,6 +261,9 @@ impl Browser {
     }
     pub fn focus(&mut self, bar: bool) {
         self.bar_focus = bar;
+        if !bar {
+            self.focus_address = false;
+        }
         self.toolbar.set_focused(bar);
         self.page().set_focused(!bar);
     }
@@ -321,6 +327,27 @@ impl Browser {
             "forward" if self.page().can_go_forward() => {
                 self.page().go_forward(1);
             }
+            "position" => {
+                if let Some(number @ 1..=9) = value.as_u64() {
+                    let index = if number == 9 {
+                        self.tabs.len() - 1
+                    } else {
+                        number as usize - 1
+                    };
+                    if index < self.tabs.len() {
+                        self.select(index);
+                    }
+                }
+            }
+            "zoomIn" | "zoomOut" | "resetZoom" => {
+                let zoom = self.page().page_zoom();
+                let next = match cmd {
+                    "zoomIn" => zoom * 1.2,
+                    "zoomOut" => zoom / 1.2,
+                    _ => 1.0,
+                };
+                self.page().set_page_zoom(next.clamp(0.25, 5.0));
+            }
             "reload" => self.page().reload(),
             _ => {}
         }
@@ -344,7 +371,7 @@ impl Browser {
                 let title: String = v.page_title().unwrap_or_default().chars().take(160).collect();
                 json!({"id":t.id,"url":url,"title":title,"back":v.can_go_back(),"forward":v.can_go_forward()})
             }).collect::<Vec<_>>();
-            let snapshot = json!({"active":self.active_id(),"tabs":tabs,"focus":self.bar_focus && !self.inbox.layout.get()});
+            let snapshot = json!({"active":self.active_id(),"tabs":tabs,"focus":std::mem::take(&mut self.focus_address)});
             let inbox = self.inbox.clone();
             self.toolbar
                 .evaluate_javascript(format!("updateToolbar({snapshot})"), move |result| {
@@ -399,6 +426,29 @@ impl Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn toolbar_and_probe_restrict_navigation() {
+        let mut delegate = Delegate {
+            inbox: Rc::default(),
+            toolbar: true,
+            local: None,
+        };
+        let local = Url::parse("http://127.0.0.1:8001/finish").unwrap();
+        assert!(!delegate.allowed(&local));
+        delegate.toolbar = false;
+        delegate.local = Some(8001);
+        assert!(delegate.allowed(&local));
+        for other in [
+            "http://127.0.0.1:8002/",
+            "https://127.0.0.1:8001/",
+            "http://localhost:8001/",
+            "http://user@127.0.0.1:8001/",
+            "file:///test",
+        ] {
+            assert!(!delegate.allowed(&Url::parse(other).unwrap()));
+        }
+    }
+
     #[test]
     fn only_web_addresses_or_encoded_queries() {
         for blocked in [

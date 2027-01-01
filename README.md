@@ -2,7 +2,7 @@
 <h1 align="center">Luma</h1>
 <p align="center">I got sick of Chrome eating all my RAM, so I built my own browser in Rust.</p>
 <p align="center">
-  <strong><a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma.exe">Windows x64 · EXE</a></strong> ·
+  Regular releases · <strong><a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma.exe">Windows x64 · EXE</a></strong> ·
   <strong><a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-macos-universal2.dmg">macOS Intel &amp; Apple Silicon · DMG</a></strong> ·
   <strong><a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest/download/Luma-linux-x64.deb">Ubuntu 24.04 x64 · DEB</a></strong>
 </p>
@@ -10,26 +10,20 @@
 
 ## Servo preview
 
-This branch runs the Luma toolbar and web pages in separate Servo views. Build with `cargo run --release --locked --manifest-path servo/Cargo.toml`. Append `-- --self-test` for a windowless check.
+**Less RAM on one tab, slower on all three speed tests.** This branch runs Luma’s toolbar and pages in separate [Servo](https://github.com/servo/servo) views. The downloads above are regular releases.
 
-Experimental, single process, no persistent profile. Use test pages only. The downloads and numbers below are for the regular release.
+| Windows 11 · 1 tab | Luma + Servo 0.9 | Luma 0.37.0 | Chrome 159 |
+| --- | ---: | ---: | ---: |
+| Private RAM | 113.27 MiB | 164.96 MiB | 220.19 MiB |
+| Launch to local page layout | 557.85 ms | 453.70 ms | 546.15 ms |
+| JavaScript integer loop | 20.50 ms | 9.65 ms | 9.15 ms |
+| Create and lay out 1,500 rows | 142.70 ms | 103.65 ms | 114.30 ms |
+| [Web features](bench/servo-compat.json) | 13/16 | 16/16 | 16/16 |
 
-## Benchmarks
+[Six runs per browser](bench/servo-compare.json) on one PC with fresh profiles, hidden Luma and headless Chrome. RAM covers the process tree. Servo runs in one process with fewer features. We excluded the eight-tab test because background pages reported themselves as visible.
 
-| Windows Server 2025 | Luma 0.37.0 | Chrome 159 |
-| --- | ---: | ---: |
-| Private RAM · 1 tab | 97.58 MiB | 142.39 MiB |
-| Private RAM · 8 tabs | 336.08 MiB | 390.94 MiB |
-| Open 7 more tabs to layout | 1021.20 ms | 589.09 ms |
-| Launch to local page layout | 2084.25 ms | 2112.80 ms |
-| Relaunch to local page layout | 357.40 ms | 299.20 ms |
-| Same-tab link to layout | 13.85 ms | 17.02 ms |
-| Back / Forward to layout | 11.88 ms | 3.58 ms |
-| JavaScript integer loop | 8.95 ms | 8.95 ms |
-| DOM creation and layout | 93.40 ms | 91.85 ms |
+All three passed [three offline HTML layout checks](bench/servo-pages.json). This Servo build missed `:has()`, IndexedDB and WebGL 2. Live sites and sign-in remain untested.
 
-After unloading 7 of 8 tabs, Luma’s private RAM fell by **66.6%** (336.08 → 112.26 MiB).
+**Test pages only.** The preview has no persistent profile. Build with `cargo run --release --locked --manifest-path servo/Cargo.toml`. Append `-- --self-test` for a windowless check.
 
-Medians on one Windows VM with local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
-
-![Luma on Windows with a dark tab strip and search bar](Luma.png)
+![Luma running on Servo](servo/preview.png)

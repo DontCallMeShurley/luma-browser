@@ -142,10 +142,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == "/":
             self.server.root_gets.append((received - self.server.start) * 1000)
-            return self.reply(PAGE)
+            return self.reply(self.server.workload)
         if self.path == "/finish" and self.server.result:
-            # Luma exits on navigation completion. Headless Chrome has one tab.
-            self.reply(b"<!doctype html><title>Done</title><script>window.close()</script>")
+            # The two embedded engines exit on navigation completion. Asking Servo
+            # to close from script can cancel that notification. Only Chrome needs it.
+            close = b"<script>window.close()</script>" if self.server.chrome else b""
+            self.reply(b'<!doctype html><title>Done</title><link rel="icon" href="data:,">' + close)
             self.server.finished.set()
             return
         self.send_error(404)
@@ -239,12 +241,14 @@ def measure(server, root, name, folder, slot=None, *, resident=None):
     sample["first_get_to_page_ms"] = page - first
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
     sample["page_fcp_from_navigation_ms"] = result.get("fcpMs")
+    if "checks" in result:
+        sample["checks"] = result["checks"]
     if resident is not None:
         sample["private_ram_mib"] = round(working_set, 2)
     return sample, tree[1:]
 
 
-def run(name, exe, profile=None, *, resident=None):
+def run(name, exe, profile=None, *, resident=None, workload=PAGE):
     slot = profile.slot if profile else None
     if profile:
         profile.prepare()
@@ -254,6 +258,8 @@ def run(name, exe, profile=None, *, resident=None):
     ):
         server.host = f"127.0.0.1:{server.server_port}"
         server.root_gets = []
+        server.workload = workload
+        server.chrome = name == "chrome"
         server.page_ready, server.release = Event(), Event()
         server.loaded, server.measured, server.finished = Event(), Event(), Event()
         server.result = None

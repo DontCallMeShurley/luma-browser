@@ -76,6 +76,7 @@ class MemoryServer(ThreadingHTTPServer):
 class Sequence:
     def __init__(self, browser, switch_test=False, *, measure_pages=False):
         self.luma = browser == "luma"
+        self.servo = browser == "servo"
         self.switch_test = switch_test
         if switch_test and not self.luma:
             raise ValueError("Switch timing requires Luma's native tab bridge")
@@ -130,7 +131,7 @@ class Sequence:
                     "Invalid tab GET timing")
             self.get_ticks.append(tick)
         self.requested += 1
-        config = dict(index=n % 8, token=self.token, chromeTest=not self.luma, restored=restore)
+        config = dict(index=n % 8, token=self.token, chromeTest=not (self.luma or self.servo), restored=restore)
         config["switchTest"] = self.switch_test
         config["measurePage"] = self.page_phases is not None and 0 < n < 8
         return PAGE.replace("/*CONFIG*/", json.dumps(config)).encode()
@@ -315,7 +316,12 @@ def snapshots(root, engine, children, reader=None):
             try:
                 tree = [root, *root.children(recursive=True)]
                 children.update(tree[1:])
-                require(any(p.name().lower() == engine for p in tree[1:]), "Missing engine process")
+                if engine == "luma-servo.exe":
+                    require(root.name().lower() == engine and not any(
+                        p.name().lower() in ("chrome.exe", "msedgewebview2.exe") for p in tree[1:]),
+                        "Wrong Servo process tree")
+                else:
+                    require(any(p.name().lower() == engine for p in tree[1:]), "Missing engine process")
                 totals = tree_totals(tree, reader)
                 break
             except psutil.NoSuchProcess:
@@ -377,7 +383,7 @@ def measure(seq, root, folder, children, *, typing=None, reader=None):
             if seq.luma:
                 name = "released" if stage == "after" else stage
                 wait(name, lambda: seq.checkpoint(profile, name), "native checkpoint")
-            engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
+            engine = "msedgewebview2.exe" if seq.luma else "luma-servo.exe" if seq.servo else "chrome.exe"
             result[stage] = snapshots(root, engine, children, reader)
         seq.release[stage].set()
         # Synchronous paste and Enter leave no draft interval to sample.
@@ -465,18 +471,21 @@ def typed_tab_times(profile, ids, mode):
                 typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None,
+        page_clocks=True):
     flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
                        next_view=next_view)
     ordinary = typing is None and not switch_test and not reduce_background and next_view is None
     reader = windows_memory.reader() if ordinary else None
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
-        seq = server.seq = Sequence(browser, switch_test, measure_pages=ordinary)
+        seq = server.seq = Sequence(browser, switch_test, measure_pages=ordinary and page_clocks)
         server.host = f"127.0.0.1:{server.server_port}"
         args, env = command(browser, exe, folder, server.server_port)
         if seq.luma:
             args.extend(flags)
+        elif seq.servo:
+            args.append("--benchmark-memory")
         else:
             # Only this disposable headless process opens the seven loopback links.
             args.insert(-1, "--disable-popup-blocking")
@@ -497,7 +506,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"
                 except subprocess.TimeoutExpired:
-                    require(not seq.luma, "Luma did not exit after reload")
+                    require(not (seq.luma or seq.servo), "Luma did not exit after reload")
                     result["shutdown"] = "runner"
             finally:
                 seq.eight_verified.set()

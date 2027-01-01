@@ -13,6 +13,7 @@
 !/servo/src/*.css
 !/servo/src/*.html
 !/servo/*.md
+!/servo/preview.png
 /servo/target/
 !/build.rs
 !/build.ps1

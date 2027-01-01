@@ -1,0 +1,40 @@
+{
+  "pages": {
+    "iana": {
+      "url": "https://www.iana.org/help/example-domains",
+      "sha256": "f246a3bf2c5ec26b342f4c1b8a220d42321cef8b981210a660bb33dd32626d4f"
+    },
+    "rust": {
+      "url": "https://doc.rust-lang.org/book/ch01-01-installation.html",
+      "sha256": "099634dba1b2a6b03f6ab371381d47955bf46d2bf65dfecf54dc76214348fc19"
+    },
+    "grid": {
+      "url": "https://www.w3.org/TR/css-grid-1/",
+      "sha256": "53a47980a217f0b976e1ab8fa0b56944421f7e6311deef96a6aa591ddc693317"
+    }
+  },
+  "checks": {
+    "luma": {
+      "iana": true,
+      "rust": true,
+      "grid": true
+    },
+    "chrome": {
+      "iana": true,
+      "rust": true,
+      "grid": true
+    },
+    "servo": {
+      "iana": true,
+      "rust": true,
+      "grid": true
+    }
+  },
+  "binaries": {
+    "luma": "796da59ef7aee5784ef7986efbcb05e370d8771fe8b84a02f8549ab8833ba91c",
+    "chrome": "15462c6d9bfd83f047f47944637c605a0493e0dd973007d936a36678d6c001d4",
+    "servo": "e80e7b48a6d12d711476ac2beca10e40cfedef1e491587470173c767b54da2d2"
+  },
+  "method": "Same HTML structure offline. No site CSS, scripts or external resources. Check heading layout, visible paragraphs and anchor counts in a shadow root.",
+  "fixture_sha256": "95207b3d570e64d4e9adca1b9d1e5f00a7e6d0658f2fd38df4be35b437550cfe"
+}

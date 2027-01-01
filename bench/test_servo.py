@@ -6,6 +6,8 @@ from unittest.mock import Mock, patch
 
 import compare
 import servo_compare as trial
+import servo_compat as compat
+import servo_pages as pages
 
 
 class Design(unittest.TestCase):
@@ -25,6 +27,28 @@ class Design(unittest.TestCase):
         for broken in (data[:-1], data + data[:1], data[::-1]):
             with self.assertRaises(ValueError):
                 trial.summarize(broken, 6)
+
+    def test_compatibility_checks_are_separate_and_complete(self):
+        self.assertNotIn(b"fixture.remove()", compare.PAGE)
+        self.assertEqual(compat.fixture().count(b"fixture.remove()"), 1)
+        rows = dict.fromkeys(compat.NAMES, False)
+        self.assertEqual(compat.validate(rows), rows)
+        for bad in (dict(rows, grid=1), dict(rows, extra=True), {}, None):
+            with self.assertRaises(ValueError):
+                compat.validate(bad)
+
+    def test_reading_copy_removes_scripts_and_external_resources(self):
+        sample = ('<meta http-equiv="refresh" content="0;url=http://elsewhere">'
+                  '<p onclick="no()">Heading &amp; &lt;escaped&gt;</p>'
+                  '<a href="http://elsewhere">Link</a><script>no()</script>'
+                  '<style>p{background:url(elsewhere)}</style><img src="http://elsewhere">')
+        parser = pages.ReadingCopy()
+        parser.feed(sample)
+        parser.close()
+        self.assertEqual("".join(parser.parts), "<p>Heading &amp; &lt;escaped&gt;</p><a>Link</a>")
+        workload = pages.fixture({k: sample.encode() for k in pages.CASES})
+        self.assertNotIn(b"elsewhere", workload)
+        self.assertEqual(workload.count(b"</script>"), 1)
 
     def test_servo_launch_only_passes_local_port(self):
         args, env = compare.command("servo", Path("luma-servo.exe"), "example", 12345)

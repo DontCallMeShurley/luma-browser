@@ -1,0 +1,64 @@
+{
+  "fixture_sha256": "42bfbb0540b409e8fc557c7939cc22ce13bdc521fbf600b8b16c912a9e210523",
+  "checks": {
+    "luma": {
+      "grid": true,
+      "flex": true,
+      "has": true,
+      "localStorage": true,
+      "sessionStorage": true,
+      "indexedDB": true,
+      "shadowDOM": true,
+      "customElements": true,
+      "dialog": true,
+      "canvas": true,
+      "webgl2": true,
+      "wasm": true,
+      "worker": true,
+      "modules": true,
+      "history": true,
+      "forms": true
+    },
+    "chrome": {
+      "grid": true,
+      "flex": true,
+      "has": true,
+      "localStorage": true,
+      "sessionStorage": true,
+      "indexedDB": true,
+      "shadowDOM": true,
+      "customElements": true,
+      "dialog": true,
+      "canvas": true,
+      "webgl2": true,
+      "wasm": true,
+      "worker": true,
+      "modules": true,
+      "history": true,
+      "forms": true
+    },
+    "servo": {
+      "grid": true,
+      "flex": true,
+      "has": false,
+      "localStorage": true,
+      "sessionStorage": true,
+      "indexedDB": false,
+      "shadowDOM": true,
+      "customElements": true,
+      "dialog": true,
+      "canvas": true,
+      "webgl2": false,
+      "wasm": true,
+      "worker": true,
+      "modules": true,
+      "history": true,
+      "forms": true
+    }
+  },
+  "binaries": {
+    "luma": "796da59ef7aee5784ef7986efbcb05e370d8771fe8b84a02f8549ab8833ba91c",
+    "chrome": "15462c6d9bfd83f047f47944637c605a0493e0dd973007d936a36678d6c001d4",
+    "servo": "e80e7b48a6d12d711476ac2beca10e40cfedef1e491587470173c767b54da2d2"
+  }
+}

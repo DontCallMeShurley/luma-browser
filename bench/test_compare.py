@@ -18,7 +18,7 @@ PHASES = dict(profile_ready=0.5, engine_start=1, frame_ready=2, engine_ready=3,
 
 class FirstGetTest(unittest.TestCase):
     def setUp(self):
-        self.server = Mock(host="127.0.0.1:12345", start=10, root_gets=[], page_ms=321.046,
+        self.server = Mock(workload=compare.PAGE, host="127.0.0.1:12345", start=10, root_gets=[], page_ms=321.046,
                            result=dict(state=2331320849, geometry=31440, scriptMs=3, domMs=9, fcpMs=4))
         self.clock = self.enterContext(patch.object(compare, "time"))
         self.enterContext(patch.object(Path, "is_file", return_value=True))

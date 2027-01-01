@@ -72,8 +72,10 @@ function updateToolbar(s) {
     row.setAttribute("aria-selected", String(t.id === active));
     row.querySelector("span").textContent = t.title || t.url || "New tab";
     row.title = t.title || t.url;
+    row.querySelector(".close").setAttribute("aria-label", "Close " + (t.title || t.url || "tab"));
   }
   for (const node of Array.from(strip.children)) if (!keep.has(node.id)) node.remove();
+  if (changed && !s.focus) address.blur();
   if (s.focus) { address.focus(); address.select(); }
   return !!(strip.offsetWidth && address.offsetWidth && document.getElementById("tab-" + active));
 }
