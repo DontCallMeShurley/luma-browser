@@ -2,7 +2,9 @@
 
 Use a Windows development build that understands LUMA_WINDOW_TEST. Install
 pywin32 and psutil, then run bench/compare.py with --windowed. Both browser
-frames must be visible to Windows. Nothing switches the user's input desktop.
+frames must be visible to Windows. Both test processes receive the same
+--disable-backgrounding-occluded-windows option, since a separate desktop
+would otherwise hide the foreground document. Nothing changes the active desktop.
 This measures confirmed layout and frame visibility, not display presentation.
 Keep samples containing window_size separate from hidden/headless runs.
 """
@@ -102,8 +104,9 @@ class Desktop:
                     return None
                 return win32process.GetExitCodeProcess(handle)
 
-            def wait(self, timeout):
-                if win32event.WaitForSingleObject(handle, int(timeout * 1000)) == win32event.WAIT_TIMEOUT:
+            def wait(self, timeout=None):
+                limit = win32event.INFINITE if timeout is None else int(timeout * 1000)
+                if win32event.WaitForSingleObject(handle, limit) == win32event.WAIT_TIMEOUT:
                     raise subprocess.TimeoutExpired('isolated browser', timeout)
                 return self.poll()
 

@@ -14,7 +14,7 @@ import time
 import psutil
 
 import windows_memory
-from compare import Handler as LocalHandler, command, isolated_profile
+from compare import Handler as LocalHandler, command, isolated_profile, select_launcher
 
 
 HERE = Path(__file__).resolve().parent
@@ -399,7 +399,7 @@ def sample_draft(seq, root, children):
                 working_set_bytes=resident, processes=len(tree))
 
 
-def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False):
+def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False, desktop=None):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
@@ -422,6 +422,10 @@ def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False
                     wait("one", lambda: seq.checkpoint(profile, "queued"), "seven sleeping tabs")
                     result["queued_ids"] = seq.ids.copy()
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
+            if desktop and stage in ("one", "eight"):
+                browser = "luma" if seq.luma else "chrome"
+                bounds = desktop.wait_window(root, browser, time.perf_counter() + 2)
+                result.setdefault("window_size", {})[stage] = bounds
             result[stage] = snapshots(root, engine, children, reader)
         seq.release[stage].set()
         # Synchronous paste and Enter leave no draft interval to sample.
@@ -530,7 +534,7 @@ def typed_tab_times(profile, ids, mode):
 
 
 def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False,
-        next_view=None, wake=False, prepared=False, spare_renderer=False):
+        next_view=None, wake=False, prepared=False, spare_renderer=False, desktop=None):
     if spare_renderer and not prepared:
         raise ValueError("A spare renderer requires prepared browsing")
     ordinary = typing is None and not switch_test and not reduce_background and next_view is None
@@ -552,13 +556,14 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
         if seq.luma:
             args.extend(flags)
         else:
-            # Only this disposable headless process opens the seven loopback links.
+            # Only this disposable process opens the seven loopback links.
             args.insert(-1, "--disable-popup-blocking")
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
         children = set()
-        with subprocess.Popen(
+        launch = select_launcher(desktop, browser, args, env, subprocess.Popen)
+        with launch(
             args, env=env, startupinfo=startup,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -566,7 +571,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
             root = psutil.Process(process.pid)
             Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
-                result = measure(seq, root, folder, children, typing=typing, reader=reader, wake=wake)
+                result = measure(seq, root, folder, children, typing=typing, reader=reader, wake=wake, desktop=desktop)
                 try:
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"

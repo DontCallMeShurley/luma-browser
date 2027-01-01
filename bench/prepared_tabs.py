@@ -1,5 +1,6 @@
 """Compare Chrome and both Windows Luma tab preparation settings in all six orders."""
 from argparse import ArgumentParser
+from contextlib import nullcontext
 from hashlib import sha256
 from itertools import permutations
 import json
@@ -14,10 +15,10 @@ BROWSERS = ("default", "prepared", "chrome")
 METRICS = ("one_to_eight_ms", "one_mib", "eight_mib")
 
 
-def measure(name, exe, *, spare_renderer=False):
+def measure(name, exe, *, spare_renderer=False, desktop=None):
     prepared = name == "prepared"
     row = memory.run("chrome" if name == "chrome" else "luma", exe, prepared=prepared,
-                     spare_renderer=prepared and spare_renderer)
+                     spare_renderer=prepared and spare_renderer, desktop=desktop)
     ram = memory.stage_medians(row, "private_working_set_bytes")
     result = {stage + "_mib": round(ram[stage] / 2**20, 2) for stage in ("one", "eight")}
     result["one_to_eight_ms"] = row["one_to_eight_ms"]
@@ -42,6 +43,7 @@ def main():
     cli.add_argument("--output", type=Path, required=True)
     cli.add_argument("--spare-renderer", action="store_true",
                      help="Also request WebView2's experimental spare renderer in the prepared arm")
+    cli.add_argument("--windowed", action="store_true", help="Verify both frames on a separate Windows desktop (pywin32)")
     args = cli.parse_args()
     if args.output.exists() or not memory.windows_memory.reader():
         cli.error("Choose a new file and enable Windows private working set counters")
@@ -56,11 +58,18 @@ def main():
                   (" Prepared also requests a spare renderer at launch (experimental)." if args.spare_renderer else ""),
                   spare_renderer=args.spare_renderer,
                   sha256=hashes(), workload=sha256(memory.PAGE.encode()).hexdigest(), warmup=[], samples=[])
-    for index, order in enumerate([BROWSERS, *permutations(BROWSERS)]):
-        for name in order:
-            row = measure(name, paths["chrome" if name == "chrome" else "luma"], spare_renderer=args.spare_renderer)
-            report["samples" if index else "warmup"].append(dict(round=index, **row))
-            print(index or "warmup", name, row["metrics"], flush=True)
+    desktop = nullcontext()
+    if args.windowed:
+        from windowed import Desktop
+        desktop = Desktop()
+        report["method"] += " Both window frames must be visible on an isolated Windows desktop at one and eight tabs. Both browsers get --disable-backgrounding-occluded-windows."
+    with desktop as screen:
+        for index, order in enumerate([BROWSERS, *permutations(BROWSERS)]):
+            for name in order:
+                row = measure(name, paths["chrome" if name == "chrome" else "luma"],
+                              spare_renderer=args.spare_renderer, desktop=screen)
+                report["samples" if index else "warmup"].append(dict(round=index, **row))
+                print(index or "warmup", name, row["metrics"], flush=True)
     if hashes() != report["sha256"]:
         raise ValueError("Executable changed during the run")
     report["medians"] = summarize(report["samples"])

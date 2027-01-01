@@ -33,6 +33,7 @@ class FirstGetTest(unittest.TestCase):
 
     def test_windowed_requires_the_root_frame_after_layout(self):
         self.server.root_gets = [100]
+        self.server.visibility = "visible"
         for browser in BROWSERS:
             desktop = Mock()
             desktop.wait_window.return_value = (1000, 800)
@@ -69,6 +70,15 @@ class FirstGetTest(unittest.TestCase):
                 self.assertEqual([row[key] for key in compare.METRICS], [startup, 321.0, 3, 9, 2])
                 self.assertEqual(row["page_fcp_from_navigation_ms"], 4)
 
+    def test_windowed_rejects_a_hidden_document_even_in_an_open_window(self):
+        self.assertIn(b"X-Page-Visibility", compare.WINDOWED_PAGE)
+        self.assertNotIn(b"X-Page-Visibility", compare.PAGE)
+        for browser in BROWSERS:
+            for status in (None, "hidden"):
+                self.server.visibility = status
+                with self.assertRaisesRegex(ValueError, "visible document"):
+                    self.measure(browser, Mock())
+
     def test_missing_nonfinite_or_late_get_rejected(self):
         for arrivals in ([], [-1], [0], [float("nan")], [float("inf")], [321.047]):
             with self.subTest(arrivals=arrivals), self.assertRaisesRegex(ValueError, "first GET"):
@@ -86,6 +96,7 @@ class LaunchTest(unittest.TestCase):
         self.ps.wait_procs.return_value = ([], [])
         self.sub = stack.enter_context(patch.object(compare, "subprocess"))
         self.sub.TimeoutExpired = subprocess.TimeoutExpired
+        self.sub.list2cmdline = subprocess.list2cmdline
         self.process = self.sub.Popen.return_value.__enter__.return_value
         self.process.pid = 1234
         self.process.wait.return_value = self.process.poll.return_value = 0
@@ -150,6 +161,8 @@ class LaunchTest(unittest.TestCase):
         for entry in desktop.launch.call_args_list:
             args = entry.args[0]
             self.assertNotIn("--headless=new", args)
+            flags = entry.kwargs["env"]["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] if "--self-test" in args else args
+            self.assertIn("--disable-backgrounding-occluded-windows", flags)
             self.assertEqual(entry.kwargs["env"].get("LUMA_WINDOW_TEST"),
                              desktop.name if "--self-test" in args else None)
 

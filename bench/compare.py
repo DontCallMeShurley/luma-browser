@@ -19,6 +19,10 @@ import psutil
 
 HERE = Path(__file__).resolve().parent
 PAGE = (HERE / "workload.html").read_bytes()
+# Only the windowed comparison also requires document visibility. Keep
+# the historical hidden/headless workload byte-for-byte unchanged.
+WINDOWED_PAGE = PAGE.replace(b'fetch("/ready", { method: "POST" })',
+                             b'fetch("/ready", { method: "POST", headers: { "X-Page-Visibility": document.visibilityState } })')
 FLAGS = [
     "--disable-background-networking", "--disable-component-update", "--disable-sync",
     "--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
@@ -144,7 +148,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == "/":
             self.server.root_gets.append((received - self.server.start) * 1000)
-            return self.reply(PAGE)
+            return self.reply(WINDOWED_PAGE if getattr(self.server, "windowed", False) is True else PAGE)
         if self.path == "/finish" and self.server.result:
             # Luma exits on navigation completion. Headless Chrome has one tab.
             self.reply(b"<!doctype html><title>Done</title><script>window.close()</script>")
@@ -158,6 +162,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(403)
         if self.path == "/ready":
             server.page_ms = (time.perf_counter() - server.start) * 1000
+            server.visibility = self.headers.get("X-Page-Visibility")
             server.page_ready.set()
             # Keep the page idle until the host has observed all required signals.
             if not server.release.wait(35):
@@ -191,6 +196,21 @@ def command(name, exe, folder, port):
     ], env
 
 
+def select_launcher(desktop, name, args, env, default):
+    env.pop("LUMA_WINDOW_TEST", None)
+    if desktop is None:
+        return default
+    # Both windows live on a separate desktop. Avoid classifying every
+    # selected page as occluded, but keep checking document.visibilityState.
+    flag = "--disable-backgrounding-occluded-windows"
+    if name == "luma":
+        env["LUMA_WINDOW_TEST"] = desktop.name
+        env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] += " " + flag
+    else:
+        args[args.index("--headless=new")] = flag
+    return desktop.launch
+
+
 def measure(server, root, name, folder, slot=None, desktop=None):
     deadline = server.start + 35
     if not server.page_ready.wait(max(0, deadline - time.perf_counter())):
@@ -205,6 +225,8 @@ def measure(server, root, name, folder, slot=None, desktop=None):
             time.sleep(0.002)
         startup = (time.perf_counter() - server.start) * 1000
     if desktop:
+        if server.visibility != "visible":
+            raise ValueError(f"{name} did not confirm a visible document at layout")
         bounds = desktop.wait_window(root, name, deadline)
         startup = (time.perf_counter() - server.start) * 1000
     server.release.set()
@@ -233,6 +255,8 @@ def measure(server, root, name, folder, slot=None, desktop=None):
         raise ValueError(f"{name} returned invalid first GET timing")
     if desktop:
         sample["window_size"] = bounds
+        sample["visibility"] = server.visibility
+        sample["backgrounding_occluded_windows"] = False
     sample["first_get_ms"] = first
     sample["first_get_to_page_ms"] = page - first
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
@@ -251,6 +275,7 @@ def run(name, exe, profile=None, *, prepared=False, desktop=None):
         ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server,
     ):
         server.host = f"127.0.0.1:{server.server_port}"
+        server.windowed = desktop is not None
         server.root_gets = []
         server.page_ready, server.release = Event(), Event()
         server.loaded, server.measured, server.finished = Event(), Event(), Event()
@@ -263,12 +288,7 @@ def run(name, exe, profile=None, *, prepared=False, desktop=None):
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
-        launch = desktop.launch if desktop else subprocess.Popen
-        env.pop("LUMA_WINDOW_TEST", None)
-        if desktop and name == "luma":
-            env["LUMA_WINDOW_TEST"] = desktop.name
-        if desktop and name == "chrome":
-            args.remove("--headless=new")
+        launch = select_launcher(desktop, name, args, env, subprocess.Popen)
         Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
         server.start = time.perf_counter()
         with launch(

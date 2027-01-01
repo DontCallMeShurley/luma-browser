@@ -458,6 +458,25 @@ class MemoryTest(unittest.TestCase):
             seq.page(PATHS[1])
         self.assertEqual(seq.get_ticks, [1_000_000])
 
+    def test_windowed_samples_require_both_frames_before_reading_ram(self):
+        for browser in ("chrome", "luma"):
+            memory.time.perf_counter_ns.side_effect = range(0, 15000000, 1000000)
+            self.seq = seq = Sequence(browser)
+            self.load_tabs()
+            self.stage("eight", 7)
+            self.stage("after", 0)
+            self.stage("finish", 0 if seq.luma else 7)
+            if seq.luma:
+                self.load(0)
+            order = []
+            desktop = Mock()
+            desktop.wait_window.side_effect = lambda _, name, deadline: order.append(name) or (900, 600)
+            with patch.object(memory, "snapshots", side_effect=lambda *_: order.append("read") or {}), \
+                    patch.object(seq, "checkpoint", return_value=True):
+                result = memory.measure(seq, SimpleNamespace(pid=1), "fixture", set(), desktop=desktop)
+            self.assertEqual(result["window_size"], {"one": (900, 600), "eight": (900, 600)})
+            self.assertEqual(order, [browser, "read", browser, "read", "read"])
+
     def test_steps_use_same_clock_and_exclude_restoration_and_later_stages(self):
         offsets = [0, 12, 31, 48, 68, 95, 117, 140]
         gets = [4, 17, 37, 55, 78, 106, 129]
