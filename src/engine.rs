@@ -140,6 +140,12 @@ impl NavigationToken {
         }
     }
 
+    pub(super) fn pending(&self) -> bool {
+        self.view
+            .upgrade()
+            .is_some_and(|view| view.get() == Navigation::Pending(self.id))
+    }
+
     pub(super) fn current(&self) -> bool {
         self.view.upgrade().is_some_and(|view| match view.get() {
             Navigation::Initial => false,
@@ -159,12 +165,28 @@ fn sender(navigation: &Rc<Cell<Navigation>>) -> impl Fn(Event) + 'static {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ShellPhase {
     Initial,
+    Booting,
+    ReadyPending,
     Fallback,
     Loading(u64),
     Running,
 }
 
 impl ShellPhase {
+    fn accept_command(gate: &Cell<Self>, message: &Value) -> bool {
+        // WebView2 can deliver ready before the ExecuteScript completion.
+        // Hold just that signal. Do not accept commands until both the
+        // trusted document and successful execution have been confirmed.
+        match gate.get() {
+            Self::Running => true,
+            Self::Booting if *message == json!({"cmd":"ready"}) => {
+                gate.set(Self::ReadyPending);
+                false
+            }
+            _ => false,
+        }
+    }
+
     fn allow_navigation(gate: &Cell<Self>, id: u64, url: &str, redirect: bool) -> bool {
         if gate.get() != Self::Fallback || redirect {
             return false;
@@ -187,33 +209,42 @@ impl ShellPhase {
 }
 
 pub struct ShellDocument {
-    bootstrap: HSTRING,
+    combined: HSTRING,
     markup: HSTRING,
-    script: HSTRING,
+    script: String,
 }
 
 impl ShellDocument {
+    // Only the static, script-free markup is written into the initial document.
+    // An explicit false response means the application script has not run.
+    fn bootstrap(markup: &str) -> String {
+        let quoted = serde_json::to_string(&markup).expect("Embedded shell markup");
+        format!(
+            r#"(() => {{
+            try {{
+                if (top !== self || location.href !== "about:blank" || document.body?.children.length) return false;
+                document.open();
+                document.write({quoted});
+                document.close();
+                return document.compatMode === "CSS1Compat" &&
+                    !!document.getElementById("tabs") && !!document.getElementById("address") &&
+                    typeof window.chrome?.webview?.postMessage === "function" &&
+                    typeof window.chrome?.webview?.addEventListener === "function" &&
+                    top === self && location.href === "about:blank";
+            }} catch {{ return false; }}
+        }})()"#
+        )
+    }
     pub fn new(html: &str) -> Self {
         let (markup, script) = crate::shell::split_interface(html);
-        // Only static embedded markup enters the first call. If the initial
-        // document isn't usable, no application code or messages have run.
-        let quoted = serde_json::to_string(&markup).expect("Embedded shell markup");
-        let bootstrap = format!(
-            r#"(() => {{
-            if (top !== self || location.href !== "about:blank" || document.body?.children.length) return false;
-            document.open();
-            document.write({quoted});
-            document.close();
-            return document.compatMode === "CSS1Compat" &&
-                !!document.getElementById("tabs") && !!document.getElementById("address") &&
-                typeof window.chrome?.webview?.postMessage === "function" &&
-                typeof window.chrome?.webview?.addEventListener === "function";
-        }})()"#
-        );
+        let bootstrap = Self::bootstrap(&markup);
+        // One IPC round trip. Keep the application's strict mode directive
+        // first in its own function. Do not evaluate any page-supplied text.
+        let combined = format!("({bootstrap}) ? (() => {{\n{script}\nreturn true;\n}})() : false");
         Self {
-            bootstrap: HSTRING::from(bootstrap.as_str()),
+            combined: HSTRING::from(combined.as_str()),
             markup: HSTRING::from(markup.as_str()),
-            script: HSTRING::from(script.as_str()),
+            script,
         }
     }
 }
@@ -256,7 +287,7 @@ unsafe fn fallback_shell(
     }
     gate.set(ShellPhase::Fallback);
     trace("Shell fallback");
-    let pending = Cell::new(Some(doc.script.clone()));
+    let pending = Cell::new(Some(HSTRING::from(doc.script.as_str())));
     let mut token = 0;
     web.add_NavigationCompleted(
         &NavigationCompletedEventHandler::create(Box::new(move |sender, args| {
@@ -349,7 +380,11 @@ pub unsafe fn create(
         &CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
             move |status, controller| {
                 if let Some(c) = controller {
-                    let _ = c.SetIsVisible(false);
+                    // The shell is created once, inside a frame that has not
+                    // been shown yet. Content controllers always start hidden.
+                    if id != 0 {
+                        let _ = c.SetIsVisible(false);
+                    }
                     post(Event::Created(id, c));
                 } else {
                     post(Event::Error(id, format!("WebView2 {status:?}")))
@@ -776,7 +811,7 @@ impl View {
             web.add_WebMessageReceived(
                 &WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
                     if let Some(a) = args {
-                        if phase.get() != ShellPhase::Running
+                        if !matches!(phase.get(), ShellPhase::Running | ShellPhase::Booting)
                             || read_str(|s| a.Source(s)) != "about:blank"
                         {
                             return Ok(());
@@ -784,7 +819,9 @@ impl View {
                         let msg = read_str(|s| a.WebMessageAsJson(s));
                         if msg.len() < 32768 {
                             if let Ok(v) = serde_json::from_str::<Value>(&msg) {
-                                post(Event::Command(v));
+                                if ShellPhase::accept_command(&phase, &v) {
+                                    post(Event::Command(v));
+                                }
                             }
                         }
                     }
@@ -932,28 +969,42 @@ impl View {
             .as_ref()
             .expect("Only the shell loads local markup");
         startup::mark("shell_nav");
+        if force_fallback {
+            return fallback_shell(&self.web, gate.clone(), &doc);
+        }
         let doc = Rc::new(doc);
         let web = self.web.clone();
         let phase = gate.clone();
         let data = doc.clone();
         let done = ExecuteScriptCompletedHandler::create(Box::new(move |result, value| {
-            if phase.get() == ShellPhase::Initial {
-                if result.is_ok() && value == "true" && read_str(|s| web.Source(s)) == "about:blank"
-                {
-                    trace("Shell initial");
-                    start_shell(&web, &phase, &data.script);
-                } else if fallback_shell(&web, phase.clone(), &data).is_err() {
+            if !matches!(phase.get(), ShellPhase::Booting | ShellPhase::ReadyPending) {
+                return Ok(());
+            }
+            if result.is_ok() && value == "true" && read_str(|s| web.Source(s)) == "about:blank" {
+                trace("Shell initial");
+                if phase.replace(ShellPhase::Running) == ShellPhase::ReadyPending {
+                    post(Event::Command(json!({"cmd":"ready"})));
+                }
+            } else if phase.get() == ShellPhase::Booting && result.is_ok() && value == "false" {
+                // Only the markup guard can explicitly return false. A JS
+                // exception or unknown result might follow side effects.
+                phase.set(ShellPhase::Initial);
+                if fallback_shell(&web, phase.clone(), &data).is_err() {
                     shell_error();
                 }
+            } else {
+                shell_error();
             }
             Ok(())
         }));
-        let bootstrap = if force_fallback {
-            w!("false")
-        } else {
-            PCWSTR(doc.bootstrap.as_ptr())
-        };
-        if self.web.ExecuteScript(bootstrap, &done).is_err() {
+        gate.set(ShellPhase::Booting);
+        if self.web.ExecuteScript(&doc.combined, &done).is_err() {
+            // Immediate submission failure means no script was scheduled.
+            if gate.get() != ShellPhase::Booting {
+                shell_error();
+                return Ok(());
+            }
+            gate.set(ShellPhase::Initial);
             fallback_shell(&self.web, gate.clone(), &doc)?;
         }
         Ok(())
@@ -1331,24 +1382,72 @@ mod test {
     }
 
     #[test]
-    fn first_document_cannot_start_the_application() {
+    fn pending_shell_rejects_commands_and_retains_exactly_one_ready_signal() {
+        let gate = Cell::new(ShellPhase::Booting);
+        let ready = json!({"cmd":"ready"});
+        assert!(!ShellPhase::accept_command(&gate, &json!({"cmd":"open"})));
+        assert!(!ShellPhase::accept_command(
+            &gate,
+            &json!({"cmd":"ready", "other":true})
+        ));
+        assert_eq!(gate.get(), ShellPhase::Booting);
+        assert!(!ShellPhase::accept_command(&gate, &ready));
+        assert_eq!(gate.get(), ShellPhase::ReadyPending);
+        assert!(!ShellPhase::accept_command(&gate, &ready));
+        assert!(!ShellPhase::allow_navigation(
+            &gate,
+            2,
+            "about:blank",
+            false
+        ));
+        gate.set(ShellPhase::Running);
+        assert!(ShellPhase::accept_command(&gate, &ready));
+    }
+
+    #[test]
+    fn markup_guard_cannot_start_the_application() {
         for html in [crate::shell::interface_html(), &crate::shell::smoke_html()] {
             let doc = ShellDocument::new(html);
-            let setup = doc.bootstrap.to_string_lossy();
+            let setup = ShellDocument::bootstrap(&doc.markup.to_string_lossy());
+            assert!(doc
+                .combined
+                .to_string_lossy()
+                .starts_with(&format!("({setup}) ? (() =>")));
+            assert!(doc.combined.to_string_lossy().ends_with("})() : false"));
             let (_, tail) = setup.split_once("document.write(").unwrap();
-            let (json, _) = tail.split_once(");\n            document.close()").unwrap();
+            let (json, _) = tail
+                .split_once(");\n                document.close()")
+                .unwrap();
             assert_eq!(
                 serde_json::from_str::<String>(json).unwrap(),
                 doc.markup.to_string_lossy()
             );
             assert!(!setup.contains("<script") && !setup.contains("send("));
             assert!(setup.contains("script-src 'none'"));
-            assert!(doc.script.to_string_lossy().contains("send(\"ready\")"));
+            assert!(doc.script.contains("send(\"ready\")"));
         }
     }
 
     fn token(view: &Rc<Cell<Navigation>>, id: u64) -> NavigationToken {
         NavigationToken::new(&Rc::downgrade(view), id)
+    }
+
+    #[test]
+    fn replenishment_ignores_completed_replaced_and_closed_pages() {
+        let view = Rc::new(Cell::new(Navigation::Pending(4)));
+        let current = token(&view, 4);
+        assert!(current.pending());
+        for state in [
+            Navigation::Failed(4),
+            Navigation::Succeeded(4),
+            Navigation::Pending(5),
+        ] {
+            view.set(state);
+            assert!(!current.pending());
+        }
+        view.set(Navigation::Pending(4));
+        drop(view);
+        assert!(!current.pending());
     }
 
     #[test]

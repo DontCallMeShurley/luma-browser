@@ -976,6 +976,9 @@ impl Browser {
                         || a == "--benchmark-wake-warm"
                 });
             app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
+            if std::env::args_os().any(|a| a == "--benchmark-prepared-launch") {
+                app.db.prepare_next_view = true;
+            }
             if home_paste {
                 app.db.prepare_next_view = typing == Some(true);
             }
@@ -2867,11 +2870,13 @@ impl Browser {
                 let v = View::attach(c, 0, self.db.save_passwords)?;
                 let shell = self.shell_html.take().ok_or("Unexpected second shell")?;
                 self.ui = Some(v);
-                self.resize();
                 let fallback = self.testing
                     && self.benchmark_url.is_none()
                     && std::env::args_os().any(|s| s == "--test-shell-fallback");
                 self.ui.as_ref().unwrap().load_interface(shell, fallback)?;
+                // Let WebView2 start parsing the embedded UI while the
+                // host applies its first window bounds.
+                self.resize();
                 // Overlap the selected page's navigation with parsing the local UI.
                 // A crash prompt never creates a page until the user chooses Restore.
                 if matches!(self.startup_event, Some(Event::Created(..))) {
@@ -2919,7 +2924,13 @@ impl Browser {
                 }
             }
             Event::Update(id) | Event::Loading(id, ..) | Event::Visit(id, ..) => {
-                if matches!(e, Event::Loading(_, true, ..)) {
+                if let Event::Loading(_, true, token) = &e {
+                    // Refill only after WebView2 has accepted a foreground
+                    // navigation. A redirect cannot extend an existing deadline.
+                    // During startup the shell and selected page take priority.
+                    if self.ready && self.blank.is_none() && token.pending() {
+                        self.prepare_next_view(id);
+                    }
                     if self.active == id {
                         self.page_history.clear();
                     }
@@ -2967,6 +2978,14 @@ impl Browser {
                             } else {
                                 let running = t.url != format!("{origin}finish");
                                 self.sync_with(SyncMode::Update(i));
+                                if running && self.db.prepare_next_view {
+                                    if self.blank.is_none() {
+                                        self.prepare_next_view(id);
+                                    }
+                                    if self.blank.is_some() {
+                                        startup::mark("prepared_launch");
+                                    }
+                                }
                                 return Ok(running);
                             }
                         } else {
@@ -2985,9 +3004,8 @@ impl Browser {
                         // Publish the completed row and restored zoom together,
                         // before synchronous profile I/O can delay the toolbar.
                         self.sync_with(SyncMode::Update(i));
-                        // Give the requested page first use of the renderer.
-                        // Never replace an inherited or queued blank, or extend
-                        // its deadline, on a late navigation completion.
+                        // Fall back here when navigation started before the
+                        // shell was ready. Keep any inherited or queued slot.
                         if self.blank.is_none() {
                             self.prepare_next_view(id);
                         }

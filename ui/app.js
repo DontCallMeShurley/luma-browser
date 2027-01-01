@@ -75,6 +75,7 @@ function setLocale(message) {
     prefs();
     if (!$("#settingsSearch").value) $("#language").focus();
   }
+  if (panel === "performance") showPerformance();
 }
 function pinTitle(link) {
   const defaults = {
@@ -128,6 +129,7 @@ const ico = {
   mute: "M3 9h4l5-4v14l-5-4H3zM16 9l6 6m-6 0 6-6",
   bin: "M3 6h18m-16 0 1 15h12l1-15M9 6V3h6v3m-5 4v7m4-7v7",
   code: "M8 6 2 12l6 6m8-12 6 6-6 6m-2-15-4 18",
+  gauge: "M3.3 18a10 10 0 1 1 17.4 0H3.3ZM12 14l5-6M6 12h1m5-6v1m5 5h1",
   info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 11v6m0-10v.3",
 };
 function icon(name) {
@@ -472,41 +474,42 @@ document.addEventListener("click", (e) => {
   if (!el) return;
   barPopup(el.getBoundingClientRect().left, el.id === "overflow" ? null : barItems[+el.dataset.folder]);
 });
-function optionSwitch(command, label, on) {
-  return `<label class="switch">${label}<input type="checkbox" data-switch="${command}" ${on ? "checked" : ""}></label>`;
+function optionSwitch(command, label, on, note) {
+  const description = note ? ` aria-describedby="${note}"` : "";
+  return `<label class="switch">${esc(label)}<input type="checkbox" data-switch="${command}"${description} ${on ? "checked" : ""}></label>`;
 }
 let memoryControl = false;
 function memorySetting() {
   if (!memoryControl) return "";
   return '<div id="memorySetting" data-setting="toggleMemory">' +
-    optionSwitch("toggleMemory", tr("Reduce background memory"), db.reduce_background_memory === true) +
+    optionSwitch("toggleMemory", tr("Reduce background memory"), db.reduce_background_memory === true, "memoryNote") +
     '<p class="note" id="memoryNote">' +
-    esc(tr("WebView2 can use less memory for inactive tabs without closing them. Switching back may be slower.")) +
+    esc(tr("Inactive tabs stay open but may take longer to show.")) +
     '</p></div>';
 }
 let idleControl = false;
 function idleSetting() {
   if (!isWindows || !idleControl) return "";
   return '<div id="idleSetting" data-setting="pauseIdleTabs">' +
-    optionSwitch("pauseIdleTabs", tr("Pause inactive tabs"), db.pause_idle_tabs === true) +
+    optionSwitch("pauseIdleTabs", tr("Pause inactive tabs"), db.pause_idle_tabs === true, "idleNote") +
     '<p class="note" id="idleNote">' +
-    esc(tr("Pause timers and updates on eligible unpinned tabs after 5 minutes. Select to resume. This turns off Reduce background memory.")) +
+    esc(tr("Pauses eligible unpinned tabs after 5 minutes. Select a tab to resume it. Turns off Reduce background memory.")) +
     '</p></div>';
 }
 function prepareSetting() {
   if (!isWindows) return "";
   return '<div id="prepareSetting" data-setting="prepareNewTabs">' +
-    optionSwitch("prepareNewTabs", tr("Prepare new tabs while typing"), db.prepare_new_tabs === true) +
+    optionSwitch("prepareNewTabs", tr("Prepare new tabs while typing"), db.prepare_new_tabs === true, "prepareNote") +
     '<p class="note" id="prepareNote">' +
-    esc(tr("Uses extra memory. Luma waits for Enter or a click before requesting a page.")) +
+    esc(tr("Uses extra memory. Pages load only after Enter or a click.")) +
     '</p></div>' +
     '<div id="nextViewSetting" data-setting="prepareNextView">' +
-    optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true) +
+    optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true, "nextViewNote") +
     '<p class="note" id="nextViewNote">' +
-    esc(tr("When you open a page or a new tab, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
+    esc(tr("Uses extra memory for up to 10 seconds. No page is prefetched.")) +
     '</p></div>' +
     '<div id="spareRendererSetting" data-setting="spareRenderer">' +
-    optionSwitch("spareRenderer", tr("Keep a spare renderer (experimental)"), db.spare_renderer === true) +
+    optionSwitch("spareRenderer", tr("Keep a spare renderer (experimental)"), db.spare_renderer === true, "spareRendererNote") +
     '<p class="note" id="spareRendererNote">' +
     esc(tr("WebView2 may keep an extra process in memory while Luma runs. Restart Luma to apply this change.")) +
     '</p></div>';
@@ -1048,7 +1051,7 @@ function refreshToolbar() {
   toolbarLabel(reload, t.busy ? tr("Stop") : command === "retry" ? tr("Retry") : tr("Reload (Ctrl+R)"));
   toolbarIcon($("#site"), state.home ? (searchEngine.value === "Google" ? "google" : "search") : "sliders");
   $("#site").classList.toggle("empty", state.home);
-  if (!editing || priorAddress !== state.active) {
+  if (priorAddress !== state.active || (!editing && !(panel === "suggest" && pop.contains(document.activeElement)))) {
     resetSearchField(addr, t.url || "");
     priorAddress = state.active;
     editing = false;
@@ -1111,6 +1114,7 @@ function hide() {
   if (panel === "confirmUnload") {
     tabNodes.get(+$("#panel [data-unload]").dataset.unload)?.focus({ preventScroll: true });
   }
+  if (panel === "performance") $("#menu").focus({preventScroll:true});
   if (panel === "confirmMarked" || panel === "tabGroup" || panel === "bookmarkGroup") {
     const origin = +pop.querySelector("[data-origin]")?.dataset.origin;
     (tabNodes.get(origin) || tabNodes.get(state.active))?.focus({preventScroll:true});
@@ -1218,6 +1222,7 @@ function menu() {
       item("search", tr("Find in page"), "find", "Ctrl+F", disabled) +
       item("print", tr("Print…"), "print", "Ctrl+P", disabled) +
       item("code", tr("Developer tools"), "devtools", "F12", disabled) +
+      item("gauge", tr("Performance"), "performance", "", 'aria-haspopup="dialog"') +
       item("settings", tr("Settings"), "settings") +
       item("info", tr("About Luma"), "about") +
       "<hr>" +
@@ -2680,7 +2685,7 @@ function bookmarkForm(cmd, index, group = null) {
   if (group) {
     show("bookmarkGroup", `<div id="bookmarkGroupEditor" role="dialog" data-origin="${index}"` +
       ` aria-label="${esc(title)}" aria-describedby="bookmarkGroupCount">${html}</div>`, {width:406, top:45});
-    wrapGroupFocus($("#bookmarkGroupEditor"), $("#saveBookmark"));
+    wrapDialogFocus($("#bookmarkGroupEditor"), $("#saveBookmark"));
   } else show("bookmarkEditor", html, {width:406});
   const picker = $("#bookmarkFolder"), save = $("#saveBookmark");
   if (picker) picker.onchange = () => {
@@ -3217,6 +3222,50 @@ function setupSettingsSearch(previous) {
   if (field.value) field.filter();
   field.focus();
 }
+function performanceSettings() {
+  return memorySetting() + idleSetting() + prepareSetting();
+}
+function refreshPerformance() {
+  // Count the entire strip, including collapsed groups. Unloading follows
+  // the context menu's stricter rules and takes its snapshot on click.
+  let sleeping = 0, eligible = false;
+  for (const tab of state.tabs) {
+    if (tab.sleeping) sleeping++;
+    else if (!eligible && canUnload(tab)) eligible = true;
+  }
+  const total = $("#performanceTotal"), asleep = $("#performanceSleeping");
+  if (total.textContent !== String(state.tabs.length)) total.textContent = state.tabs.length;
+  if (asleep.textContent !== String(sleeping)) asleep.textContent = sleeping;
+  const unload = $("#performancePanel [data-action=unloadBackground]");
+  if (+unload.dataset.onid !== state.active) unload.dataset.onid = state.active;
+  const disabled = awaitingTabList || !eligible;
+  if (disabled && document.activeElement === unload)
+    $("#performancePanel [data-action=hide]").focus({preventScroll:true});
+  if (unload.disabled !== disabled) unload.disabled = disabled;
+}
+function showPerformance() {
+  // Only a locale or native capability change replaces the controls.
+  const previous = panel === "performance" ? document.activeElement.dataset : null;
+  const scroll = previous ? pop.scrollTop : 0;
+  const title = tr("Performance"), options = performanceSettings();
+  show("performance",
+    `<div id="performancePanel" role="dialog" aria-label="${esc(title)}">` + heading(title) +
+      `<dl aria-live="polite" aria-atomic="true">
+        <div><dt>${esc(tr("Open tabs"))}</dt><dd id="performanceTotal"></dd></div>
+        <div><dt>${esc(tr("Sleeping"))}</dt><dd id="performanceSleeping"></dd></div>
+      </dl>` +
+      item("sleep", tr("Unload background tabs"), "unloadBackground", "", 'aria-haspopup="dialog"') +
+      (options ? "<hr>" + options : "") +
+      "<hr>" + item("settings", tr("Settings"), "settings") + "</div>",
+    {width:376});
+  const dialog = $("#performancePanel");
+  wrapDialogFocus(dialog, dialog.querySelector("[data-action=settings]"));
+  refreshPerformance();
+  const focus = previous?.switch ? `[data-switch="${previous.switch}"]` :
+    `[data-action="${previous?.action || "hide"}"]:enabled`;
+  (dialog.querySelector(focus) || dialog.querySelector("[data-action=hide]")).focus({preventScroll:true});
+  pop.scrollTop = scroll;
+}
 function prefs() {
   const previous = $("#startupPages"), previousHome = $("#homeEditor");
   const previousSearch = $("#settingsSearch"), search = esc(tr("Search settings"));
@@ -3283,9 +3332,7 @@ function prefs() {
       esc(tr("Save")) + '</button></div></div><hr>' +
       group("toggleBar", optionSwitch("toggleBar", tr("Bookmarks bar"), db.show_bar)) +
       group("togglePins", optionSwitch("togglePins", tr("New tab shortcuts"), db.show_pins !== false)) +
-      memorySetting() +
-      idleSetting() +
-      prepareSetting() +
+      performanceSettings() +
       (isWindows ? group("toggleSave", optionSwitch("toggleSave", tr("Offer to save passwords"), db.save_passwords) +
         `<p class="note">${esc(tr("WebView2 saves passwords in your Luma profile with your permission. Turning this off keeps existing passwords."))}</p>`) : "") +
       '<hr>' + (isWindows ? group("vault", item("key", tr("Passwords and import"), "vault")) : "") +
@@ -3294,11 +3341,6 @@ function prefs() {
       group("about", item("info", tr("About Luma"), "about")) + '</div>',
     { width: 341 },
   );
-  $("#memorySetting input")?.setAttribute("aria-describedby", "memoryNote");
-  $("#idleSetting input")?.setAttribute("aria-describedby", "idleNote");
-  $("#prepareSetting input")?.setAttribute("aria-describedby", "prepareNote");
-  $("#nextViewSetting input")?.setAttribute("aria-describedby", "nextViewNote");
-  $("#spareRendererSetting input")?.setAttribute("aria-describedby", "spareRendererNote");
   $("#language").value = locale;
   $("#language").onchange = (e) => send("language", { value: e.target.value });
   syncEngine();
@@ -3594,7 +3636,7 @@ function confirmUnloadBackground(id, markedOnly = false, group = null, origin = 
   confirm.onclick = () => {
     if (!confirm.isConnected) return;
     hide();
-    const now = state.active === id && current().url === url &&
+    const now = !awaitingTabList && state.active === id && current().url === url &&
       (!group || (group.name === groupName && groupedTabs.get(origin) === group)) &&
       backgroundTargets(id, markedOnly, group);
     if (!now || now.length !== targets.length ||
@@ -3612,7 +3654,7 @@ function groupTargets(origin) {
   } else if (!state.tabs[tabIndex(origin)].pinned) ids.add(origin);
   return ids;
 }
-function wrapGroupFocus(editor, save) {
+function wrapDialogFocus(editor, save) {
   const close = editor.querySelector("h3 [data-action=hide]");
   editor.onkeydown = event => {
     if (event.key !== "Tab" || event.ctrlKey || event.altKey || event.metaKey) return;
@@ -3667,7 +3709,7 @@ function editTabGroup(origin, targets = groupTargets(origin)) {
     if (packet && packet.kind !== "state") return packet.kind !== "tabRemoved" || !targets.has(packet.id);
     return unchanged();
   };
-  wrapGroupFocus(editor, save);
+  wrapDialogFocus(editor, save);
   function valid() {
     if (!editor.isConnected) return false;
     if (editor.isCurrent()) return true;
@@ -4074,6 +4116,9 @@ function action(cmd, id) {
       break;
     case "settings":
       prefs();
+      break;
+    case "performance":
+      showPerformance();
       break;
     case "siteSearch":
       showSiteSearch();
@@ -4564,10 +4609,11 @@ function refreshSuggestions(change) {
 }
 // Allocate only the rows actually shown, up to one query and six matches.
 // Detached buttons keep the static icons but no query, URL, title or search index.
-let suggestionPool;
+let suggestionPool, awaitingTabList = false;
 function trimSuggestions(keep = 0) {
   while (pop.childElementCount > keep) {
-    const row = pop.lastElementChild;
+    const row = suggestionPool[pop.childElementCount - 1];
+    if (row.parentNode !== pop) row.parentNode.remove();
     row.remove();
     row.removeAttribute("data-go");
     row.className = "row";
@@ -4577,7 +4623,86 @@ function trimSuggestions(keep = 0) {
   }
   if (!keep) suggestionPool[0].suggestionState = null;
 }
-function drawSuggestions(input, rows, prior) {
+function switchButton(row, {id, url, sleeping}) {
+  const button = document.createElement("button");
+  const label = tr("Switch to this tab");
+  button.className = "switchTab";
+  button.innerHTML = icon(sleeping ? "sleep" : "tabs") + "<span>" + esc(label) + "</span>";
+  button.title = label + (sleeping ? tr(" · Loads when selected") : "");
+  button.setAttribute("aria-label", button.title + " · " + url);
+  button.switchTarget = {id, url, sleeping, locale};
+  button.onmousedown = e => e.preventDefault();
+  const choose = other => {
+    if (!button.isConnected || panel !== "suggest" || row.dataset.go !== url) return;
+    const view = pop.firstElementChild.suggestionState;
+    const tab = state.tabs[tabIndex(id)];
+    if (!view || view.input.value !== pop.firstElementChild.dataset.go || composingField === view.input ||
+        view.index.targets?.get(url)?.id !== id || !tab || tab.id === state.active ||
+        tab.busy || tab.url !== url || tab.sleeping !== sleeping) return;
+    if (other) return go(url, true);
+    hide();
+    editing = false;
+    view.input.blur();
+    send("select", {id});
+  };
+  button.onclick = e => choose(e.altKey);
+  button.onkeydown = e => {
+    if (e.isComposing || e.ctrlKey || e.metaKey || !button.isConnected) return;
+    if (e.altKey) {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        choose(true);
+      }
+      return;
+    }
+    if (e.key !== "Escape" && !(e.key === "Tab" && e.shiftKey)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const input = pop.firstElementChild.suggestionState.input;
+    if (e.key === "Escape") hide();
+    input.focus();
+  };
+  return button;
+}
+function matchOpenTabs({rows, index}) {
+  // Keep one lookup table per popup. Exact URLs include the query and fragment.
+  // Prefer the first ready copy over a sleeping one, even in a collapsed group.
+  if (!rows.length || (state.tabs.length < 2 && !index.switches)) return;
+  if (!index.targets && !awaitingTabList) {
+    const targets = index.targets = new Map();
+    for (const tab of state.tabs) {
+      if (tab.id === state.active || !tab.url || tab.busy || !Number.isSafeInteger(tab.id) || tab.id <= 0) continue;
+      const prior = targets.get(tab.url);
+      if (!prior || (prior.sleeping && !tab.sleeping)) targets.set(tab.url, tab);
+    }
+  }
+  for (let i = 0; i < rows.length; i++) {
+    const {url} = rows[i], target = index.targets?.get(url);
+    if (!target && !index.switches) continue;
+    const row = suggestionPool[i + 1], box = row.parentNode;
+    const action = box !== pop && box.lastElementChild, old = action?.switchTarget;
+    if (target && old && old.id === target.id && old.url === url && old.sleeping === target.sleeping &&
+        old.locale === locale) continue;
+    if (!target || !plainWebAddress(url)) {
+      if (action) box.replaceWith(row);
+    } else if (action) action.replaceWith(switchButton(row, target));
+    else {
+      const pair = document.createElement("div");
+      pair.className = "switchResult";
+      row.replaceWith(pair);
+      pair.append(row, switchButton(row, target));
+      index.switches = true;
+    }
+  }
+}
+function updateSuggestionTabs() {
+  const view = pop.firstElementChild?.suggestionState;
+  if (!view) return;
+  view.index.targets = null;
+  matchOpenTabs(view);
+}
+function drawSuggestions(view, prior) {
+  const {input, rows} = view;
   const pool = suggestionPool ??= [];
   const count = rows.length + 1;
   if (prior) {
@@ -4618,6 +4743,7 @@ function drawSuggestions(input, rows, prior) {
     row.lastElementChild.lastChild.textContent = link.url;
   }
   for (let i = pop.childElementCount; i < count; ++i) pop.append(pool[i]);
+  matchOpenTabs(view);
 }
 function suggestions(input) {
   if (panelAddress(input.value)) {
@@ -4678,7 +4804,8 @@ function suggestions(input) {
   }
   const r = (input === addr ? $("#omni") : $("#search")).getBoundingClientRect();
   // The single-line query can change without touching the six result rows.
-  if (prior && prior.engine === searchEngine && prior.input === input && prior.width === r.width && prior.left === r.left &&
+  if (prior && prior.engine === searchEngine && prior.locale === locale && prior.input === input &&
+      prior.width === r.width && prior.left === r.left &&
       prior.bottom === r.bottom && prior.height === innerHeight && prior.rows.length === rows.length &&
       rows.every((link, i) => link === prior.rows[i])) {
     first.dataset.go = input.value;
@@ -4687,11 +4814,12 @@ function suggestions(input) {
     pop.scrollTop = 0;
     return;
   }
-  show("suggest", () => drawSuggestions(input, rows, prior),
-    { left: r.left, width: r.width, top: r.bottom + 3 });
-  pop.firstElementChild.suggestionState = {
-    input, rows, index, engine:searchEngine, left: r.left, width: r.width, bottom: r.bottom, height: innerHeight
+  const view = {
+    input, rows, index, locale, engine:searchEngine, left:r.left, width:r.width, bottom:r.bottom, height:innerHeight
   };
+  show("suggest", () => drawSuggestions(view, prior),
+    { left: r.left, width: r.width, top: r.bottom + 3 });
+  pop.firstElementChild.suggestionState = view;
 }
 let preparation = null;
 function cancelPreparation(field) {
@@ -4744,6 +4872,12 @@ for (const field of [addr, query]) {
       return;
     }
     const rows = $$("#panel [data-go]");
+    if (e.key === "Tab" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey &&
+        panel === "suggest" && marked > 0 && rows[marked]?.nextElementSibling?.classList.contains("switchTab")) {
+      e.preventDefault();
+      rows[marked].nextElementSibling.focus();
+      return;
+    }
     if (["ArrowDown", "ArrowUp"].includes(e.key) && panel === "suggest") {
       e.preventDefault();
       marked = (marked + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length;
@@ -5202,6 +5336,9 @@ function receive(m) {
   const compact = selection || update || move || insert || remove || append || activate;
   if (compact && !validCompactState(m)) {
     if (!activate && (panel === "sharePage" || panel === "site")) hide();
+    awaitingTabList = true;
+    if (panel === "performance") refreshPerformance();
+    if (panel === "suggest") updateSuggestionTabs();
     return send("syncTabs");
   }
   if (m.kind === "pageQr") {
@@ -5224,10 +5361,12 @@ function receive(m) {
   if (m.kind === "memoryControl" && isWindows && memoryControl !== (m.available === true)) {
     memoryControl = m.available === true;
     if (panel === "settings") prefs();
+    if (panel === "performance") showPerformance();
   }
   if (m.kind === "idleControl" && isWindows && idleControl !== (m.available === true)) {
     idleControl = m.available === true;
     if (panel === "settings") prefs();
+    if (panel === "performance") showPerformance();
   }
   if (m.kind === "bookmarkPreview" || m.kind === "bookmarkTransfer") receiveBookmarkFile(m);
   if (m.kind === "downloadEvent") reportTransfer(m);
@@ -5300,6 +5439,7 @@ function receive(m) {
     } else {
       state = m;
       hasState = true;
+      awaitingTabList = false;
       tabPositions = null;
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);
     }
@@ -5321,7 +5461,12 @@ function receive(m) {
     if (panel === "site" && !$("#pageAddress").current()) hide();
     if (panel === "recovery" && !state.recovery) hide();
     refresh(selection, compact && !selection ? m : null, toolbar);
+    if (panel === "performance" && (!update || urlChanged || m.tab.busy !== old.busy || m.tab.sleeping !== old.sleeping))
+      refreshPerformance();
     if (scopeView) refreshSuggestions("state");
+    else if (panel === "suggest" && !selection &&
+        (!update || urlChanged || m.tab.busy !== old.busy || m.tab.sleeping !== old.sleeping))
+      updateSuggestionTabs();
   }
   if (m.kind === "historyPush" || m.kind === "historyUpdated") {
     const next = m.historyRevision;

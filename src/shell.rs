@@ -11,8 +11,8 @@ pub fn interface_html() -> &'static str {
     HTML
 }
 
-/// Windows sends the static script separately so WebView2 only navigates
-/// the small markup and CSS. Both pieces come from the same embedded file.
+/// Windows writes only the static markup and CSS into the document. The
+/// application script runs after the markup guard or a verified fallback.
 #[cfg(any(windows, test))]
 pub fn split_interface(html: &str) -> (String, String) {
     let (head, script) = html.split_once("<script>").expect("Embedded script start");

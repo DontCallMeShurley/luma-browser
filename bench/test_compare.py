@@ -107,6 +107,19 @@ class LaunchTest(unittest.TestCase):
         prefs.write_bytes(self.prefs)
         return {"startup_ms": len(self.folders)}, ["child"]
 
+    def test_prepared_restarts_require_a_receipt_and_stay_local_to_luma(self):
+        with self.assertRaises(ValueError):
+            compare.compare(BROWSERS, 1, False, prepared=True)
+        with self.assertRaises(ValueError):
+            compare.compare(BROWSERS, 1, True, prepared=True)
+        self.phases = dict(PHASES, prepared_launch=999.0)
+        rows = compare.compare(BROWSERS, 2, True, prepared=True)
+        for row in rows:
+            self.assertEqual("prepared_launch" in row.get("phases_ms", {}), row["browser"] == "luma")
+        for call_args in self.sub.Popen.call_args_list:
+            args = call_args.args[0]
+            self.assertEqual("--benchmark-prepared-launch" in args, "--self-test" in args)
+
     def test_restarts(self):
         rows = compare.compare(BROWSERS, 6, True)
         self.assertEqual(self.sub.Popen.call_count, 14)

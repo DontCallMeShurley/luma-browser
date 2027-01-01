@@ -26,6 +26,8 @@ fn launch_options(
     let mut low = false;
     let mut idle = false;
     let mut next_view = false;
+    let mut prepared_launch = false;
+    let mut slot = false;
     let mut typing = None;
     let mut port = false;
     let mut count = 0;
@@ -33,6 +35,15 @@ fn launch_options(
         count += 1;
         if arg == "--self-test" {
             test = true;
+        } else if arg == "--benchmark-prepared-launch" {
+            prepared_launch = true;
+        } else if arg
+            .as_encoded_bytes()
+            .starts_with(b"--benchmark-prepared-launch=")
+        {
+            return Err("Prepared launch takes no argument");
+        } else if arg.as_encoded_bytes().starts_with(b"--benchmark-slot=") {
+            slot = true;
         } else if arg == "--benchmark-traversal" {
             traversal = true;
         } else if arg == "--benchmark-memory" {
@@ -95,6 +106,9 @@ fn launch_options(
                 port = raw.parse::<u16>().is_ok_and(|p| p >= 1024);
             }
         }
+    }
+    if prepared_launch && !(test && port && slot && count == 4) {
+        return Err("Prepared launch requires an isolated relaunch test");
     }
     if traversal && !(test && port && count == 3) {
         return Err("Traversal requires only --self-test and a dedicated benchmark port");
@@ -245,6 +259,27 @@ mod tests {
         }
         assert!(invalid.to_str().is_none());
         assert!(self_test(std::iter::once(invalid)).is_err());
+    }
+
+    #[test]
+    fn prepared_launch_requires_a_reusable_test_slot() {
+        let args = [
+            "--self-test",
+            "--benchmark-port=1234",
+            "--benchmark-slot=0123456789abcdef",
+            "--benchmark-prepared-launch",
+        ];
+        let start = |args: &[&str]| launch_options(args.iter().copied().map(OsString::from));
+        assert_eq!(start(&args), Ok((true, None)));
+        for i in 0..3 {
+            let mut missing = args.to_vec();
+            missing.remove(i);
+            assert!(start(&missing).is_err());
+        }
+        let mut extra = args.to_vec();
+        extra.push("--benchmark-memory");
+        assert!(start(&extra).is_err());
+        assert!(start(&["--benchmark-prepared-launch=1"]).is_err());
     }
 
     #[test]

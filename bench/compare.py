@@ -96,7 +96,7 @@ class ReusedProfile:
                     raise RuntimeError(f"Stale Luma marker {filename}")
 
 
-def read_phases(path, required):
+def read_phases(path, required, *, prepared=False):
     try:
         values = json.loads((path / PHASES).read_bytes())
     except FileNotFoundError:
@@ -104,6 +104,8 @@ def read_phases(path, required):
             raise RuntimeError("Luma did not record launch phases") from None
         return None  # Older binaries can still run the fresh-profile benchmark.
     keys = {key for track in PHASE_TRACKS for key in track}
+    if prepared:
+        keys.add("prepared_launch")
     if not isinstance(values, dict) or set(values) != keys or not all(
         type(v) in (float, int) and math.isfinite(v) and v >= 0 for v in values.values()
     ):
@@ -233,7 +235,9 @@ def measure(server, root, name, folder, slot=None):
     return sample, tree[1:]
 
 
-def run(name, exe, profile=None):
+def run(name, exe, profile=None, *, prepared=False):
+    if prepared and (name != "luma" or not profile or not profile.slot):
+        raise ValueError("Preparation requires a Luma relaunch slot")
     slot = profile.slot if profile else None
     if profile:
         profile.prepare()
@@ -249,6 +253,8 @@ def run(name, exe, profile=None):
         args, env = command(name, exe, folder, server.server_port)
         if slot:
             args.append(f"--benchmark-slot={slot}")
+            if prepared:
+                args.append("--benchmark-prepared-launch")
         startup = subprocess.STARTUPINFO()
         startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
         startup.wShowWindow = subprocess.SW_HIDE
@@ -285,20 +291,22 @@ def run(name, exe, profile=None):
             profile.check()
         if name == "luma":
             path = Path(folder) / f"LumaCheck-{slot or process.pid}"
-            phases = read_phases(path, required=profile is not None)
+            phases = read_phases(path, required=profile is not None, prepared=prepared)
             if phases is not None:
                 sample["phases_ms"] = phases
         return sample
 
 
-def compare(browsers, pairs, reuse_profiles):
+def compare(browsers, pairs, reuse_profiles, *, prepared=False):
+    if prepared and not reuse_profiles:
+        raise ValueError("Preparation requires reused test profiles")
     samples = []
     with ExitStack() as stack:
         profiles = {name: ReusedProfile(name, stack) for name in browsers} if reuse_profiles else {}
         for pair in range(pairs + 1):
             order = list(browsers) if pair % 2 else list(reversed(browsers))
             for name in order:
-                result = run(name, browsers[name], profiles.get(name))
+                result = run(name, browsers[name], profiles.get(name), prepared=prepared and name == "luma")
                 if name == "luma":
                     if not pair:
                         has_phases = "phases_ms" in result
@@ -318,6 +326,8 @@ def main():
     parser.add_argument("--pairs", type=int, default=6, help="Recorded pairs after warm-up (default 6)")
     parser.add_argument("--reuse-profiles", action="store_true",
                         help="Restart each browser using its own temporary profile initialized by warm-up")
+    parser.add_argument("--prepared", action="store_true",
+                        help="Enable Keep a new tab ready for Luma with --reuse-profiles")
     parser.add_argument("--output", type=Path, help="Save measured samples as JSON")
     args = parser.parse_args()
     if os.name != "nt":
@@ -325,7 +335,9 @@ def main():
     browsers = {"luma": args.luma.resolve(), "chrome": args.chrome.resolve()}
     if args.pairs < 1 or not all(exe.is_file() for exe in browsers.values()):
         parser.error("Provide both browser executables and a positive number of pairs")
-    samples = compare(browsers, args.pairs, args.reuse_profiles)
+    if args.prepared and not args.reuse_profiles:
+        parser.error("--prepared requires --reuse-profiles")
+    samples = compare(browsers, args.pairs, args.reuse_profiles, prepared=args.prepared)
     for name in browsers:
         for metric in (*METRICS, "first_get_ms", "first_get_to_page_ms"):
             values = [s[metric] for s in samples if s["browser"] == name]
