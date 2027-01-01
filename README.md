@@ -27,3 +27,24 @@ All three passed [three offline HTML layout checks](bench/servo-pages.json). Thi
 **Test pages only.** The preview has no persistent profile. Build with `cargo run --release --locked --manifest-path servo/Cargo.toml`. Append `-- --self-test` for a windowless check.
 
 ![Luma running on Servo](servo/preview.png)
+
+<details>
+<summary>Regular release benchmarks on Windows Server 2025</summary>
+
+| Windows Server 2025 | Luma 0.37.0 | Chrome 159 |
+| --- | ---: | ---: |
+| Private RAM · 1 tab | 97.58 MiB | 142.39 MiB |
+| Private RAM · 8 tabs | 336.08 MiB | 390.94 MiB |
+| Open 7 more tabs to layout | 1021.20 ms | 589.09 ms |
+| Launch to local page layout | 2084.25 ms | 2112.80 ms |
+| Relaunch to local page layout | 357.40 ms | 299.20 ms |
+| Same-tab link to layout | 13.85 ms | 17.02 ms |
+| Back / Forward to layout | 11.88 ms | 3.58 ms |
+| JavaScript integer loop | 8.95 ms | 8.95 ms |
+| DOM creation and layout | 93.40 ms | 91.85 ms |
+
+After unloading 7 of 8 tabs, Luma’s private RAM fell by **66.6%** (336.08 → 112.26 MiB).
+
+Medians on one Windows VM with local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
+
+</details>
