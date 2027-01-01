@@ -1502,6 +1502,31 @@ def check_prepared_relaunch(report):
     return times
 
 
+def check_strip_growth(report, message=None):
+    test = report["strip_growth"]
+    revisions = ("87061d11b1ec7711890d3552bb3e7367b1dc808e", report["machine"]["revision"])
+    require(test["batches"] == 20 and test["viewport"] == [1386, 520], "strip workload")
+    for host, engine in (("windows", "chromium"), ("linux", "webkit"), ("macos", "webkit")):
+        times = [[], []]
+        for field in ("counted", "plain"):
+            rows = [r for r in test[field] if r["host"] == host]
+            require(len(rows) == 26, "strip warm-up and twelve pairs")
+            for i, row in enumerate(rows):
+                pair = i // 2
+                build = (i + pair) % 2
+                require(row["round"] == pair and row["revision"] == revisions[build] and
+                        row["engine"] == engine and row["version"] == rows[0]["version"], "strip pair order")
+                require(math.isfinite(row["ms"]) and row["ms"] > 0, "strip time")
+                if field == "counted":
+                    require(row["reads"] == (7, 1)[build], "strip width checks")
+                elif pair:
+                    times[build].append(row["ms"])
+        if message and host == "windows":
+            old, new = map(median, times)
+            require(f"{old:.2f} to {new:.2f} ms" in message and f"{old/new:.2f}×" in message,
+                    "tab bar comparison in release notes")
+
+
 def check_prepared_wins(text, report):
     trial = report["prepared_windows11"]
     runs = {(s["round"], s["browser"]): s["metrics"]["one_to_eight_ms"] for s in trial["samples"]}
@@ -1580,6 +1605,9 @@ def main():
         check_prepared_claim(readme, prepared, prepared_start)
         if release >= (0, 40, 0):
             check_prepared_wins(readme, report)
+
+    if version == "0.41.0":
+        check_strip_growth(report)
 
     # Earlier releases also measured a feature specific to that release.
     if version == "0.19.0":
@@ -1731,12 +1759,15 @@ def main():
             check_prepared_claim(message.splitlines()[0], prepared, prepared_start)
             if release >= (0, 40, 0):
                 check_prepared_wins(message.splitlines()[0], report)
-            if version == "0.40.0":
+            if version == "0.41.0":
+                check_strip_growth(report, message)
+            if version in ("0.40.0", "0.41.0"):
+                previous = "0.39.0" if version == "0.40.0" else "0.40.0"
                 pair = report["launch_pair"]
                 old, new = (pair["summary"][key]["startup_ms"]["median"] for key in ("baseline", "candidate"))
                 wins = len(pair["wins"]["startup_ms"]["candidate"])
                 require(f"{old:.2f} to {new:.2f} ms" in message and
-                        f"0.40.0 beat 0.39.0 in {wins} of 12 pairs" in message,
+                        f"{version} beat {previous} in {wins} of 12 pairs" in message,
                         "paired relaunch comparison in release notes")
         print(message)
         return
