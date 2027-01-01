@@ -31,6 +31,14 @@ METHOD = (
     "misses. Alternate order, exclude pair zero and list lower-valued pairs for each metric."
 )
 
+WAKE_METHOD = (
+    "Queue seven background links before the one-page memory readings. The native checkpoint "
+    "requires seven sleeping tabs without controllers. Select them in order after the hold. "
+    "The original blank can stay ready through queuing. Each selection can reuse a completed "
+    "blank, never a pending one. Private working set counts resident private pages per process tree. "
+    "The last restoration is outside the timed selections. "
+) + METHOD.replace("--benchmark-next-view", "--benchmark-wake-warm instead of --benchmark-wake")
+
 
 def require(ok, reason):
     if not ok:
@@ -51,7 +59,7 @@ def matches(actual, expected):
     return type(actual) in (int, float) and actual == expected
 
 
-def metrics(row, enabled):
+def metrics(row, enabled, *, wake=False, resident=False):
     require(row["loads"] == [*range(8), 0] and all(type(i) is int for i in row["loads"]) and
             row["shutdown"] == "browser" and
             row["visible"] == dict(one=["visible"], eight=["hidden"] * 7 + ["visible"], finish=["visible"]),
@@ -59,9 +67,19 @@ def metrics(row, enabled):
     require(("next_view" in row) == enabled, "Wrong trial mode")
     if enabled:
         receipt = row["next_view"]
-        require(isinstance(receipt, dict) and set(receipt) == {"enabled", *CLAIMS} and
+        fields = {"enabled", *CLAIMS} | ({"outcomes"} if wake else set())
+        require(isinstance(receipt, dict) and set(receipt) == fields and
                 receipt["enabled"] is True and all(type(receipt[k]) is int and receipt[k] >= 0 for k in CLAIMS)
                 and sum(receipt[k] for k in CLAIMS) == 7, "Invalid next-view receipt")
+        if wake:
+            outcomes = receipt["outcomes"]
+            require(isinstance(outcomes, list) and len(outcomes) == 7 and receipt["pending"] == 0
+                    and all(receipt[k] == outcomes.count(k) for k in CLAIMS), "Invalid wake claims")
+    if wake:
+        ids = row["queued_ids"]
+        require(isinstance(ids, list) and len(ids) == 8 and all(type(i) is int and 0 < i < 2**53 for i in ids)
+                and all(b == a + 1 for a, b in zip(ids, ids[1:])),
+                "Missing sleeping tab queue")
 
     trace = row["tab_trace"]
     steps, layouts = row["tab_step_ms"], row["tab_layout_ms"]
@@ -90,15 +108,25 @@ def metrics(row, enabled):
                   before_get_ms=median(before), after_get_ms=median(after),
                   controller_ms=median(t["controller"] - t["request"] for t in phases),
                   navigation_ms=median(t["complete"] - t["navigate"] for t in phases))
+    if wake:
+        require(phases[0]["request"] > row["one"]["elapsed_ms"][-1] and phases[-1]["complete"] < 39000
+                and all(t["navigate"] - t["request"] <= limit + 1 for t, limit in zip(phases, before)),
+                "Controller work outside the selection interval")
+        values["first_ms"] = steps[0]
+        values["remaining_ms"] = median(steps[1:])
+    counters = (*METRICS, "private_working_set_bytes") if wake or resident else METRICS
     for stage in STAGES:
         sample = row[stage]
-        require(isinstance(sample, dict) and sample.keys() == {*METRICS, "processes", "elapsed_ms"} and
+        require(isinstance(sample, dict) and sample.keys() == {*counters, "processes", "elapsed_ms"} and
                 all(isinstance(xs, list) and len(xs) == len(OFFSETS) for xs in sample.values()) and
                 all(type(n) is int and 1 < n < 2**63 for n in sample["processes"]) and
-                all(type(v) is int and 0 < v < 2**63 for key in METRICS for v in sample[key]) and
+                all(type(v) is int and 0 < v < 2**63 for key in counters for v in sample[key]) and
                 all(type(t) in (int, float) and o <= t <= o + 200
                     for o, t in zip(OFFSETS, sample["elapsed_ms"])), "Invalid memory readings")
-        for metric in METRICS:
+        if wake or resident:
+            require(all(p <= w for p, w in zip(sample["private_working_set_bytes"], sample["working_set_bytes"])),
+                    "Private RAM exceeds total working set")
+        for metric in counters:
             values[f"{stage}_{metric}"] = median(sample[metric])
     return values
 
@@ -118,14 +146,14 @@ def aggregate(samples):
     return dict(summary=summary, wins=wins, claims=claims)
 
 
-def validate(report, binary_sha256):
+def validate(report, binary_sha256, *, wake=False):
     """Verify a six-pair release report using only the Python standard library."""
     try:
         require(isinstance(report, dict) and report.keys() == REPORT_FIELDS, "Unexpected next-view fields")
         require(all(isinstance(s, str) and re.fullmatch(r"[0-9a-fA-F]{64}", s)
                     for s in (report["sha256"], binary_sha256)) and
                 report["sha256"].lower() == binary_sha256.lower(), "Wrong next-view binary")
-        require(report["method"] == METHOD and report["offsets_ms"] == OFFSETS and
+        require(report["method"] == (WAKE_METHOD if wake else METHOD) and report["offsets_ms"] == OFFSETS and
                 all(type(t) is int for t in report["offsets_ms"]) and
                 all(type(report[k]) is int and report[k] == v for k, v in
                     dict(pairs=6, warmup_pairs=1, rows_per_tab=1500).items()), "Wrong next-view workload")
@@ -138,9 +166,11 @@ def validate(report, binary_sha256):
                 variant = order(pair)[i % 2]
                 enabled = variant == "next_view"
                 fields = LAUNCH_FIELDS | {"next_view"} if enabled else LAUNCH_FIELDS
+                if wake:
+                    fields = fields | {"queued_ids"}
                 require(isinstance(row, dict) and row.keys() == fields and type(row["pair"]) is int and
                         row["pair"] == pair and row["variant"] == variant, "Wrong next-view order")
-                values = metrics(row, enabled)
+                values = metrics(row, enabled, wake=wake)
                 require(matches(row["metrics"], values), "Wrong next-view launch metrics")
                 if pair:
                     measured.append(dict(row, metrics=values))
@@ -149,11 +179,11 @@ def validate(report, binary_sha256):
             require(matches(report[key], expected), f"Incorrect next-view {key}")
         require(all(type(n) is int for n in report["claims"].values()), "Invalid next-view totals")
         return computed["summary"]
-    except (KeyError, TypeError, IndexError, OverflowError) as exc:
+    except (KeyError, TypeError, IndexError, OverflowError, AttributeError) as exc:
         raise ValueError("Malformed next-view report") from exc
 
 
-def compare(exe, pairs):
+def compare(exe, pairs, *, wake=False):
     from memory import run
 
     require(pairs >= 2 and pairs % 2 == 0, "Use an even number of measured pairs")
@@ -162,17 +192,18 @@ def compare(exe, pairs):
     for pair in range(pairs + 1):
         for name in order(pair):
             enabled = name == "next_view"
-            row = run("luma", exe, next_view=enabled)
-            sample = dict(pair=pair, variant=name, metrics=metrics(row, enabled), **row)
+            row = run("luma", exe, next_view=enabled, wake=wake)
+            sample = dict(pair=pair, variant=name, metrics=metrics(row, enabled, wake=wake), **row)
             (samples if pair else warmup).append(sample)
             print(pair or "warm-up", name, row["one_to_eight_ms"], "ms", row.get("next_view", ""), flush=True)
     require(sha256(exe.read_bytes()).hexdigest() == digest, "Luma changed during the comparison")
-    return dict(sha256=digest, method=METHOD, pairs=pairs, warmup_pairs=1, rows_per_tab=1500,
+    return dict(sha256=digest, method=WAKE_METHOD if wake else METHOD, pairs=pairs, warmup_pairs=1, rows_per_tab=1500,
                 offsets_ms=OFFSETS.copy(), warmup=warmup, samples=samples, **aggregate(samples))
 
 
 def main():
     cli = argparse.ArgumentParser(description=__doc__, epilog=METHOD)
+    cli.add_argument("--wake", action="store_true", help="Select seven previously queued sleeping tabs")
     cli.add_argument("--luma", type=Path, required=True)
     cli.add_argument("--pairs", type=int, default=6)
     cli.add_argument("--output", type=Path, required=True)
@@ -182,7 +213,7 @@ def main():
     if args.output.exists() and args.output.samefile(args.luma):
         cli.error("The report must have its own output path")
     try:
-        report = compare(args.luma.resolve(), args.pairs)
+        report = compare(args.luma.resolve(), args.pairs, wake=args.wake)
     except (RuntimeError, ValueError) as error:
         raise SystemExit(str(error)) from None
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")

@@ -57,7 +57,7 @@ FIXTURE = """async ({work, candidate, diagnostic}) => {
     ];
     const tab = tabs[index] = {...tabs[index], ...changes[phase]};
     expected.push({index, tab, selected:tabs[active]});
-    return JSON.stringify(candidate ? update(j + 2, index, tab) : full(j + 2));
+    return JSON.stringify(candidate || work.compact ? update(j + 2, index, tab) : full(j + 2));
   });
   const encoder = new TextEncoder(), size = text => encoder.encode(text).length;
   const bytes = packets.reduce((sum, text) => sum + size(text), 0);
@@ -136,6 +136,25 @@ FIXTURE = """async ({work, candidate, diagnostic}) => {
     check(state.active === tabs[i].id && node(i).title.includes(tabs[i].title) &&
           addr.value === tabs[i].url, "Failed selection after update");
   };
+  // The selected tab's close control must survive navigation, even with keyboard focus.
+  const row = node(active), close = row.querySelector("[data-close]"), label = row.querySelector("span");
+  close.focus({preventScroll:true});
+  apply(active, {busy:true});
+  const spinner = row.firstElementChild;
+  const title = '<svg onload="throw 0"> & preview';
+  apply(active, {title, url:"https://changed.invalid/loading", icon:marks.g.split(",")[1]});
+  check(row.firstElementChild === spinner && spinner.classList.contains("spin") &&
+        label.textContent === title && label.childElementCount === 0 && label.isConnected &&
+        document.activeElement === close, "Rebuilt the loading tab or parsed page text as markup");
+  apply(active, {busy:false});
+  const loaded = row.firstElementChild;
+  apply(active, {title:"Final title", url:"https://changed.invalid/done"});
+  check(loaded.src === marks.g && loaded === row.firstElementChild && label.textContent === "Final title" &&
+        !row.querySelector(".spin") && document.activeElement === close, "Lost focus or reloaded favicon");
+  apply(active, {icon:""});
+  check(row.firstElementChild.querySelector("path")?.getAttribute("d") === ico.globe &&
+        close === row.querySelector("[data-close]"), "Stale page icon");
+  close.blur();
   apply(middle, {title:"Offscreen update"});
   check(work.tabs <= 128 || !node(middle), "Mounted a distant row");
   select(middle);

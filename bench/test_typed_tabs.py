@@ -12,13 +12,18 @@ import typed_tabs
 
 IDS = [3, 8, 9, 13, 15, 16, 17, 19]
 MODES = (("cold", "--benchmark-typing"), ("warm", "--benchmark-typing-warm"),
-         ("paste-cold", "--benchmark-paste"), ("paste-warm", "--benchmark-paste-warm"))
+         ("paste-cold", "--benchmark-paste"), ("paste-warm", "--benchmark-paste-warm"),
+         ("paste-home-cold", "--benchmark-home-paste"), ("paste-home-warm", "--benchmark-home-paste-warm"))
 
 
-def trace(paste=False):
+def trace(paste=False, home=False):
     delays = [0, .1, 1, 10, 100, 249.9, 4999.5] if paste else [250, 300, 301, 302, 304, 305, 4999.5]
-    return dict(ids=IDS[1:], times=[45.25] * 7, delays=delays,
-                prepared=[False] * 7, pending=[False] * 7, paste=paste)
+    row = dict(ids=IDS[1:], times=[45.25] * 7, delays=delays,
+               prepared=[False] * 7, pending=[False] * 7, paste=paste)
+    if home:
+        lead = [110, 120, 121, 122, 130, 150, 1999.9]
+        row.update(delays=[0]*7, lead=lead, opening=[t + 45.25 for t in lead])
+    return row
 
 
 class DraftSampleTest(unittest.TestCase):
@@ -156,7 +161,7 @@ class TypedTabsTest(unittest.TestCase):
 
         for mode, _ in MODES:
             paste = mode.startswith("paste-")
-            row = trace(paste)
+            row = trace(paste, mode.startswith("paste-home-"))
             for marker in (not paste, int(paste), "false"):
                 reject(dict(row, paste=marker), "mode")
             for delay in (False, 5000, -0.01 if paste else 249.99):
@@ -166,6 +171,26 @@ class TypedTabsTest(unittest.TestCase):
             if mode.endswith("cold"):
                 reject(dict(row, prepared=flag), "preparation")
                 reject(dict(row, pending=flag), "preparation")
+
+    def test_home_paste_requires_both_clocks_for_each_tab(self):
+        def read(row, mode="paste-home-warm"):
+            with patch.object(Path, "read_bytes", return_value=json.dumps(row).encode()):
+                return memory.typed_tab_times(Path("profile"), IDS, mode)
+
+        with self.assertRaises(RuntimeError):
+            read(trace(True))
+        with self.assertRaises(RuntimeError):
+            read(trace(True, True), "paste-warm")
+        for key, invalid in (("lead", [True, 109.99, 2000, float("nan")]),
+                             ("delays", [1000]),
+                             ("opening", [False, 155.24, 39000, float("inf")])):
+            good = trace(True, True)
+            for value in [good[key][1:], good[key] + [120], *([v] + good[key][1:] for v in invalid)]:
+                with self.subTest(key=key, value=value), self.assertRaises(RuntimeError):
+                    read(dict(good, **{key: value}))
+        rounded = trace(True, True)
+        rounded["opening"][0] -= 0.001
+        self.assertEqual(read(rounded)["opening_ms"], rounded["opening"])
 
     def test_run_reads_only_typing_and_memory_checkpoints_in_the_disposable_profile(self):
         for mode, flag in MODES:
@@ -179,7 +204,8 @@ class TypedTabsTest(unittest.TestCase):
                         "eight": {i: "visible" if i == 7 else "hidden" for i in range(8)}}
         seq.requested, seq.loaded = 1, [0]
         paste = mode.startswith("paste-")
-        row = trace(paste)
+        home = mode.startswith("paste-home-")
+        row = trace(paste, home)
         if mode.endswith("warm"):
             row["prepared"][2] = row["pending"][3] = True
         files = {"benchmark-memory-" + name: IDS for name in ("eight", "released", "restored")}
@@ -247,15 +273,21 @@ class TypedTabsTest(unittest.TestCase):
         self.assertIs(result["paste"], paste)
         self.assertEqual(result["typing_ms"], row["times"])
         self.assertEqual(result["draft_ms"], row["delays"])
+        if home:
+            self.assertEqual(result["lead_ms"], row["lead"])
+            self.assertEqual(result["opening_ms"], row["opening"])
+        else:
+            self.assertNotIn("lead_ms", result)
+            self.assertNotIn("opening_ms", result)
         self.assertNotIn("one_to_eight_ms", result)
         self.assertNotIn("native_tab_phases_ms", result)
 
     def test_alternating_same_build_and_run_medians_include_unprepared_warm_attempts(self):
-        for paste in (False, True):
-            with self.subTest(paste=paste):
-                self.check_comparison(paste)
+        for paste, home in ((False, False), (True, False), (True, True)):
+            with self.subTest(paste=paste, home=home):
+                self.check_comparison(paste, home)
 
-    def check_comparison(self, paste):
+    def check_comparison(self, paste, home):
         calls = []
         exe = Path(__file__)
         delay = 0 if paste else 300
@@ -272,6 +304,9 @@ class TypedTabsTest(unittest.TestCase):
                          working_set_bytes=700, processes=3)
             if not paste:
                 sizes["first_draft"] = draft
+            if home:
+                leads = [200, 200, 200, 120, 120, 120, 200]
+                sizes.update(lead_ms=leads, opening_ms=[a + b + 2 for a, b in zip(leads, timings)])
             warm = typing.endswith("warm")
             return dict(typing_ms=timings, draft_ms=[delay] * 7, typed_ids=IDS[1:], paste=paste,
                         prepared=[warm] * 3 + [False] * 4, pending=[False] * 5 + [warm] * 2, **sizes)
@@ -279,10 +314,18 @@ class TypedTabsTest(unittest.TestCase):
         with patch.object(typed_tabs, "run", side_effect=sample), patch("builtins.print"):
             for count in (0, 1, 3):
                 with self.assertRaises(ValueError):
-                    typed_tabs.compare(exe, count, paste=paste)
-            data = typed_tabs.compare(exe, 6, paste=paste)
+                    typed_tabs.compare(exe, count, paste=paste, home=home)
+            with self.assertRaises(ValueError):
+                typed_tabs.compare(exe, 6, home=True)
+            data = typed_tabs.compare(exe, 6, paste=paste, home=home)
         variants = ["warm", "cold"] + ["cold", "warm", "warm", "cold"] * 3
-        self.assertEqual(calls, ["paste-" + v for v in variants] if paste else variants)
+        prefix = "paste-home-" if home else "paste-" if paste else ""
+        self.assertEqual(calls, [prefix + v for v in variants])
+        if home:
+            self.assertEqual(data["lead_target_ms"], 120)
+            self.assertEqual(data["method"], typed_tabs.HOME_PASTE_METHOD)
+        else:
+            self.assertNotIn("lead_target_ms", data)
         self.assertEqual([s["pair"] for s in data["warmup"]], [0, 0])
         self.assertEqual(len(data["samples"]), 12)
         self.assertEqual(data["draft_target_ms"], delay)
@@ -306,6 +349,13 @@ class TypedTabsTest(unittest.TestCase):
             self.assertEqual((summary["prepared_count"], summary["submissions"]), (count, 42))
             self.assertEqual(summary["pending_count"], 12 if variant == "warm" else 0)
             self.assertEqual(summary["draft_ms"], dict(median=delay, min=delay, max=delay))
+            if home:
+                self.assertEqual(summary["lead_ms"], dict(median=200, min=200, max=200))
+                # The median of totals is not the sum of the two interval medians.
+                self.assertEqual(summary["new_tab_to_ready_ms"], dict(median=247, min=222, max=272))
+            else:
+                self.assertNotIn("lead_ms", summary)
+                self.assertNotIn("new_tab_to_ready_ms", summary)
             if paste:
                 self.assertNotIn("draft_private_bytes", summary)
                 self.assertNotIn("draft_growth_bytes", summary)
@@ -321,15 +371,21 @@ class TypedTabsTest(unittest.TestCase):
                 patch.object(typed_tabs, "compare", return_value={"summary": {}}) as compare, \
                 patch.object(Path, "write_text") as write, patch("builtins.print"):
             typed_tabs.main()
-            compare.assert_called_once_with(Path(__file__).resolve(), 6, paste=False)
+            compare.assert_called_once_with(Path(__file__).resolve(), 6, paste=False, home=False)
             self.assertEqual(json.loads(write.call_args.args[0]), {"summary": {}})
             cli.insert(1, "--paste")
             typed_tabs.main()
-            compare.assert_called_with(Path(__file__).resolve(), 6, paste=True)
+            compare.assert_called_with(Path(__file__).resolve(), 6, paste=True, home=False)
+            cli.insert(1, "--home-paste")
+            with patch("sys.stderr"), self.assertRaises(SystemExit):
+                typed_tabs.main()
+            cli.remove("--paste")
+            typed_tabs.main()
+            compare.assert_called_with(Path(__file__).resolve(), 6, paste=True, home=True)
             cli[-1] = __file__
             with patch("sys.stderr"), self.assertRaises(SystemExit):
                 typed_tabs.main()
-            self.assertEqual(write.call_count, 2)
+            self.assertEqual(write.call_count, 3)
 
     def test_failed_draft_does_not_publish_a_report(self):
         cli = ["typed_tabs.py", "--luma", __file__, "--output", "synthetic.json"]

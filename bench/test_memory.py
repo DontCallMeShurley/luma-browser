@@ -563,6 +563,53 @@ class MemoryTest(unittest.TestCase):
                          "Browser exit at eight waiting for native checkpoint, loads=8, held=True, "
                          "verified=[0, 1, 2, 3, 4, 5, 6, 7]")
 
+    def test_prepared_browser_order_and_medians(self):
+        from itertools import permutations
+        import prepared_tabs as trial
+
+        runs = [dict(browser=name, round=i, metrics=dict.fromkeys(trial.METRICS, i))
+                for i, order in enumerate(permutations(trial.BROWSERS), 1) for name in order]
+        self.assertEqual(trial.summarize(runs)["prepared"]["eight_mib"], 3.5)
+        for invalid in (runs[:-1], runs[::-1], runs + runs[:1]):
+            with self.assertRaises(ValueError):
+                trial.summarize(invalid)
+
+    def test_prepared_browser_comparison_rejects_mixed_trials(self):
+        for options in [dict(wake=True), dict(idle=True), dict(next_view=False), dict(typing="warm"),
+                        dict(switch_test=True), dict(reduce_background=True)]:
+            with self.assertRaises(ValueError):
+                memory.run("luma", None, prepared=True, **options)
+        with self.assertRaises(ValueError):
+            memory.run("chrome", None, prepared=True)
+
+    def test_wake_requires_the_next_view_pair_without_other_experiments(self):
+        for on in (False, True):
+            expected = ["--benchmark-memory", "--benchmark-wake-warm" if on else "--benchmark-wake"]
+            self.assertEqual(memory.luma_flags("luma", False, next_view=on, wake=True), expected)
+        for options in [{}, dict(next_view=True, idle=True), dict(next_view=False, switch_test=True),
+                        dict(next_view=True, typing="warm"), dict(next_view=1)]:
+            with self.assertRaises(ValueError):
+                memory.luma_flags("luma", False, wake=True, **options)
+        with self.assertRaises(ValueError):
+            memory.luma_flags("chrome", False, next_view=True, wake=True)
+
+    def test_checkpoint_retries_only_transient_sharing_conflicts(self):
+        with TemporaryDirectory() as name, patch.object(memory.time, "sleep") as sleep:
+            folder = Path(name)
+            (folder / "benchmark-memory-one").touch()
+            with patch.object(Path, "read_bytes", side_effect=[PermissionError(), b"[2]"]):
+                self.assertTrue(self.seq.checkpoint(folder, "one"))
+            sleep.assert_called_once_with(0.01)
+            with patch.object(Path, "read_bytes", side_effect=PermissionError()) as read:
+                with self.assertRaises(PermissionError):
+                    self.seq.checkpoint(folder, "one")
+                self.assertEqual(read.call_count, 4)
+            with patch.object(Path, "read_bytes", return_value=b"[") as read:
+                with self.assertRaises(json.JSONDecodeError):
+                    self.seq.checkpoint(folder, "one")
+                read.assert_called_once_with()
+            self.assertEqual(self.seq.ids, [2])
+
     def test_multiple_tabs_reload_one(self):
         self.load_tabs()
         self.stage("eight", 7)

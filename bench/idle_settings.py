@@ -178,6 +178,10 @@ def inherited_view(page, host):
     deliver(page, focus, dict(prepared, id=99))
     address.blur()
     assert not commands(page)
+    deliver(page, dict(prepared, id=99))
+    assert not commands(page), "Late reply for a closed tab"
+    deliver(page, prepared)
+    assert commands(page) == [cancel], "Blur before the reservation reply kept a spare"
     for clear in ("erase", "Escape"):
         deliver(page, focus, prepared)
         address.fill(url)

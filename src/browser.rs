@@ -627,30 +627,57 @@ fn window_mode_deltas_require_a_snapshot_and_follow_every_regular_sync() {
 enum Reservation {
     Typing(u64),
     Next(u64),
+    // Queuing background links consumed the reserved ID without consuming
+    // the controller. Retain its original callback, owner and expiry.
+    Queued(u64),
 }
 
 impl Reservation {
     fn id(self) -> u64 {
         match self {
-            Self::Typing(id) | Self::Next(id) => id,
+            Self::Typing(id) | Self::Next(id) | Self::Queued(id) => id,
         }
     }
 
     fn enabled(self, db: &Library) -> bool {
         match self {
             Self::Typing(_) => db.prepare_new_tabs,
-            Self::Next(_) => db.prepare_next_view,
+            Self::Next(_) | Self::Queued(_) => db.prepare_next_view,
         }
     }
 
     fn consumed(self, active: u64, seq: u64) -> bool {
-        self.id() != active && self.id() <= seq
+        !matches!(self, Self::Queued(_)) && self.id() != active && self.id() <= seq
+    }
+
+    fn queued(self, first: u64) -> Self {
+        if self == Self::Next(first) {
+            Self::Queued(first)
+        } else {
+            self
+        }
     }
 
     // A suspended page may also be a restore or a selection of an old tab.
     // Only a fresh foreground insertion can claim a spare for its own ID.
     fn opening(tab: &Tab, index: usize, mode: SyncMode) -> bool {
         matches!(mode, SyncMode::Insert(at) | SyncMode::Append { index: at, background: false } if at == index)
+            && tab.suspended()
+            && tab.pending_controller.is_none()
+            && !tab.url.is_empty()
+    }
+
+    // Only explicit selection becomes Activate. A Home tab has already
+    // consumed its own ID, so its reservation can never be the next spare.
+    fn for_wake(self, db: &Library, mode: SyncMode, tab: &Tab, seq: u64) -> bool {
+        db.prepare_next_view
+            && matches!(mode, SyncMode::Activate { id, .. } if id == tab.id)
+            && match self {
+                Self::Next(id) => seq.checked_add(1) == Some(id),
+                Self::Queued(id) => id <= seq,
+                Self::Typing(_) => false,
+            }
+            && tab.id <= seq
             && tab.suspended()
             && tab.pending_controller.is_none()
             && !tab.url.is_empty()
@@ -677,18 +704,20 @@ impl Reservation {
 
 #[derive(Default)]
 struct NextViewTrial {
-    ready: usize,
-    pending: usize,
-    miss: usize,
+    outcomes: Vec<&'static str>,
 }
 
 impl NextViewTrial {
     fn record(&mut self, claim: &Option<BlankClaim>) {
-        match claim {
-            Some(BlankClaim::Ready(_)) => self.ready += 1,
-            Some(BlankClaim::Pending(_)) => self.pending += 1,
-            None => self.miss += 1,
-        }
+        self.outcomes.push(match claim {
+            Some(BlankClaim::Ready(_)) => "ready",
+            Some(BlankClaim::Pending(_)) => "pending",
+            None => "miss",
+        });
+    }
+
+    fn count(&self, outcome: &str) -> usize {
+        self.outcomes.iter().filter(|s| **s == outcome).count()
     }
 }
 
@@ -731,6 +760,55 @@ fn next_view_reservations_distinguish_new_tabs_from_selection_and_restore() {
     assert!(!slot.keep(&tab, false, 7, 7));
     tab.busy = true;
     assert!(!Reservation::opening(&tab, 2, insert));
+}
+
+#[test]
+fn selecting_a_sleeper_can_use_only_the_unused_next_reservation() {
+    let mut db = Library::default();
+    let mut tab = Tab::opening(4, Some("https://example.org/".into())).unwrap();
+    let slot = Reservation::Next(8);
+    let wake = Some((2, tab.id));
+    let select = SyncMode::Selection.for_target(tab.home, false, tab.busy, wake);
+    assert!(!slot.for_wake(&db, select, &tab, 7));
+    db.prepare_next_view = true;
+    db.prepare_new_tabs = true;
+    assert!(slot.for_wake(&db, select, &tab, 7));
+    assert!(!Reservation::Typing(8).for_wake(&db, select, &tab, 7));
+    assert!(!Reservation::Next(7).for_wake(&db, select, &tab, 7));
+    assert!(!slot.for_wake(&db, select, &tab, 8));
+    assert!(!slot.for_wake(&db, select, &tab, 6));
+    assert!(!slot.for_wake(&db, select, &tab, u64::MAX));
+    let queued = slot.queued(8);
+    assert!(queued == Reservation::Queued(8));
+    assert!(queued.queued(9) == queued);
+    assert!(slot.queued(9) == slot);
+    assert!(Reservation::Typing(8).queued(8) == Reservation::Typing(8));
+    assert!(!queued.consumed(4, 12));
+    assert!(queued.for_wake(&db, select, &tab, 12));
+    assert!(!queued.for_wake(&db, select, &tab, 7));
+    assert!(!queued.keep(&Tab::new(8), true, 4, 8));
+    db.prepare_next_view = false;
+    assert!(!queued.enabled(&db));
+    assert!(!queued.for_wake(&db, select, &tab, 12));
+    db.prepare_next_view = true;
+    for mode in [
+        SyncMode::Full,
+        SyncMode::Remove { index: 2, id: 5 },
+        SyncMode::Append {
+            index: 2,
+            background: true,
+        },
+        SyncMode::Insert(2),
+    ] {
+        assert!(!slot.for_wake(&db, mode.for_target(false, false, false, wake), &tab, 7));
+    }
+    let same = SyncMode::Selection.for_target(false, false, false, None);
+    assert!(!slot.for_wake(&db, same, &tab, 7));
+    tab.busy = true;
+    assert!(!slot.for_wake(&db, select, &tab, 7));
+    tab.busy = false;
+    tab.home = true;
+    assert!(!slot.for_wake(&db, select, &tab, 7));
 }
 
 #[test]
@@ -781,10 +859,12 @@ pub struct Browser {
     test_origin: Option<String>,
     benchmark_url: Option<String>,
     memory_test: bool,
+    wake_test: bool,
     idle_checks_left: u8,
     idle_timer: bool,
     typing: Option<bool>,
     paste: bool,
+    home_paste: bool,
     prepared: Vec<bool>,
     pending_claims: Vec<bool>,
     blank: Option<(Reservation, BlankController)>,
@@ -804,6 +884,9 @@ impl Browser {
         loaded: profile::Opened,
     ) -> Outcome<Self> {
         let typing = testing.then(crate::visit_check::typing_mode).flatten();
+        let home_paste = typing.is_some()
+            && std::env::args_os()
+                .any(|a| a == "--benchmark-home-paste" || a == "--benchmark-home-paste-warm");
         let mut app = Self {
             startup_notice: None,
             startup_event: None,
@@ -835,12 +918,17 @@ impl Browser {
                     .then(crate::visit_check::Visits::default)
             },
             memory_test: testing && std::env::args_os().any(|a| a == "--benchmark-memory"),
+            wake_test: testing
+                && std::env::args_os()
+                    .any(|a| a == "--benchmark-wake" || a == "--benchmark-wake-warm"),
             idle_checks_left: 0,
             idle_timer: false,
             typing,
-            paste: typing.is_some()
-                && std::env::args_os()
-                    .any(|a| a == "--benchmark-paste" || a == "--benchmark-paste-warm"),
+            home_paste,
+            paste: home_paste
+                || (typing.is_some()
+                    && std::env::args_os()
+                        .any(|a| a == "--benchmark-paste" || a == "--benchmark-paste-warm")),
             prepared: Vec::new(),
             pending_claims: Vec::new(),
             blank: None,
@@ -876,14 +964,18 @@ impl Browser {
             app.idle_checks_left = 7;
         }
         if let Some(enabled) = app.typing {
-            app.db.prepare_new_tabs = enabled;
+            app.db.prepare_new_tabs = enabled && !home_paste;
         }
         if app.benchmark_url.is_some() {
             // The ordinary launch and memory comparisons never opt in.
             app.db.prepare_next_view = app.memory_test
                 && app.typing.is_none()
-                && std::env::args_os().any(|a| a == "--benchmark-next-view");
+                && std::env::args_os()
+                    .any(|a| a == "--benchmark-next-view" || a == "--benchmark-wake-warm");
             app.next_view_trial = app.db.prepare_next_view.then(NextViewTrial::default);
+            if home_paste {
+                app.db.prepare_next_view = typing == Some(true);
+            }
         }
         app.prepare_startup();
         // Benchmark launches skip the interactive smoke checks.
@@ -1197,6 +1289,12 @@ impl Browser {
             self.blank = None;
         }
     }
+    fn queued_background(&mut self, first: u64) {
+        if let Some((slot, _)) = &mut self.blank {
+            *slot = slot.queued(first);
+        }
+        self.release_unused_blank();
+    }
     unsafe fn reserve_blank(&mut self, slot: Reservation) {
         if self
             .blank
@@ -1243,15 +1341,19 @@ impl Browser {
         let target = &self.tabs[i];
         let inserted = matches!(mode, SyncMode::Insert(at) if at == i);
         let opening = self.db.prepare_next_view && Reservation::opening(target, i, mode);
+        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
+        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
+        let waking = self
+            .blank
+            .as_ref()
+            .is_some_and(|(slot, _)| slot.for_wake(&self.db, mode, target, self.seq));
         let keep = self.db.prepare_next_view
             && self.blank.as_ref().is_some_and(|(slot, blank)| {
                 slot.keep(target, inserted, self.active, self.seq) && !blank.expired()
             });
-        if !opening && !keep {
+        if !opening && !waking && !keep {
             self.blank = None;
         }
-        let wake = (self.active != id && target.pending_controller.is_none()).then_some((i, id));
-        let mode = mode.for_target(target.home, target.view.is_some(), target.busy, wake);
         self.find.end(self.active);
         if self.tabs[i].suspended() {
             self.tabs[i].busy = true;
@@ -1259,14 +1361,25 @@ impl Browser {
                 startup::mark_tab(id, "request");
             }
             let claim = if opening {
-                let claim = self.blank.take().and_then(|(_, blank)| blank.claim(id));
-                if let Some(trial) = &mut self.next_view_trial {
-                    trial.record(&claim);
+                self.blank.take().and_then(|(_, blank)| blank.claim(id))
+            } else if waking {
+                let ready = self
+                    .blank
+                    .take()
+                    .and_then(|(slot, blank)| blank.take_ready(slot.id()));
+                if ready.is_some() && self.testing && self.benchmark_url.is_none() {
+                    self.tell(json!({"kind":"wakeSpare","id":id}));
                 }
-                claim
+                ready.map(BlankClaim::Ready)
             } else {
                 None
             };
+            if let Some(trial) = &mut self.next_view_trial {
+                if opening || (self.wake_test && i > 0 && matches!(mode, SyncMode::Activate { .. }))
+                {
+                    trial.record(&claim);
+                }
+            }
             self.start_controller(i, claim);
         }
         if self.active != id || self.tabs[i].home {
@@ -1281,8 +1394,20 @@ impl Browser {
         if focus {
             if self.active().home {
                 self.ui_cmd("address");
-                if keep && inserted {
-                    self.tell(json!({"kind":"preparedHome","id":id}));
+                // The spare may have expired while the reader was on the
+                // previous page. Start a blank only on a fresh foreground
+                // insertion, without renewing an inherited spare's timer.
+                let slot = Reservation::Next(id);
+                if inserted
+                    && slot.enabled(&self.db)
+                    && slot.keep(self.active(), true, id, self.seq)
+                {
+                    if !keep {
+                        self.reserve_blank(slot);
+                    }
+                    if self.blank.is_some() {
+                        self.tell(json!({"kind":"preparedHome","id":id}));
+                    }
                 }
             } else if !self.testing {
                 if let Some(v) = &self.active().view {
@@ -1422,6 +1547,7 @@ impl Browser {
             .ok_or("Missing benchmark origin")?;
         let (total, selected) = match stage {
             "one" => (1, 0),
+            "queued" if self.wake_test => (8, 0),
             "eight" | "released" => (8, 7),
             "restored" => (8, 0),
             _ => return Err("Unexpected memory checkpoint".into()),
@@ -1435,11 +1561,13 @@ impl Browser {
             } else {
                 format!("{origin}page/{i}")
             };
-            let asleep = i < 7 && (stage == "released" || (stage == "restored" && i > 0));
+            let asleep = (stage == "queued" && i > 0)
+                || (i < 7 && (stage == "released" || (stage == "restored" && i > 0)));
             if tab.url != expected
                 || tab.home
                 || tab.busy
                 || tab.pinned
+                || tab.pending_controller.is_some()
                 || tab.suspended() != asleep
                 || tab.view.is_some() == asleep
             {
@@ -1463,9 +1591,14 @@ impl Browser {
         let ids: Vec<_> = self.tabs.iter().map(|t| t.id).collect();
         if stage == "restored" {
             if let Some(trial) = &self.next_view_trial {
+                let mut receipt = json!({"enabled":true,"ready":trial.count("ready"),
+                    "pending":trial.count("pending"),"miss":trial.count("miss")});
+                if self.wake_test {
+                    receipt["outcomes"] = json!(trial.outcomes);
+                }
                 serde_json::to_writer(
                     fs::File::create_new(self.dir.join("benchmark-next-view.json"))?,
-                    &json!({"enabled":true,"ready":trial.ready,"pending":trial.pending,"miss":trial.miss}),
+                    &receipt,
                 )?;
             }
         }
@@ -1552,6 +1685,12 @@ impl Browser {
                     if self.paste {
                         message["paste"] = json!(true);
                     }
+                    if self.home_paste {
+                        message["homePaste"] = json!(true);
+                    }
+                    if self.wake_test {
+                        message["wake"] = json!(true);
+                    }
                     self.tell(message);
                 } else if self.testing {
                     self.tell(json!({"kind":"check","url":self.test_origin,"online":std::env::args_os().any(|s|s=="--online-test")}));
@@ -1563,6 +1702,25 @@ impl Browser {
             "interfaceError" if self.testing => {
                 let line = m["line"].as_u64().unwrap_or_default();
                 return Err(format!("Interface error at script line {line}").into());
+            }
+            "benchmarkExpireSpare" if self.home_paste && self.memory_test && self.ready => {
+                // Simulate an expired spare before starting the next clock.
+                // Keep normal replenishment during navigation and RAM sampling.
+                if m["id"].as_u64() != Some(self.active)
+                    || self.active().home
+                    || self.active().busy
+                    || self.active().view.is_none()
+                    || i != self.prepared.len()
+                    || i + 1 != self.tabs.len()
+                    || i >= 7
+                    || self.blank.as_ref().is_some_and(|(owner, _)| {
+                        *owner != Reservation::Next(self.seq + 1) || !owner.enabled(&self.db)
+                    })
+                {
+                    return Err("Unexpected state before Home paste".into());
+                }
+                self.blank = None;
+                self.tell(json!({"kind":"benchmarkNoSpare","id":self.active}));
             }
             "benchmarkDraft" if self.typing.is_some() && self.memory_test && self.ready => {
                 if i == 1 && m["id"].as_u64() == Some(self.active) && self.active().home {
@@ -1637,12 +1795,23 @@ impl Browser {
                 {
                     return Err("Invalid typed navigation sequence".into());
                 }
-                let mut file = fs::File::create_new(self.dir.join("benchmark-typing.json"))?;
-                serde_json::to_writer(
-                    &mut file,
-                    &json!({"times":times, "delays":delays,
-                    "ids":ids,"prepared":self.prepared,"pending":self.pending_claims,"paste":self.paste}),
-                )?;
+                let mut trace = json!({"times":times, "delays":delays,
+                    "ids":ids,"prepared":self.prepared,"pending":self.pending_claims,"paste":self.paste});
+                if self.home_paste {
+                    let lead: [f64; 7] = serde_json::from_value(m["lead"].clone())?;
+                    let opening: [f64; 7] = serde_json::from_value(m["opening"].clone())?;
+                    if !(0..7).all(|i| {
+                        (110.0..2000.0).contains(&lead[i])
+                            && opening[i] < 39000.0
+                            && opening[i] + 0.001 >= lead[i] + delays[i] + times[i]
+                    }) {
+                        return Err("Invalid Home paste timings".into());
+                    }
+                    trace["lead"] = json!(lead);
+                    trace["opening"] = json!(opening);
+                }
+                let file = fs::File::create_new(self.dir.join("benchmark-typing.json"))?;
+                serde_json::to_writer(file, &trace)?;
             }
             "benchmarkSwitches" if self.memory_test && self.ready => {
                 let times: [f64; 14] = serde_json::from_value(m["times"].clone())?;
@@ -1722,10 +1891,12 @@ impl Browser {
             "testPreparation" if self.testing => {
                 let slot = self.blank.as_ref().map(|(slot, _)| *slot);
                 self.tell(json!({"kind":"preparation","pending":self.blank.is_some(),
+                    "ready":self.blank.as_ref().is_some_and(|(_, blank)| blank.ready()),
                     "reserved":slot.map(Reservation::id),
                     "source":slot.map(|owner| match owner {
                         Reservation::Next(_) => "next",
                         Reservation::Typing(_) => "typing",
+                        Reservation::Queued(_) => "queued",
                     }),
                     "nextEnabled":self.db.prepare_next_view,
                     "view":self.active().view.is_some(),"busy":self.active().busy}));
@@ -2270,7 +2441,7 @@ impl Browser {
                     tab.resumable = session::eligible(&url, self.test_origin.as_deref());
                     tab.url = url;
                     self.tabs.push(tab);
-                    self.release_unused_blank();
+                    self.queued_background(self.seq);
                     self.sync_with(SyncMode::Insert(index));
                 }
             }
@@ -2303,7 +2474,7 @@ impl Browser {
                 }
                 let mode = SyncMode::Append { index, background };
                 if background {
-                    self.release_unused_blank();
+                    self.queued_background(first);
                     self.sync_with(mode);
                 } else {
                     self.choose_with(first, true, mode);

@@ -33,20 +33,42 @@ def sample(enabled, pair):
     return row
 
 
-def report():
+def report(wake_test=False):
     calls = []
 
-    def run(browser, exe, *, next_view):
+    def run(browser, exe, *, next_view, wake):
+        assert wake is wake_test
         calls.append((browser, next_view))
-        return sample(next_view, (len(calls)-1)//2)
+        row = sample(next_view, (len(calls)-1)//2)
+        if wake:
+            row["queued_ids"] = list(range(1, 9))
+            for stage in ("one", "eight", "after"):
+                row[stage]["private_working_set_bytes"] = [80, 75, 70]
+            for t in row["native_tab_phases_ms"]:
+                for phase in t:
+                    t[phase] += 2000
+            if next_view:
+                row["next_view"].update(pending=0, ready=6, outcomes=["miss"] + ["ready"] * 6)
+        return row
 
     with patch.dict(sys.modules, {"memory": SimpleNamespace(run=run)}), patch("builtins.print"):
-        result = trial["compare"](SimpleNamespace(read_bytes=lambda: b"synthetic"), 6)
+        result = trial["compare"](SimpleNamespace(read_bytes=lambda: b"synthetic"), 6, wake=wake_test)
     assert calls == [("luma", mode) for mode in [True, False] + [False, True, True, False]*3]
     return json.loads(json.dumps(result))
 
 
 class NextViewTest(unittest.TestCase):
+    def test_browser_comparison_requires_valid_resident_counters(self):
+        row = sample(True, 1)
+        with self.assertRaises(ValueError):
+            trial["metrics"](row, True, resident=True)
+        for stage in ("one", "eight", "after"):
+            row[stage]["private_working_set_bytes"] = [80, 75, 70]
+        self.assertEqual(trial["metrics"](row, True, resident=True)["eight_private_working_set_bytes"], 75)
+        row["eight"]["private_working_set_bytes"][0] = 202
+        with self.assertRaises(ValueError):
+            trial["metrics"](row, True, resident=True)
+
     def setUp(self):
         self.data = report()
         self.digest = self.data["sha256"]
@@ -82,6 +104,29 @@ class NextViewTest(unittest.TestCase):
                     (("offsets_ms", 0), 501), (("method",), ""), (("warmup",), self.data["warmup"][::-1]),
                     (("samples",), self.data["samples"][:-1]), (("samples", 0, "pair"), True),
                     (("samples", 3, "variant"), "next_view"), (("samples", 4), None))
+
+    def test_wake_requires_distinct_queue_memory_and_completed_claims(self):
+        wake = report(wake_test=True)
+        summary = validate(wake, self.digest, wake=True)
+        self.assertEqual(summary["next_view"]["eight_private_working_set_bytes"]["median"], 75)
+        with self.assertRaises(ValueError):
+            validate(wake, self.digest)
+        with self.assertRaises(ValueError):
+            validate(self.data, self.digest, wake=True)
+        for path, value in [(("queued_ids", 1), 1), (("queued_ids", 0), True),
+                            (("next_view",), dict(enabled=True, pending=1, ready=5, miss=1)),
+                            (("next_view", "outcomes", 2), "pending"),
+                            (("next_view", "outcomes", 0), "ready"),
+                            (("native_tab_phases_ms", 0, "request"), 100),
+                            (("native_tab_phases_ms", 1, "navigate"), 2013),
+                            (("eight", "private_working_set_bytes"), [555, 75, 70])]:
+            data = deepcopy(wake)
+            parent = data["samples"][1]
+            for key in path[:-1]:
+                parent = parent[key]
+            parent[path[-1]] = value
+            with self.assertRaises(ValueError):
+                validate(data, self.digest, wake=True)
 
     def test_raw_observations_and_mode_receipts(self):
         self.reject((("warmup", 0, "visible", "one"), ["hidden"]), (("warmup", 1, "loads", 0), False),

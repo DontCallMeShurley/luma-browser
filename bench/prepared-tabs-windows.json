@@ -1,0 +1,5426 @@
+{
+  "method": "At each offset, the runner reads the browser and its enumerated descendants sequentially. One Windows K32GetProcessMemoryInfo EX2 call per process provides private_bytes (private commit), working_set_bytes (rss) and private_working_set_bytes (resident private pages, excluding shared pages). Each array entry sums the same process set. Working sets include shared resident pages, so summing across processes can count a page more than once. The working set total does not measure private memory or unique RAM use. The after stage follows unloading seven background tabs in Luma. Chrome retains all eight. one_to_eight_ms uses the server's monotonic clock from the first page's hold resuming after the one-tab samples, before its HTTP reply, through validation of the eighth page's loaded layout report. tab_layout_ms gives the seven cumulative offsets and tab_step_ms the consecutive intervals, including loopback traffic. For each new tab, tab_trace.get_ms is the cumulative offset at the validated page GET, before building the response. before_get_ms and after_get_ms split each step at that point. visibility records document visibility at each loaded report, separately from the later eight-tab check. Luma's test shell opens each tab on a page-title signal. Chrome clicks a local noopener _blank link with popup blocking disabled in its isolated process. The interval excludes startup, later all-tab visibility checks and memory sampling. It does not measure native click or paint latency. page_phases_ms contains seven sets of offsets from each document's own navigation start. response_end marks the main response end, load_start the load event, dom_start font readiness, and layout follows construction and forced layout of 1,500 rows, before the report POST. Compare differences within a page. These offsets do not share the server clock. One warm-up each, then all six orders. Both Luma runs use one executable. Only prepared turns on Keep a new tab ready. Preparation can begin before timing.",
+  "sha256": {
+    "luma": "54be522ac07fa0a356a553812186697552c748e67d56142ba80e818ae52bdd56",
+    "chrome": "15462c6d9bfd83f047f47944637c605a0493e0dd973007d936a36678d6c001d4"
+  },
+  "workload": "0dae2e1120a2a3fbc850e7175cfaded72cd494c12af34f77da77edd6fe064375",
+  "warmup": [
+    {
+      "round": 0,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 106.23,
+        "eight_mib": 347.22,
+        "one_to_eight_ms": 792.2864,
+        "controller_ms": 27.82420000000002
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.2,
+            1500.5
+          ],
+          "private_bytes": [
+            237203456,
+            235409408,
+            235417600
+          ],
+          "working_set_bytes": [
+            436129792,
+            435965952,
+            436023296
+          ],
+          "private_working_set_bytes": [
+            112791552,
+            111378432,
+            111386624
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.1,
+            1500.3
+          ],
+          "private_bytes": [
+            590757888,
+            592019456,
+            592138240
+          ],
+          "working_set_bytes": [
+            1023164416,
+            1025609728,
+            1025720320
+          ],
+          "private_working_set_bytes": [
+            362852352,
+            364089344,
+            364199936
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.4,
+            1500.1
+          ],
+          "private_bytes": [
+            293679104,
+            293011456,
+            291221504
+          ],
+          "working_set_bytes": [
+            467873792,
+            467357696,
+            466493440
+          ],
+          "private_working_set_bytes": [
+            130048000,
+            129511424,
+            128688128
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 792.2864,
+        "tab_layout_ms": [
+          123.5115,
+          234.8675,
+          344.0313,
+          453.2081,
+          570.4327,
+          682.1842,
+          792.2864
+        ],
+        "tab_step_ms": [
+          123.5115,
+          111.356,
+          109.1638,
+          109.1768,
+          117.2246,
+          111.7515,
+          110.1022
+        ],
+        "tab_trace": {
+          "get_ms": [
+            40.1771,
+            166.8732,
+            273.4714,
+            380.9813,
+            498.1062,
+            609.7689,
+            720.9106
+          ],
+          "before_get_ms": [
+            40.1771,
+            43.3617,
+            38.6039,
+            36.95,
+            44.8981,
+            39.3362,
+            38.7264
+          ],
+          "after_get_ms": [
+            83.3344,
+            67.9943,
+            70.5599,
+            72.2268,
+            72.3265,
+            72.4153,
+            71.3758
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.5,
+            "load_start": 51.899999998509884,
+            "dom_start": 52.69999999552965,
+            "layout": 85.60000000149012
+          },
+          {
+            "response_end": 5.699999995529652,
+            "load_start": 37,
+            "dom_start": 38.69999999552965,
+            "layout": 71.60000000149012
+          },
+          {
+            "response_end": 3.1999999955296516,
+            "load_start": 37.79999999701977,
+            "dom_start": 39.100000001490116,
+            "layout": 71.69999999552965
+          },
+          {
+            "response_end": 4.299999997019768,
+            "load_start": 38.29999999701977,
+            "dom_start": 39.29999999701977,
+            "layout": 74.10000000149012
+          },
+          {
+            "response_end": 4.700000002980232,
+            "load_start": 39.900000005960464,
+            "dom_start": 41.30000000447035,
+            "layout": 74.5
+          },
+          {
+            "response_end": 3.600000001490116,
+            "load_start": 45.600000001490116,
+            "dom_start": 47.100000001490116,
+            "layout": 74.20000000298023
+          },
+          {
+            "response_end": 3.2999999970197678,
+            "load_start": 43.79999999701977,
+            "dom_start": 45.29999999701977,
+            "layout": 72.70000000298023
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 1947.5980000000002,
+            "controller": 1980.1857,
+            "navigate": 1980.6248,
+            "complete": 2035.6521
+          },
+          {
+            "request": 2070.8151,
+            "controller": 2100.2865,
+            "navigate": 2100.6155999999996,
+            "complete": 2145.4349
+          },
+          {
+            "request": 2186.3518000000004,
+            "controller": 2213.8179999999998,
+            "navigate": 2214.1805,
+            "complete": 2254.9127000000003
+          },
+          {
+            "request": 2294.8989,
+            "controller": 2320.7551999999996,
+            "navigate": 2321.0784000000003,
+            "complete": 2361.8277000000003
+          },
+          {
+            "request": 2405.68,
+            "controller": 2437.0485999999996,
+            "navigate": 2437.4202999999998,
+            "complete": 2481.0523
+          },
+          {
+            "request": 2522.8896,
+            "controller": 2549.8304000000003,
+            "navigate": 2550.525,
+            "complete": 2598.6197
+          },
+          {
+            "request": 2633.1845,
+            "controller": 2661.0087,
+            "navigate": 2661.3734,
+            "complete": 2708.4812
+          }
+        ]
+      }
+    },
+    {
+      "round": 0,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 116.74,
+        "eight_mib": 360.05,
+        "one_to_eight_ms": 573.342,
+        "controller_ms": 0.2748999999998887
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            260255744,
+            259313664,
+            259321856
+          ],
+          "working_set_bytes": [
+            483172352,
+            482770944,
+            482828288
+          ],
+          "private_working_set_bytes": [
+            123949056,
+            122400768,
+            122408960
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.1
+          ],
+          "private_bytes": [
+            614821888,
+            616898560,
+            616353792
+          ],
+          "working_set_bytes": [
+            1074679808,
+            1077043200,
+            1076944896
+          ],
+          "private_working_set_bytes": [
+            376508416,
+            377667584,
+            377536512
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.7,
+            1000.3,
+            1500.4
+          ],
+          "private_bytes": [
+            318840832,
+            318541824,
+            318607360
+          ],
+          "working_set_bytes": [
+            515538944,
+            515334144,
+            515354624
+          ],
+          "private_working_set_bytes": [
+            141914112,
+            141709312,
+            141754368
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 573.342,
+        "tab_layout_ms": [
+          76.4747,
+          147.832,
+          235.3111,
+          314.697,
+          398.6273,
+          483.389,
+          573.342
+        ],
+        "tab_step_ms": [
+          76.4747,
+          71.3573,
+          87.4791,
+          79.3859,
+          83.9303,
+          84.7617,
+          89.953
+        ],
+        "tab_trace": {
+          "get_ms": [
+            11.2969,
+            86.2307,
+            175.9357,
+            259.7233,
+            339.4185,
+            420.4013,
+            506.9542
+          ],
+          "before_get_ms": [
+            11.2969,
+            9.756,
+            28.1037,
+            24.4122,
+            24.7215,
+            21.774,
+            23.5652
+          ],
+          "after_get_ms": [
+            65.1778,
+            61.6013,
+            59.3754,
+            54.9737,
+            59.2088,
+            62.9877,
+            66.3878
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 3.5,
+            "load_start": 27.200000002980232,
+            "dom_start": 28,
+            "layout": 65.89999999850988
+          },
+          {
+            "response_end": 5,
+            "load_start": 27.5,
+            "dom_start": 28,
+            "layout": 62.20000000298023
+          },
+          {
+            "response_end": 4.100000001490116,
+            "load_start": 29.399999998509884,
+            "dom_start": 30,
+            "layout": 60.899999998509884
+          },
+          {
+            "response_end": 3.600000001490116,
+            "load_start": 24.30000000447035,
+            "dom_start": 25,
+            "layout": 56.399999998509884
+          },
+          {
+            "response_end": 5,
+            "load_start": 26,
+            "dom_start": 26.600000001490116,
+            "layout": 60.30000000447035
+          },
+          {
+            "response_end": 4.100000001490116,
+            "load_start": 23.299999997019768,
+            "dom_start": 23.799999997019768,
+            "layout": 64.5
+          },
+          {
+            "response_end": 6.300000004470348,
+            "load_start": 34.30000000447035,
+            "dom_start": 34.900000005960464,
+            "layout": 69.80000000447035
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 1956.8537,
+            "controller": 1957.0724,
+            "navigate": 1961.1444,
+            "complete": 1995.1004
+          },
+          {
+            "request": 2033.7342,
+            "controller": 2033.9607,
+            "navigate": 2034.7067000000002,
+            "complete": 2068.7738
+          },
+          {
+            "request": 2116.7435,
+            "controller": 2117.4642000000003,
+            "navigate": 2120.1418,
+            "complete": 2165.0493
+          },
+          {
+            "request": 2201.9744,
+            "controller": 2202.2128,
+            "navigate": 2208.4033999999997,
+            "complete": 2243.3312
+          },
+          {
+            "request": 2279.8305,
+            "controller": 2280.2306,
+            "navigate": 2287.1209000000003,
+            "complete": 2324.2911
+          },
+          {
+            "request": 2363.7403,
+            "controller": 2364.0152,
+            "navigate": 2369.4995,
+            "complete": 2407.4637000000002
+          },
+          {
+            "request": 2447.0736,
+            "controller": 2447.3629,
+            "navigate": 2453.4864000000002,
+            "complete": 2502.4427
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 0,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 160.72,
+        "eight_mib": 418.82,
+        "one_to_eight_ms": 522.445
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.4,
+            1500.2
+          ],
+          "private_bytes": [
+            322945024,
+            325881856,
+            330846208
+          ],
+          "working_set_bytes": [
+            597192704,
+            601444352,
+            607232000
+          ],
+          "private_working_set_bytes": [
+            166760448,
+            168529920,
+            173789184
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.9,
+            1500.2
+          ],
+          "private_bytes": [
+            648982528,
+            672055296,
+            672309248
+          ],
+          "working_set_bytes": [
+            1186140160,
+            1213202432,
+            1213575168
+          ],
+          "private_working_set_bytes": [
+            416129024,
+            439169024,
+            439484416
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.6,
+            1500.3
+          ],
+          "private_bytes": [
+            675012608,
+            672370688,
+            672391168
+          ],
+          "working_set_bytes": [
+            1224654848,
+            1224482816,
+            1224712192
+          ],
+          "private_working_set_bytes": [
+            441769984,
+            439054336,
+            439115776
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "one_to_eight_ms": 522.445,
+        "tab_layout_ms": [
+          81.4853,
+          190.0918,
+          252.0446,
+          314.457,
+          379.8676,
+          448.9109,
+          522.445
+        ],
+        "tab_step_ms": [
+          81.4853,
+          108.6065,
+          61.9528,
+          62.4124,
+          65.4106,
+          69.0433,
+          73.5341
+        ],
+        "tab_trace": {
+          "get_ms": [
+            18.9848,
+            103.7354,
+            208.8744,
+            273.2327,
+            338.8785,
+            403.0753,
+            471.7062
+          ],
+          "before_get_ms": [
+            18.9848,
+            22.2501,
+            18.7826,
+            21.1881,
+            24.4215,
+            23.2077,
+            22.7953
+          ],
+          "after_get_ms": [
+            62.5005,
+            86.3564,
+            43.1702,
+            41.2243,
+            40.9891,
+            45.8356,
+            50.7388
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 5.699999995529652,
+            "load_start": 30.399999998509884,
+            "dom_start": 31.299999997019768,
+            "layout": 65.60000000149012
+          },
+          {
+            "response_end": 6,
+            "load_start": 63.100000001490116,
+            "dom_start": 64.29999999701977,
+            "layout": 90.39999999850988
+          },
+          {
+            "response_end": 5.699999995529652,
+            "load_start": 15.299999997019768,
+            "dom_start": 17.099999994039536,
+            "layout": 46.899999998509884
+          },
+          {
+            "response_end": 6.100000001490116,
+            "load_start": 13.5,
+            "dom_start": 15.100000001490116,
+            "layout": 45
+          },
+          {
+            "response_end": 5.899999998509884,
+            "load_start": 13.800000004470348,
+            "dom_start": 15.600000001490116,
+            "layout": 44.80000000447035
+          },
+          {
+            "response_end": 7.299999997019768,
+            "load_start": 17.100000001490116,
+            "dom_start": 19,
+            "layout": 50.79999999701977
+          },
+          {
+            "response_end": 6.5999999940395355,
+            "load_start": 17.299999997019768,
+            "dom_start": 18.5,
+            "layout": 54.69999999552965
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    }
+  ],
+  "samples": [
+    {
+      "round": 1,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 105.54,
+        "eight_mib": 343.73,
+        "one_to_eight_ms": 910.5217,
+        "controller_ms": 31.538700000000063
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            236769280,
+            235905024,
+            235909120
+          ],
+          "working_set_bytes": [
+            433737728,
+            433328128,
+            433385472
+          ],
+          "private_working_set_bytes": [
+            112226304,
+            110657536,
+            110661632
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.6,
+            1000.1,
+            1500.4
+          ],
+          "private_bytes": [
+            589058048,
+            590561280,
+            590667776
+          ],
+          "working_set_bytes": [
+            1017597952,
+            1020366848,
+            1020477440
+          ],
+          "private_working_set_bytes": [
+            358920192,
+            360427520,
+            360538112
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.1,
+            1500.3
+          ],
+          "private_bytes": [
+            296300544,
+            295596032,
+            293789696
+          ],
+          "working_set_bytes": [
+            465473536,
+            464891904,
+            463970304
+          ],
+          "private_working_set_bytes": [
+            129466368,
+            128864256,
+            127979520
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 910.5217,
+        "tab_layout_ms": [
+          122.7507,
+          243.8531,
+          370.4005,
+          507.1509,
+          646.8197,
+          779.2376,
+          910.5217
+        ],
+        "tab_step_ms": [
+          122.7507,
+          121.1024,
+          126.5474,
+          136.7504,
+          139.6688,
+          132.4179,
+          131.2841
+        ],
+        "tab_trace": {
+          "get_ms": [
+            39.4323,
+            165.595,
+            290.5706,
+            415.6022,
+            551.4322,
+            692.7826,
+            824.5494
+          ],
+          "before_get_ms": [
+            39.4323,
+            42.8443,
+            46.7175,
+            45.2017,
+            44.2813,
+            45.9629,
+            45.3118
+          ],
+          "after_get_ms": [
+            83.3184,
+            78.2581,
+            79.8299,
+            91.5487,
+            95.3875,
+            86.455,
+            85.9723
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.5,
+            "load_start": 53.399999998509884,
+            "dom_start": 54.19999999552965,
+            "layout": 85.69999999552965
+          },
+          {
+            "response_end": 3.9000000059604645,
+            "load_start": 38.900000005960464,
+            "dom_start": 40.600000001490116,
+            "layout": 79.80000000447035
+          },
+          {
+            "response_end": 5.100000001490116,
+            "load_start": 46.19999999552965,
+            "dom_start": 48,
+            "layout": 82.69999999552965
+          },
+          {
+            "response_end": 4.600000001490116,
+            "load_start": 52.69999999552965,
+            "dom_start": 54.19999999552965,
+            "layout": 94
+          },
+          {
+            "response_end": 3.899999998509884,
+            "load_start": 54,
+            "dom_start": 55.69999999552965,
+            "layout": 96.5
+          },
+          {
+            "response_end": 4.399999998509884,
+            "load_start": 49.29999999701977,
+            "dom_start": 51.29999999701977,
+            "layout": 88.60000000149012
+          },
+          {
+            "response_end": 3.7999999970197678,
+            "load_start": 48.5,
+            "dom_start": 50.100000001490116,
+            "layout": 87.39999999850988
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 1986.9878999999999,
+            "controller": 2018.5266,
+            "navigate": 2018.9420999999998,
+            "complete": 2074.9473
+          },
+          {
+            "request": 2109.7375,
+            "controller": 2144.098,
+            "navigate": 2144.5669000000003,
+            "complete": 2187.3835000000004
+          },
+          {
+            "request": 2235.4057,
+            "controller": 2266.5123,
+            "navigate": 2267.6477999999997,
+            "complete": 2318.3460999999998
+          },
+          {
+            "request": 2362.7448,
+            "controller": 2393.7648,
+            "navigate": 2394.1967,
+            "complete": 2450.3392000000003
+          },
+          {
+            "request": 2500.1814,
+            "controller": 2530.4945000000002,
+            "navigate": 2530.911,
+            "complete": 2588.7307
+          },
+          {
+            "request": 2638.8125,
+            "controller": 2671.2633,
+            "navigate": 2671.7273,
+            "complete": 2724.4649
+          },
+          {
+            "request": 2771.4596,
+            "controller": 2803.5690999999997,
+            "navigate": 2803.9611,
+            "complete": 2855.9483
+          }
+        ]
+      }
+    },
+    {
+      "round": 1,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 121.58,
+        "eight_mib": 365.23,
+        "one_to_eight_ms": 636.7733,
+        "controller_ms": 0.5926999999996951
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.1,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            266289152,
+            266121216,
+            266125312
+          ],
+          "working_set_bytes": [
+            487702528,
+            487116800,
+            487174144
+          ],
+          "private_working_set_bytes": [
+            129249280,
+            127483904,
+            127488000
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.2,
+            1500.1
+          ],
+          "private_bytes": [
+            626814976,
+            629301248,
+            628662272
+          ],
+          "working_set_bytes": [
+            1079308288,
+            1081974784,
+            1081876480
+          ],
+          "private_working_set_bytes": [
+            381644800,
+            383086592,
+            382971904
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.3,
+            1500.5
+          ],
+          "private_bytes": [
+            327147520,
+            326848512,
+            326299648
+          ],
+          "working_set_bytes": [
+            518529024,
+            518336512,
+            517996544
+          ],
+          "private_working_set_bytes": [
+            144883712,
+            144678912,
+            144375808
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 636.7733,
+        "tab_layout_ms": [
+          74.7993,
+          161.9585,
+          256.1072,
+          340.2798,
+          433.56,
+          531.7889,
+          636.7733
+        ],
+        "tab_step_ms": [
+          74.7993,
+          87.1592,
+          94.1487,
+          84.1726,
+          93.2802,
+          98.2289,
+          104.9844
+        ],
+        "tab_trace": {
+          "get_ms": [
+            12.3494,
+            101.4811,
+            194.8276,
+            278.5611,
+            369.725,
+            461.3526,
+            562.4604
+          ],
+          "before_get_ms": [
+            12.3494,
+            26.6818,
+            32.8691,
+            22.4539,
+            29.4452,
+            27.7926,
+            30.6715
+          ],
+          "after_get_ms": [
+            62.4499,
+            60.4774,
+            61.2796,
+            61.7187,
+            63.835,
+            70.4363,
+            74.3129
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 3.2000000029802322,
+            "load_start": 26.600000001490116,
+            "dom_start": 27.399999998509884,
+            "layout": 63.399999998509884
+          },
+          {
+            "response_end": 19.100000001490116,
+            "load_start": 36.70000000298023,
+            "dom_start": 37.5,
+            "layout": 74.10000000149012
+          },
+          {
+            "response_end": 4.399999998509884,
+            "load_start": 27.599999994039536,
+            "dom_start": 28.299999997019768,
+            "layout": 62.69999999552965
+          },
+          {
+            "response_end": 5.100000001490116,
+            "load_start": 28.80000000447035,
+            "dom_start": 29.399999998509884,
+            "layout": 64.20000000298023
+          },
+          {
+            "response_end": 8.600000001490116,
+            "load_start": 30.799999997019768,
+            "dom_start": 31.299999997019768,
+            "layout": 69.39999999850988
+          },
+          {
+            "response_end": 5.200000002980232,
+            "load_start": 31.700000002980232,
+            "dom_start": 32.5,
+            "layout": 72.80000000447035
+          },
+          {
+            "response_end": 8.600000001490116,
+            "load_start": 37.5,
+            "dom_start": 38.20000000298023,
+            "layout": 79.80000000447035
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2000.5853,
+            "controller": 2000.8503000000003,
+            "navigate": 2005.7382000000002,
+            "complete": 2039.5119
+          },
+          {
+            "request": 2075.1609000000003,
+            "controller": 2075.4022999999997,
+            "navigate": 2076.1975,
+            "complete": 2119.6353
+          },
+          {
+            "request": 2181.939,
+            "controller": 2182.8075,
+            "navigate": 2187.2900999999997,
+            "complete": 2227.4824999999996
+          },
+          {
+            "request": 2264.6443999999997,
+            "controller": 2265.8635999999997,
+            "navigate": 2270.8028000000004,
+            "complete": 2310.7286
+          },
+          {
+            "request": 2349.8723,
+            "controller": 2350.5873,
+            "navigate": 2355.5575000000003,
+            "complete": 2400.9195
+          },
+          {
+            "request": 2443.9615,
+            "controller": 2444.4264000000003,
+            "navigate": 2451.0084,
+            "complete": 2497.5448
+          },
+          {
+            "request": 2542.5139,
+            "controller": 2543.1065999999996,
+            "navigate": 2548.5834999999997,
+            "complete": 2603.0478000000003
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 1,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 157.68,
+        "eight_mib": 412.8,
+        "one_to_eight_ms": 666.6804
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.6,
+            1000.4,
+            1500.3
+          ],
+          "private_bytes": [
+            327806976,
+            330399744,
+            335470592
+          ],
+          "working_set_bytes": [
+            596664320,
+            600444928,
+            606171136
+          ],
+          "private_working_set_bytes": [
+            163917824,
+            165343232,
+            170545152
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.6,
+            1500.5
+          ],
+          "private_bytes": [
+            652800000,
+            671318016,
+            671334400
+          ],
+          "working_set_bytes": [
+            1182724096,
+            1206145024,
+            1206231040
+          ],
+          "private_working_set_bytes": [
+            413483008,
+            432857088,
+            432926720
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.5,
+            1000.2,
+            1500.1
+          ],
+          "private_bytes": [
+            672292864,
+            703434752,
+            670818304
+          ],
+          "working_set_bytes": [
+            1215164416,
+            1288081408,
+            1217757184
+          ],
+          "private_working_set_bytes": [
+            433369088,
+            450035712,
+            432840704
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "one_to_eight_ms": 666.6804,
+        "tab_layout_ms": [
+          93.1599,
+          230.6953,
+          343.9352,
+          421.5191,
+          506.6961,
+          587.4136,
+          666.6804
+        ],
+        "tab_step_ms": [
+          93.1599,
+          137.5354,
+          113.2399,
+          77.5839,
+          85.177,
+          80.7175,
+          79.2668
+        ],
+        "tab_trace": {
+          "get_ms": [
+            21.309,
+            109.3024,
+            249.8568,
+            367.6613,
+            448.956,
+            532.5489,
+            615.2399
+          ],
+          "before_get_ms": [
+            21.309,
+            16.1425,
+            19.1615,
+            23.7261,
+            27.4369,
+            25.8528,
+            27.8263
+          ],
+          "after_get_ms": [
+            71.8509,
+            121.3929,
+            94.0784,
+            53.8578,
+            57.7401,
+            54.8647,
+            51.4405
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 6.399999998509884,
+            "load_start": 35,
+            "dom_start": 36,
+            "layout": 75.69999999552965
+          },
+          {
+            "response_end": 6.800000004470348,
+            "load_start": 82.20000000298023,
+            "dom_start": 83.20000000298023,
+            "layout": 125
+          },
+          {
+            "response_end": 8.200000002980232,
+            "load_start": 64.29999999701977,
+            "dom_start": 65.39999999850988,
+            "layout": 99.20000000298023
+          },
+          {
+            "response_end": 6.5,
+            "load_start": 15.800000004470348,
+            "dom_start": 17.80000000447035,
+            "layout": 57.80000000447035
+          },
+          {
+            "response_end": 7.4000000059604645,
+            "load_start": 19.5,
+            "dom_start": 21.400000005960464,
+            "layout": 62.70000000298023
+          },
+          {
+            "response_end": 7.700000002980232,
+            "load_start": 20.100000001490116,
+            "dom_start": 21.200000002980232,
+            "layout": 59.899999998509884
+          },
+          {
+            "response_end": 8.300000004470348,
+            "load_start": 17.700000002980232,
+            "dom_start": 18.700000002980232,
+            "layout": 57.400000005960464
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 2,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 108.1,
+        "eight_mib": 346.61,
+        "one_to_eight_ms": 917.0889,
+        "controller_ms": 32.78139999999985
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.6,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            236130304,
+            237432832,
+            237445120
+          ],
+          "working_set_bytes": [
+            434388992,
+            436785152,
+            437014528
+          ],
+          "private_working_set_bytes": [
+            112123904,
+            113348608,
+            113360896
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.4,
+            1500.3
+          ],
+          "private_bytes": [
+            593915904,
+            595083264,
+            595116032
+          ],
+          "working_set_bytes": [
+            1023594496,
+            1025970176,
+            1025925120
+          ],
+          "private_working_set_bytes": [
+            362237952,
+            363442176,
+            363446272
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.3,
+            1500.4
+          ],
+          "private_bytes": [
+            297246720,
+            297013248,
+            297013248
+          ],
+          "working_set_bytes": [
+            465997824,
+            465833984,
+            465842176
+          ],
+          "private_working_set_bytes": [
+            129708032,
+            129544192,
+            129544192
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 917.0889,
+        "tab_layout_ms": [
+          131.7069,
+          270.0391,
+          401.0518,
+          529.7901,
+          658.8769,
+          788.7684,
+          917.0889
+        ],
+        "tab_step_ms": [
+          131.7069,
+          138.3322,
+          131.0127,
+          128.7383,
+          129.0868,
+          129.8915,
+          128.3205
+        ],
+        "tab_trace": {
+          "get_ms": [
+            47.3648,
+            181.0723,
+            317.1903,
+            445.1442,
+            573.7541,
+            704.3825,
+            839.1525
+          ],
+          "before_get_ms": [
+            47.3648,
+            49.3654,
+            47.1512,
+            44.0924,
+            43.964,
+            45.5056,
+            50.3841
+          ],
+          "after_get_ms": [
+            84.3421,
+            88.9668,
+            83.8615,
+            84.6459,
+            85.1228,
+            84.3859,
+            77.9364
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.700000002980232,
+            "load_start": 46.400000005960464,
+            "dom_start": 48.30000000447035,
+            "layout": 86.30000000447035
+          },
+          {
+            "response_end": 4.700000002980232,
+            "load_start": 49.80000000447035,
+            "dom_start": 51.400000005960464,
+            "layout": 91
+          },
+          {
+            "response_end": 4.299999997019768,
+            "load_start": 49.099999994039536,
+            "dom_start": 51.099999994039536,
+            "layout": 85.89999999850988
+          },
+          {
+            "response_end": 4.199999995529652,
+            "load_start": 51.69999999552965,
+            "dom_start": 53.29999999701977,
+            "layout": 86.59999999403954
+          },
+          {
+            "response_end": 4.5,
+            "load_start": 48.79999999701977,
+            "dom_start": 50.600000001490116,
+            "layout": 87.20000000298023
+          },
+          {
+            "response_end": 4.300000004470348,
+            "load_start": 51.100000001490116,
+            "dom_start": 52.70000000298023,
+            "layout": 85.80000000447035
+          },
+          {
+            "response_end": 6,
+            "load_start": 44.399999998509884,
+            "dom_start": 45.899999998509884,
+            "layout": 81.60000000149012
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2394.3224999999998,
+            "controller": 2432.3668000000002,
+            "navigate": 2432.918,
+            "complete": 2485.2793
+          },
+          {
+            "request": 2532.0466,
+            "controller": 2566.0930999999996,
+            "navigate": 2566.5599,
+            "complete": 2620.4771
+          },
+          {
+            "request": 2670.4436,
+            "controller": 2703.225,
+            "navigate": 2703.8919,
+            "complete": 2756.7990999999997
+          },
+          {
+            "request": 2800.4872,
+            "controller": 2830.9781000000003,
+            "navigate": 2831.5117,
+            "complete": 2886.8306000000002
+          },
+          {
+            "request": 2928.4088,
+            "controller": 2959.7954,
+            "navigate": 2960.2345,
+            "complete": 3012.2893999999997
+          },
+          {
+            "request": 3058.5211,
+            "controller": 3090.3125999999997,
+            "navigate": 3091.3244999999997,
+            "complete": 3145.4456999999998
+          },
+          {
+            "request": 3189.0592,
+            "controller": 3223.187,
+            "navigate": 3223.6864,
+            "complete": 3271.7589
+          }
+        ]
+      }
+    },
+    {
+      "round": 2,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 157.5,
+        "eight_mib": 417.09,
+        "one_to_eight_ms": 644.9367
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.4,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            323325952,
+            325242880,
+            329621504
+          ],
+          "working_set_bytes": [
+            594083840,
+            598237184,
+            603373568
+          ],
+          "private_working_set_bytes": [
+            163340288,
+            165146624,
+            169758720
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.7,
+            1500.1
+          ],
+          "private_bytes": [
+            648163328,
+            671113216,
+            671240192
+          ],
+          "working_set_bytes": [
+            1184821248,
+            1211154432,
+            1211346944
+          ],
+          "private_working_set_bytes": [
+            414883840,
+            437346304,
+            437534720
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.4,
+            1500.5
+          ],
+          "private_bytes": [
+            673968128,
+            666398720,
+            669118464
+          ],
+          "working_set_bytes": [
+            1237110784,
+            1217945600,
+            1221124096
+          ],
+          "private_working_set_bytes": [
+            433700864,
+            432963584,
+            435875840
+          ],
+          "processes": [
+            21,
+            18,
+            18
+          ]
+        },
+        "one_to_eight_ms": 644.9367,
+        "tab_layout_ms": [
+          92.6894,
+          226.1513,
+          347.9294,
+          417.5148,
+          490.4284,
+          567.7105,
+          644.9367
+        ],
+        "tab_step_ms": [
+          92.6894,
+          133.4619,
+          121.7781,
+          69.5854,
+          72.9136,
+          77.2821,
+          77.2262
+        ],
+        "tab_trace": {
+          "get_ms": [
+            21.1427,
+            116.6688,
+            245.4959,
+            371.5961,
+            445.5546,
+            520.0051,
+            595.4605
+          ],
+          "before_get_ms": [
+            21.1427,
+            23.9794,
+            19.3446,
+            23.6667,
+            28.0398,
+            29.5767,
+            27.75
+          ],
+          "after_get_ms": [
+            71.5467,
+            109.4825,
+            102.4335,
+            45.9187,
+            44.8738,
+            47.7054,
+            49.4762
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 7.399999998509884,
+            "load_start": 37.100000001490116,
+            "dom_start": 38.20000000298023,
+            "layout": 76.30000000447035
+          },
+          {
+            "response_end": 6.399999998509884,
+            "load_start": 80,
+            "dom_start": 81.80000000447035,
+            "layout": 113.80000000447035
+          },
+          {
+            "response_end": 6,
+            "load_start": 68.5,
+            "dom_start": 69.5,
+            "layout": 106.10000000149012
+          },
+          {
+            "response_end": 6.5,
+            "load_start": 15.100000001490116,
+            "dom_start": 16.200000002980232,
+            "layout": 50.100000001490116
+          },
+          {
+            "response_end": 7.299999997019768,
+            "load_start": 15.600000001490116,
+            "dom_start": 16.600000001490116,
+            "layout": 49.29999999701977
+          },
+          {
+            "response_end": 7.700000002980232,
+            "load_start": 15.200000002980232,
+            "dom_start": 16.399999998509884,
+            "layout": 53
+          },
+          {
+            "response_end": 6.300000004470348,
+            "load_start": 17.600000001490116,
+            "dom_start": 18.700000002980232,
+            "layout": 53.600000001490116
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 2,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 116.57,
+        "eight_mib": 360.38,
+        "one_to_eight_ms": 1119.5084,
+        "controller_ms": 0.730199999999968
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.4,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            262348800,
+            261468160,
+            261468160
+          ],
+          "working_set_bytes": [
+            482316288,
+            482775040,
+            482983936
+          ],
+          "private_working_set_bytes": [
+            122953728,
+            122228736,
+            122236928
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.4,
+            1500.2
+          ],
+          "private_bytes": [
+            624451584,
+            626966528,
+            625516544
+          ],
+          "working_set_bytes": [
+            1076772864,
+            1079451648,
+            1078243328
+          ],
+          "private_working_set_bytes": [
+            377593856,
+            379047936,
+            377884672
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.5,
+            1500.4
+          ],
+          "private_bytes": [
+            328708096,
+            328540160,
+            327180288
+          ],
+          "working_set_bytes": [
+            516648960,
+            516493312,
+            516444160
+          ],
+          "private_working_set_bytes": [
+            142835712,
+            142667776,
+            142618624
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 1119.5084,
+        "tab_layout_ms": [
+          142.7787,
+          493.9328,
+          642.5536,
+          775.5192,
+          886.6415,
+          998.4017,
+          1119.5084
+        ],
+        "tab_step_ms": [
+          142.7787,
+          351.1541,
+          148.6208,
+          132.9656,
+          111.1223,
+          111.7602,
+          121.1067
+        ],
+        "tab_trace": {
+          "get_ms": [
+            31.8917,
+            197.0589,
+            528.6296,
+            681.8384,
+            804.8463,
+            914.9657,
+            1028.1141
+          ],
+          "before_get_ms": [
+            31.8917,
+            54.2802,
+            34.6968,
+            39.2848,
+            29.3271,
+            28.3242,
+            29.7124
+          ],
+          "after_get_ms": [
+            110.887,
+            296.8739,
+            113.924,
+            93.6808,
+            81.7952,
+            83.436,
+            91.3943
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 8.199999995529652,
+            "load_start": 58.600000001490116,
+            "dom_start": 59.69999999552965,
+            "layout": 113.19999999552965
+          },
+          {
+            "response_end": 23,
+            "load_start": 236,
+            "dom_start": 237,
+            "layout": 315.6000000014901
+          },
+          {
+            "response_end": 6.5,
+            "load_start": 56.30000000447035,
+            "dom_start": 57.30000000447035,
+            "layout": 116.60000000149012
+          },
+          {
+            "response_end": 8.800000004470348,
+            "load_start": 48.5,
+            "dom_start": 49.5,
+            "layout": 97.20000000298023
+          },
+          {
+            "response_end": 5.799999997019768,
+            "load_start": 37.69999999552965,
+            "dom_start": 38.5,
+            "layout": 85
+          },
+          {
+            "response_end": 6.299999997019768,
+            "load_start": 38.69999999552965,
+            "dom_start": 39.599999994039536,
+            "layout": 86.89999999850988
+          },
+          {
+            "response_end": 7.200000002980232,
+            "load_start": 51.29999999701977,
+            "dom_start": 52.20000000298023,
+            "layout": 95.70000000298023
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2207.7606,
+            "controller": 2209.0627,
+            "navigate": 2219.6702,
+            "complete": 2293.3775
+          },
+          {
+            "request": 2350.9883,
+            "controller": 2352.9833,
+            "navigate": 2368.1054,
+            "complete": 2636.8786
+          },
+          {
+            "request": 2704.4966,
+            "controller": 2707.3223,
+            "navigate": 2718.502,
+            "complete": 2812.364
+          },
+          {
+            "request": 2859.6719999999996,
+            "controller": 2860.287,
+            "navigate": 2867.5832,
+            "complete": 2935.7738
+          },
+          {
+            "request": 2987.2924,
+            "controller": 2987.6784000000002,
+            "navigate": 2993.7721,
+            "complete": 3049.2881
+          },
+          {
+            "request": 3098.1843,
+            "controller": 3098.5640000000003,
+            "navigate": 3104.7815,
+            "complete": 3164.8521
+          },
+          {
+            "request": 3210.2316,
+            "controller": 3210.9618,
+            "navigate": 3213.1585,
+            "complete": 3280.6753999999996
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 3,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 118.91,
+        "eight_mib": 359.8,
+        "one_to_eight_ms": 683.7937,
+        "controller_ms": 0.48840000000018335
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.2,
+            1000.3,
+            1500.3
+          ],
+          "private_bytes": [
+            265244672,
+            263704576,
+            263708672
+          ],
+          "working_set_bytes": [
+            486506496,
+            485781504,
+            485838848
+          ],
+          "private_working_set_bytes": [
+            126664704,
+            124682240,
+            124686336
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.2,
+            1500.5
+          ],
+          "private_bytes": [
+            615804928,
+            618246144,
+            617676800
+          ],
+          "working_set_bytes": [
+            1074339840,
+            1076981760,
+            1076867072
+          ],
+          "private_working_set_bytes": [
+            375980032,
+            377409536,
+            377278464
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            317919232,
+            317612032,
+            317669376
+          ],
+          "working_set_bytes": [
+            515690496,
+            515489792,
+            515481600
+          ],
+          "private_working_set_bytes": [
+            141754368,
+            141541376,
+            141578240
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 683.7937,
+        "tab_layout_ms": [
+          82.1528,
+          182.2912,
+          285.6572,
+          381.6646,
+          483.4031,
+          585.4993,
+          683.7937
+        ],
+        "tab_step_ms": [
+          82.1528,
+          100.1384,
+          103.366,
+          96.0074,
+          101.7385,
+          102.0962,
+          98.2944
+        ],
+        "tab_trace": {
+          "get_ms": [
+            12.8945,
+            102.683,
+            216.8302,
+            310.652,
+            405.9966,
+            509.9524,
+            612.5704
+          ],
+          "before_get_ms": [
+            12.8945,
+            20.5302,
+            34.539,
+            24.9948,
+            24.332,
+            26.5493,
+            27.0711
+          ],
+          "after_get_ms": [
+            69.2583,
+            79.6082,
+            68.827,
+            71.0126,
+            77.4065,
+            75.5469,
+            71.2233
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 3.899999998509884,
+            "load_start": 30.399999998509884,
+            "dom_start": 31.299999997019768,
+            "layout": 70.5
+          },
+          {
+            "response_end": 7.399999998509884,
+            "load_start": 36.5,
+            "dom_start": 37.5,
+            "layout": 83.80000000447035
+          },
+          {
+            "response_end": 5.600000001490116,
+            "load_start": 31.299999997019768,
+            "dom_start": 32.100000001490116,
+            "layout": 71.70000000298023
+          },
+          {
+            "response_end": 4.399999998509884,
+            "load_start": 31,
+            "dom_start": 31.69999999552965,
+            "layout": 72.5
+          },
+          {
+            "response_end": 5.299999997019768,
+            "load_start": 34.20000000298023,
+            "dom_start": 35.100000001490116,
+            "layout": 79.60000000149012
+          },
+          {
+            "response_end": 6.399999998509884,
+            "load_start": 37,
+            "dom_start": 37.69999999552965,
+            "layout": 79.19999999552965
+          },
+          {
+            "response_end": 4.5,
+            "load_start": 31.399999998509884,
+            "dom_start": 32.19999999552965,
+            "layout": 72.69999999552965
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2029.2146,
+            "controller": 2029.4476000000002,
+            "navigate": 2033.9929,
+            "complete": 2072.9614
+          },
+          {
+            "request": 2113.8018,
+            "controller": 2115.7647,
+            "navigate": 2119.9984,
+            "complete": 2174.2959
+          },
+          {
+            "request": 2228.5319,
+            "controller": 2230.0479,
+            "navigate": 2235.0512999999996,
+            "complete": 2281.755
+          },
+          {
+            "request": 2324.3184,
+            "controller": 2324.8068000000003,
+            "navigate": 2330.9267,
+            "complete": 2379.7943
+          },
+          {
+            "request": 2420.9056,
+            "controller": 2421.3037000000004,
+            "navigate": 2426.6569000000004,
+            "complete": 2479.5824
+          },
+          {
+            "request": 2523.9775,
+            "controller": 2524.7076,
+            "navigate": 2529.3271,
+            "complete": 2579.7534
+          },
+          {
+            "request": 2627.9158,
+            "controller": 2628.3788,
+            "navigate": 2633.646,
+            "complete": 2677.5802
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 3,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 106.68,
+        "eight_mib": 346.23,
+        "one_to_eight_ms": 978.8472,
+        "controller_ms": 37.61819999999989
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.1
+          ],
+          "private_bytes": [
+            236228608,
+            235573248,
+            235655168
+          ],
+          "working_set_bytes": [
+            434802688,
+            434728960,
+            434835456
+          ],
+          "private_working_set_bytes": [
+            113176576,
+            111808512,
+            111865856
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.2,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            600666112,
+            601571328,
+            601673728
+          ],
+          "working_set_bytes": [
+            1020948480,
+            1023082496,
+            1023184896
+          ],
+          "private_working_set_bytes": [
+            362127360,
+            363053056,
+            363155456
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.3
+          ],
+          "private_bytes": [
+            303869952,
+            303276032,
+            301441024
+          ],
+          "working_set_bytes": [
+            466350080,
+            465870848,
+            464932864
+          ],
+          "private_working_set_bytes": [
+            130109440,
+            129609728,
+            128655360
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 978.8472,
+        "tab_layout_ms": [
+          139.4368,
+          273.0751,
+          421.0763,
+          562.752,
+          708.7528,
+          842.4211,
+          978.8472
+        ],
+        "tab_step_ms": [
+          139.4368,
+          133.6383,
+          148.0012,
+          141.6757,
+          146.0008,
+          133.6683,
+          136.4261
+        ],
+        "tab_trace": {
+          "get_ms": [
+            47.4452,
+            186.0598,
+            335.5614,
+            473.009,
+            616.0001,
+            760.5213,
+            893.0756
+          ],
+          "before_get_ms": [
+            47.4452,
+            46.623,
+            62.4863,
+            51.9327,
+            53.2481,
+            51.7685,
+            50.6545
+          ],
+          "after_get_ms": [
+            91.9916,
+            87.0153,
+            85.5149,
+            89.743,
+            92.7527,
+            81.8998,
+            85.7716
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.399999998509884,
+            "load_start": 55.100000001490116,
+            "dom_start": 56,
+            "layout": 93.70000000298023
+          },
+          {
+            "response_end": 4.299999997019768,
+            "load_start": 44.29999999701977,
+            "dom_start": 46,
+            "layout": 87.29999999701977
+          },
+          {
+            "response_end": 4.699999995529652,
+            "load_start": 48.600000001490116,
+            "dom_start": 50.29999999701977,
+            "layout": 87.19999999552965
+          },
+          {
+            "response_end": 4.5,
+            "load_start": 49.100000001490116,
+            "dom_start": 50.900000005960464,
+            "layout": 91.5
+          },
+          {
+            "response_end": 4.799999997019768,
+            "load_start": 50.100000001490116,
+            "dom_start": 51.79999999701977,
+            "layout": 95
+          },
+          {
+            "response_end": 4.4000000059604645,
+            "load_start": 45.100000001490116,
+            "dom_start": 46.600000001490116,
+            "layout": 83.70000000298023
+          },
+          {
+            "response_end": 5.100000001490116,
+            "load_start": 49.899999998509884,
+            "dom_start": 51.70000000298023,
+            "layout": 88.39999999850988
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2007.45,
+            "controller": 2046.4488,
+            "navigate": 2046.9851,
+            "complete": 2105.1400999999996
+          },
+          {
+            "request": 2146.5286,
+            "controller": 2183.1253,
+            "navigate": 2183.5901999999996,
+            "complete": 2233.2606
+          },
+          {
+            "request": 2286.3449,
+            "controller": 2332.8917,
+            "navigate": 2334.1254999999996,
+            "complete": 2386.5452
+          },
+          {
+            "request": 2435.3203,
+            "controller": 2470.4915,
+            "navigate": 2471.0919000000004,
+            "complete": 2524.6607
+          },
+          {
+            "request": 2575.8889,
+            "controller": 2614.419,
+            "navigate": 2615.0588,
+            "complete": 2668.2653
+          },
+          {
+            "request": 2721.7655,
+            "controller": 2759.3837,
+            "navigate": 2760.0359000000003,
+            "complete": 2807.9258
+          },
+          {
+            "request": 2856.2317,
+            "controller": 2890.1484,
+            "navigate": 2891.1254,
+            "complete": 2945.6924999999997
+          }
+        ]
+      }
+    },
+    {
+      "round": 3,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 166.9,
+        "eight_mib": 424.14,
+        "one_to_eight_ms": 630.2923
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.6,
+            1000.4,
+            1500.5
+          ],
+          "private_bytes": [
+            329154560,
+            332066816,
+            336883712
+          ],
+          "working_set_bytes": [
+            604368896,
+            608518144,
+            614232064
+          ],
+          "private_working_set_bytes": [
+            173248512,
+            175009792,
+            180228096
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            654475264,
+            677879808,
+            677978112
+          ],
+          "working_set_bytes": [
+            1190883328,
+            1219497984,
+            1219715072
+          ],
+          "private_working_set_bytes": [
+            420249600,
+            444743680,
+            444944384
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.5,
+            1500.5
+          ],
+          "private_bytes": [
+            678608896,
+            684556288,
+            694804480
+          ],
+          "working_set_bytes": [
+            1229037568,
+            1235705856,
+            1276903424
+          ],
+          "private_working_set_bytes": [
+            445554688,
+            451977216,
+            453332992
+          ],
+          "processes": [
+            18,
+            18,
+            20
+          ]
+        },
+        "one_to_eight_ms": 630.2923,
+        "tab_layout_ms": [
+          86.4951,
+          235.0036,
+          308.0233,
+          389.0953,
+          473.0451,
+          552.5325,
+          630.2923
+        ],
+        "tab_step_ms": [
+          86.4951,
+          148.5085,
+          73.0197,
+          81.072,
+          83.9498,
+          79.4874,
+          77.7598
+        ],
+        "tab_trace": {
+          "get_ms": [
+            22.5586,
+            114.017,
+            259.1969,
+            337.7533,
+            416.344,
+            498.6091,
+            578.0487
+          ],
+          "before_get_ms": [
+            22.5586,
+            27.5219,
+            24.1933,
+            29.73,
+            27.2487,
+            25.564,
+            25.5162
+          ],
+          "after_get_ms": [
+            63.9365,
+            120.9866,
+            48.8264,
+            51.342,
+            56.7011,
+            53.9234,
+            52.2436
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 6.800000004470348,
+            "load_start": 31.200000002980232,
+            "dom_start": 32.5,
+            "layout": 68.60000000149012
+          },
+          {
+            "response_end": 6.5999999940395355,
+            "load_start": 88.69999999552965,
+            "dom_start": 89.69999999552965,
+            "layout": 125
+          },
+          {
+            "response_end": 6,
+            "load_start": 14.300000004470348,
+            "dom_start": 15.399999998509884,
+            "layout": 52.399999998509884
+          },
+          {
+            "response_end": 6.899999998509884,
+            "load_start": 15.600000001490116,
+            "dom_start": 16.600000001490116,
+            "layout": 56
+          },
+          {
+            "response_end": 8.700000002980232,
+            "load_start": 19.200000002980232,
+            "dom_start": 21,
+            "layout": 61.80000000447035
+          },
+          {
+            "response_end": 6.799999997019768,
+            "load_start": 15.299999997019768,
+            "dom_start": 17.100000001490116,
+            "layout": 58.20000000298023
+          },
+          {
+            "response_end": 7,
+            "load_start": 14.899999998509884,
+            "dom_start": 16.5,
+            "layout": 56.899999998509884
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 4,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 116.78,
+        "eight_mib": 365.05,
+        "one_to_eight_ms": 682.09,
+        "controller_ms": 0.48169999999981883
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.1,
+            1000.6,
+            1500.1
+          ],
+          "private_bytes": [
+            263593984,
+            265854976,
+            264593408
+          ],
+          "working_set_bytes": [
+            482557952,
+            490848256,
+            490106880
+          ],
+          "private_working_set_bytes": [
+            122449920,
+            122548224,
+            121958400
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.5,
+            1000.1,
+            1500.2
+          ],
+          "private_bytes": [
+            634568704,
+            636932096,
+            636121088
+          ],
+          "working_set_bytes": [
+            1083088896,
+            1085681664,
+            1085038592
+          ],
+          "private_working_set_bytes": [
+            381956096,
+            383373312,
+            382783488
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.5,
+            1000.3,
+            1500.2
+          ],
+          "private_bytes": [
+            333783040,
+            333582336,
+            333578240
+          ],
+          "working_set_bytes": [
+            517701632,
+            517505024,
+            517505024
+          ],
+          "private_working_set_bytes": [
+            143450112,
+            143249408,
+            143245312
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 682.09,
+        "tab_layout_ms": [
+          81.9075,
+          183.4743,
+          274.8031,
+          372.6486,
+          478.8327,
+          584.3697,
+          682.09
+        ],
+        "tab_step_ms": [
+          81.9075,
+          101.5668,
+          91.3288,
+          97.8455,
+          106.1841,
+          105.537,
+          97.7203
+        ],
+        "tab_trace": {
+          "get_ms": [
+            14.1064,
+            110.0017,
+            208.0604,
+            303.0689,
+            404.8581,
+            512.7094,
+            610.6786
+          ],
+          "before_get_ms": [
+            14.1064,
+            28.0942,
+            24.5861,
+            28.2658,
+            32.2095,
+            33.8767,
+            26.3089
+          ],
+          "after_get_ms": [
+            67.8011,
+            73.4726,
+            66.7427,
+            69.5797,
+            73.9746,
+            71.6603,
+            71.4114
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 3.7000000029802322,
+            "load_start": 27.700000002980232,
+            "dom_start": 28.5,
+            "layout": 68.90000000596046
+          },
+          {
+            "response_end": 4.899999998509884,
+            "load_start": 32.100000001490116,
+            "dom_start": 32.899999998509884,
+            "layout": 75.5
+          },
+          {
+            "response_end": 4.200000002980232,
+            "load_start": 29,
+            "dom_start": 29.700000002980232,
+            "layout": 68.20000000298023
+          },
+          {
+            "response_end": 4.200000002980232,
+            "load_start": 30.80000000447035,
+            "dom_start": 31.5,
+            "layout": 71.10000000149012
+          },
+          {
+            "response_end": 9,
+            "load_start": 40,
+            "dom_start": 40.80000000447035,
+            "layout": 80.30000000447035
+          },
+          {
+            "response_end": 4.5,
+            "load_start": 32.599999994039536,
+            "dom_start": 33.399999998509884,
+            "layout": 72.89999999850988
+          },
+          {
+            "response_end": 5.399999998509884,
+            "load_start": 31.600000001490116,
+            "dom_start": 32.399999998509884,
+            "layout": 73.80000000447035
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 3092.7929,
+            "controller": 3093.064,
+            "navigate": 3098.0213,
+            "complete": 3139.7462
+          },
+          {
+            "request": 3184.0476999999996,
+            "controller": 3184.4708,
+            "navigate": 3193.0139999999997,
+            "complete": 3238.2955
+          },
+          {
+            "request": 3286.5891,
+            "controller": 3286.9424,
+            "navigate": 3292.3513,
+            "complete": 3335.8203
+          },
+          {
+            "request": 3377.3881,
+            "controller": 3378.1821999999997,
+            "navigate": 3385.3646,
+            "complete": 3432.3236
+          },
+          {
+            "request": 3476.3032,
+            "controller": 3477.266,
+            "navigate": 3484.8667,
+            "complete": 3540.5598999999997
+          },
+          {
+            "request": 3584.1077,
+            "controller": 3584.9314,
+            "navigate": 3595.1186000000002,
+            "complete": 3643.7631
+          },
+          {
+            "request": 3687.0011,
+            "controller": 3687.4827999999998,
+            "navigate": 3694.0692999999997,
+            "complete": 3739.4254
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 4,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 160.64,
+        "eight_mib": 417.39,
+        "one_to_eight_ms": 607.5032
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.4,
+            1500.4
+          ],
+          "private_bytes": [
+            327282688,
+            332361728,
+            336887808
+          ],
+          "working_set_bytes": [
+            597049344,
+            601403392,
+            606679040
+          ],
+          "private_working_set_bytes": [
+            166588416,
+            168439808,
+            173211648
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.4,
+            1000.0,
+            1500.8
+          ],
+          "private_bytes": [
+            656146432,
+            676700160,
+            676798464
+          ],
+          "working_set_bytes": [
+            1182900224,
+            1208193024,
+            1208496128
+          ],
+          "private_working_set_bytes": [
+            416268288,
+            437665792,
+            437866496
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.5,
+            1000.5,
+            1500.2
+          ],
+          "private_bytes": [
+            677175296,
+            698740736,
+            680693760
+          ],
+          "working_set_bytes": [
+            1217536000,
+            1267212288,
+            1223811072
+          ],
+          "private_working_set_bytes": [
+            438525952,
+            445272064,
+            441729024
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "one_to_eight_ms": 607.5032,
+        "tab_layout_ms": [
+          81.842,
+          199.611,
+          309.9235,
+          374.8464,
+          447.3829,
+          519.4745,
+          607.5032
+        ],
+        "tab_step_ms": [
+          81.842,
+          117.769,
+          110.3125,
+          64.9229,
+          72.5365,
+          72.0916,
+          88.0287
+        ],
+        "tab_trace": {
+          "get_ms": [
+            20.9629,
+            111.3196,
+            218.7476,
+            331.9126,
+            399.4417,
+            474.1301,
+            553.6867
+          ],
+          "before_get_ms": [
+            20.9629,
+            29.4776,
+            19.1366,
+            21.9891,
+            24.5953,
+            26.7472,
+            34.2122
+          ],
+          "after_get_ms": [
+            60.8791,
+            88.2914,
+            91.1759,
+            42.9338,
+            47.9412,
+            45.3444,
+            53.8165
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 6.299999997019768,
+            "load_start": 30.899999998509884,
+            "dom_start": 32,
+            "layout": 64.39999999850988
+          },
+          {
+            "response_end": 9.700000002980232,
+            "load_start": 57.70000000298023,
+            "dom_start": 58.70000000298023,
+            "layout": 94.20000000298023
+          },
+          {
+            "response_end": 9.300000004470348,
+            "load_start": 66,
+            "dom_start": 67.10000000149012,
+            "layout": 97.30000000447035
+          },
+          {
+            "response_end": 6.200000002980232,
+            "load_start": 14,
+            "dom_start": 15.700000002980232,
+            "layout": 47.20000000298023
+          },
+          {
+            "response_end": 6.100000001490116,
+            "load_start": 17.399999998509884,
+            "dom_start": 18.399999998509884,
+            "layout": 51.899999998509884
+          },
+          {
+            "response_end": 5.699999995529652,
+            "load_start": 14.199999995529652,
+            "dom_start": 15.199999995529652,
+            "layout": 48.599999994039536
+          },
+          {
+            "response_end": 14.799999997019768,
+            "load_start": 22.399999998509884,
+            "dom_start": 24.299999997019768,
+            "layout": 66.20000000298023
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 4,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 108.75,
+        "eight_mib": 348.83,
+        "one_to_eight_ms": 1232.8367,
+        "controller_ms": 40.67419999999993
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.2,
+            1500.3
+          ],
+          "private_bytes": [
+            240009216,
+            239697920,
+            239714304
+          ],
+          "working_set_bytes": [
+            437260288,
+            437141504,
+            437358592
+          ],
+          "private_working_set_bytes": [
+            115335168,
+            114012160,
+            114028544
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.4,
+            1000.7,
+            1500.3
+          ],
+          "private_bytes": [
+            611942400,
+            613203968,
+            612229120
+          ],
+          "working_set_bytes": [
+            1028038656,
+            1030463488,
+            1029677056
+          ],
+          "private_working_set_bytes": [
+            365228032,
+            366522368,
+            365776896
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.4
+          ],
+          "private_bytes": [
+            315072512,
+            314916864,
+            314916864
+          ],
+          "working_set_bytes": [
+            470110208,
+            469942272,
+            469942272
+          ],
+          "private_working_set_bytes": [
+            133521408,
+            133341184,
+            133341184
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 1232.8367,
+        "tab_layout_ms": [
+          231.1385,
+          395.2792,
+          598.7747,
+          752.2874,
+          932.4309,
+          1086.87,
+          1232.8367
+        ],
+        "tab_step_ms": [
+          231.1385,
+          164.1407,
+          203.4955,
+          153.5127,
+          180.1435,
+          154.4391,
+          145.9667
+        ],
+        "tab_trace": {
+          "get_ms": [
+            52.3771,
+            290.0645,
+            545.6743,
+            656.6651,
+            818.0247,
+            990.7231,
+            1142.7428
+          ],
+          "before_get_ms": [
+            52.3771,
+            58.926,
+            150.3951,
+            57.8904,
+            65.7373,
+            58.2922,
+            55.8728
+          ],
+          "after_get_ms": [
+            178.7614,
+            105.2147,
+            53.1004,
+            95.6223,
+            114.4062,
+            96.1469,
+            90.0939
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 7.199999995529652,
+            "load_start": 137.29999999701977,
+            "dom_start": 138.29999999701977,
+            "layout": 183
+          },
+          {
+            "response_end": 4.699999995529652,
+            "load_start": 57,
+            "dom_start": 58.899999998509884,
+            "layout": 106.39999999850988
+          },
+          {
+            "response_end": 31.799999997019768,
+            "load_start": 41.100000001490116,
+            "dom_start": 42.70000000298023,
+            "layout": 82.5
+          },
+          {
+            "response_end": 6.100000001490116,
+            "load_start": 54.70000000298023,
+            "dom_start": 56.600000001490116,
+            "layout": 98.60000000149012
+          },
+          {
+            "response_end": 5.300000004470348,
+            "load_start": 67.89999999850988,
+            "dom_start": 70.30000000447035,
+            "layout": 116.10000000149012
+          },
+          {
+            "response_end": 4.899999998509884,
+            "load_start": 52.399999998509884,
+            "dom_start": 53.399999998509884,
+            "layout": 97.89999999850988
+          },
+          {
+            "response_end": 7,
+            "load_start": 51.5,
+            "dom_start": 52.400000005960464,
+            "layout": 93.60000000149012
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2133.187,
+            "controller": 2173.6890999999996,
+            "navigate": 2174.1307,
+            "complete": 2315.7421999999997
+          },
+          {
+            "request": 2373.2778,
+            "controller": 2414.253,
+            "navigate": 2414.9454,
+            "complete": 2475.4049999999997
+          },
+          {
+            "request": 2536.9089000000004,
+            "controller": 2610.5653,
+            "navigate": 2615.3714,
+            "complete": 2690.0441
+          },
+          {
+            "request": 2741.3869,
+            "controller": 2778.7257,
+            "navigate": 2779.6537,
+            "complete": 2840.2858
+          },
+          {
+            "request": 2892.5964999999997,
+            "controller": 2936.8082,
+            "navigate": 2937.2501,
+            "complete": 3016.8543
+          },
+          {
+            "request": 3073.4128,
+            "controller": 3114.087,
+            "navigate": 3115.604,
+            "complete": 3172.9148999999998
+          },
+          {
+            "request": 3228.8008,
+            "controller": 3264.7871,
+            "navigate": 3265.4579,
+            "complete": 3322.6803
+          }
+        ]
+      }
+    },
+    {
+      "round": 5,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 162.49,
+        "eight_mib": 419.76,
+        "one_to_eight_ms": 590.4148
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.7
+          ],
+          "private_bytes": [
+            334323712,
+            334483456,
+            341188608
+          ],
+          "working_set_bytes": [
+            601358336,
+            601948160,
+            611414016
+          ],
+          "private_working_set_bytes": [
+            170242048,
+            170385408,
+            177307648
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.8,
+            1500.1
+          ],
+          "private_bytes": [
+            660520960,
+            680837120,
+            683307008
+          ],
+          "working_set_bytes": [
+            1189793792,
+            1215139840,
+            1217798144
+          ],
+          "private_working_set_bytes": [
+            418832384,
+            440152064,
+            442707968
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.3
+          ],
+          "private_bytes": [
+            683261952,
+            681439232,
+            681181184
+          ],
+          "working_set_bytes": [
+            1226391552,
+            1228722176,
+            1228693504
+          ],
+          "private_working_set_bytes": [
+            443334656,
+            442519552,
+            442228736
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "one_to_eight_ms": 590.4148,
+        "tab_layout_ms": [
+          92.5454,
+          218.9462,
+          289.9886,
+          360.973,
+          441.4694,
+          514.9475,
+          590.4148
+        ],
+        "tab_step_ms": [
+          92.5454,
+          126.4008,
+          71.0424,
+          70.9844,
+          80.4964,
+          73.4781,
+          75.4673
+        ],
+        "tab_trace": {
+          "get_ms": [
+            21.6525,
+            112.769,
+            240.3013,
+            317.6352,
+            388.4763,
+            466.4212,
+            537.8721
+          ],
+          "before_get_ms": [
+            21.6525,
+            20.2236,
+            21.3551,
+            27.6466,
+            27.5033,
+            24.9518,
+            22.9246
+          ],
+          "after_get_ms": [
+            70.8929,
+            106.1772,
+            49.6873,
+            43.3378,
+            52.9931,
+            48.5263,
+            52.5427
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 6.799999997019768,
+            "load_start": 31.399999998509884,
+            "dom_start": 32.600000001490116,
+            "layout": 75.39999999850988
+          },
+          {
+            "response_end": 5.700000002980232,
+            "load_start": 77.90000000596046,
+            "dom_start": 79.10000000149012,
+            "layout": 109.5
+          },
+          {
+            "response_end": 6.600000001490116,
+            "load_start": 18,
+            "dom_start": 19.299999997019768,
+            "layout": 53.69999999552965
+          },
+          {
+            "response_end": 5.799999997019768,
+            "load_start": 13.399999998509884,
+            "dom_start": 15.299999997019768,
+            "layout": 47
+          },
+          {
+            "response_end": 7,
+            "load_start": 18.299999997019768,
+            "dom_start": 20.100000001490116,
+            "layout": 56.899999998509884
+          },
+          {
+            "response_end": 6.399999998509884,
+            "load_start": 14.5,
+            "dom_start": 16,
+            "layout": 52.599999994039536
+          },
+          {
+            "response_end": 6.200000002980232,
+            "load_start": 14.399999998509884,
+            "dom_start": 16.100000001490116,
+            "layout": 56.20000000298023
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 5,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 105.44,
+        "eight_mib": 341.46,
+        "one_to_eight_ms": 926.3257,
+        "controller_ms": 34.3742000000002
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.5,
+            1500.2
+          ],
+          "private_bytes": [
+            235630592,
+            234565632,
+            234569728
+          ],
+          "working_set_bytes": [
+            433975296,
+            433446912,
+            433504256
+          ],
+          "private_working_set_bytes": [
+            112246784,
+            110559232,
+            110563328
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.3,
+            1000.1,
+            1500.4
+          ],
+          "private_bytes": [
+            585916416,
+            587223040,
+            587329536
+          ],
+          "working_set_bytes": [
+            1015640064,
+            1018277888,
+            1018376192
+          ],
+          "private_working_set_bytes": [
+            356716544,
+            358051840,
+            358170624
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.3,
+            1500.5
+          ],
+          "private_bytes": [
+            294457344,
+            293781504,
+            291880960
+          ],
+          "working_set_bytes": [
+            466845696,
+            466276352,
+            465481728
+          ],
+          "private_working_set_bytes": [
+            130600960,
+            130011136,
+            129196032
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 926.3257,
+        "tab_layout_ms": [
+          140.5188,
+          272.3464,
+          399.9584,
+          537.0535,
+          669.4549,
+          798.7627,
+          926.3257
+        ],
+        "tab_step_ms": [
+          140.5188,
+          131.8276,
+          127.612,
+          137.0951,
+          132.4014,
+          129.3078,
+          127.563
+        ],
+        "tab_trace": {
+          "get_ms": [
+            42.3275,
+            189.295,
+            319.5099,
+            450.1765,
+            586.8286,
+            715.2449,
+            843.159
+          ],
+          "before_get_ms": [
+            42.3275,
+            48.7762,
+            47.1635,
+            50.2181,
+            49.7751,
+            45.79,
+            44.3963
+          ],
+          "after_get_ms": [
+            98.1913,
+            83.0514,
+            80.4485,
+            86.877,
+            82.6263,
+            83.5178,
+            83.1667
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.0999999940395355,
+            "load_start": 57.79999999701977,
+            "dom_start": 58.69999999552965,
+            "layout": 99.69999999552965
+          },
+          {
+            "response_end": 5.299999997019768,
+            "load_start": 45.899999998509884,
+            "dom_start": 47.5,
+            "layout": 86
+          },
+          {
+            "response_end": 4.100000001490116,
+            "load_start": 46.80000000447035,
+            "dom_start": 48.399999998509884,
+            "layout": 82.30000000447035
+          },
+          {
+            "response_end": 4.5999999940395355,
+            "load_start": 47.099999994039536,
+            "dom_start": 49.19999999552965,
+            "layout": 88.89999999850988
+          },
+          {
+            "response_end": 4,
+            "load_start": 44.099999994039536,
+            "dom_start": 45.69999999552965,
+            "layout": 84.29999999701977
+          },
+          {
+            "response_end": 3.9000000059604645,
+            "load_start": 45.100000001490116,
+            "dom_start": 46.400000005960464,
+            "layout": 85.20000000298023
+          },
+          {
+            "response_end": 4,
+            "load_start": 48.79999999701977,
+            "dom_start": 50.19999999552965,
+            "layout": 85
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 1986.8150999999998,
+            "controller": 2021.1893,
+            "navigate": 2021.5796,
+            "complete": 2083.774
+          },
+          {
+            "request": 2127.3586999999998,
+            "controller": 2165.1669,
+            "navigate": 2165.6753000000003,
+            "complete": 2219.1584
+          },
+          {
+            "request": 2264.8239000000003,
+            "controller": 2297.9955,
+            "navigate": 2298.4232,
+            "complete": 2348.5328999999997
+          },
+          {
+            "request": 2392.6047000000003,
+            "controller": 2427.593,
+            "navigate": 2428.4040999999997,
+            "complete": 2479.3682000000003
+          },
+          {
+            "request": 2530.6327,
+            "controller": 2565.2602,
+            "navigate": 2565.6932,
+            "complete": 2613.0895
+          },
+          {
+            "request": 2661.8331,
+            "controller": 2693.5346,
+            "navigate": 2693.987,
+            "complete": 2742.588
+          },
+          {
+            "request": 2789.7937,
+            "controller": 2820.8319,
+            "navigate": 2821.6947,
+            "complete": 2874.2017
+          }
+        ]
+      }
+    },
+    {
+      "round": 5,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 117.12,
+        "eight_mib": 359.54,
+        "one_to_eight_ms": 707.6208,
+        "controller_ms": 0.8036999999999352
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.1,
+            1000.5,
+            1500.2
+          ],
+          "private_bytes": [
+            263725056,
+            263331840,
+            263335936
+          ],
+          "working_set_bytes": [
+            483557376,
+            483422208,
+            483450880
+          ],
+          "private_working_set_bytes": [
+            124112896,
+            122802176,
+            122806272
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.2,
+            1500.2
+          ],
+          "private_bytes": [
+            617365504,
+            620826624,
+            620912640
+          ],
+          "working_set_bytes": [
+            1075961856,
+            1078714368,
+            1078800384
+          ],
+          "private_working_set_bytes": [
+            375595008,
+            377008128,
+            377094144
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.5,
+            1500.3
+          ],
+          "private_bytes": [
+            325312512,
+            324718592,
+            323395584
+          ],
+          "working_set_bytes": [
+            517632000,
+            517160960,
+            516427776
+          ],
+          "private_working_set_bytes": [
+            143572992,
+            143081472,
+            142385152
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 707.6208,
+        "tab_layout_ms": [
+          84.8833,
+          175.4281,
+          281.2988,
+          388.3944,
+          488.3545,
+          599.4658,
+          707.6208
+        ],
+        "tab_step_ms": [
+          84.8833,
+          90.5448,
+          105.8707,
+          107.0956,
+          99.9601,
+          111.1113,
+          108.155
+        ],
+        "tab_trace": {
+          "get_ms": [
+            12.4808,
+            104.3155,
+            203.0551,
+            309.6582,
+            414.1163,
+            523.6354,
+            632.1411
+          ],
+          "before_get_ms": [
+            12.4808,
+            19.4322,
+            27.627,
+            28.3594,
+            25.7219,
+            35.2809,
+            32.6753
+          ],
+          "after_get_ms": [
+            72.4025,
+            71.1126,
+            78.2437,
+            78.7362,
+            74.2382,
+            75.8304,
+            75.4797
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.100000001490116,
+            "load_start": 30.399999998509884,
+            "dom_start": 31.30000000447035,
+            "layout": 73
+          },
+          {
+            "response_end": 4.600000001490116,
+            "load_start": 30.5,
+            "dom_start": 31.5,
+            "layout": 70.90000000596046
+          },
+          {
+            "response_end": 4.200000002980232,
+            "load_start": 35,
+            "dom_start": 35.70000000298023,
+            "layout": 80
+          },
+          {
+            "response_end": 6.100000001490116,
+            "load_start": 31.799999997019768,
+            "dom_start": 32.5,
+            "layout": 82
+          },
+          {
+            "response_end": 4.600000001490116,
+            "load_start": 33.100000001490116,
+            "dom_start": 34,
+            "layout": 75.70000000298023
+          },
+          {
+            "response_end": 7.5,
+            "load_start": 37,
+            "dom_start": 37.79999999701977,
+            "layout": 80.69999999552965
+          },
+          {
+            "response_end": 5,
+            "load_start": 35,
+            "dom_start": 35.79999999701977,
+            "layout": 77.69999999552965
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2111.0395999999996,
+            "controller": 2111.3285,
+            "navigate": 2116.1959,
+            "complete": 2154.6865
+          },
+          {
+            "request": 2200.0717999999997,
+            "controller": 2201.7283,
+            "navigate": 2206.8968999999997,
+            "complete": 2244.9589
+          },
+          {
+            "request": 2297.6874000000003,
+            "controller": 2298.4911,
+            "navigate": 2301.6679,
+            "complete": 2353.9995999999996
+          },
+          {
+            "request": 2401.2513000000004,
+            "controller": 2402.459,
+            "navigate": 2409.1011,
+            "complete": 2463.8759
+          },
+          {
+            "request": 2508.4167,
+            "controller": 2508.9388000000004,
+            "navigate": 2513.8619000000003,
+            "complete": 2562.3792
+          },
+          {
+            "request": 2610.9569,
+            "controller": 2612.9426000000003,
+            "navigate": 2622.0018,
+            "complete": 2678.9865
+          },
+          {
+            "request": 2724.356,
+            "controller": 2724.7958,
+            "navigate": 2732.3828,
+            "complete": 2785.8450000000003
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 6,
+      "browser": "chrome",
+      "metrics": {
+        "one_mib": 160.95,
+        "eight_mib": 418.02,
+        "one_to_eight_ms": 703.3591
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.6,
+            1000.3,
+            1500.3
+          ],
+          "private_bytes": [
+            327684096,
+            330813440,
+            335233024
+          ],
+          "working_set_bytes": [
+            597774336,
+            601849856,
+            607092736
+          ],
+          "private_working_set_bytes": [
+            167051264,
+            168763392,
+            173506560
+          ],
+          "processes": [
+            11,
+            11,
+            11
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.4,
+            1500.2
+          ],
+          "private_bytes": [
+            653647872,
+            674181120,
+            675561472
+          ],
+          "working_set_bytes": [
+            1187196928,
+            1211170816,
+            1212690432
+          ],
+          "private_working_set_bytes": [
+            418267136,
+            438329344,
+            439820288
+          ],
+          "processes": [
+            18,
+            18,
+            18
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.2,
+            1000.6,
+            1500.5
+          ],
+          "private_bytes": [
+            677765120,
+            691109888,
+            673210368
+          ],
+          "working_set_bytes": [
+            1222324224,
+            1269968896,
+            1221742592
+          ],
+          "private_working_set_bytes": [
+            440606720,
+            446083072,
+            437440512
+          ],
+          "processes": [
+            18,
+            20,
+            18
+          ]
+        },
+        "one_to_eight_ms": 703.3591,
+        "tab_layout_ms": [
+          99.6287,
+          231.4051,
+          356.6561,
+          438.9243,
+          542.7593,
+          628.0345,
+          703.3591
+        ],
+        "tab_step_ms": [
+          99.6287,
+          131.7764,
+          125.251,
+          82.2682,
+          103.835,
+          85.2752,
+          75.3246
+        ],
+        "tab_trace": {
+          "get_ms": [
+            21.9249,
+            117.7658,
+            255.0233,
+            382.8346,
+            488.7427,
+            571.7011,
+            653.2884
+          ],
+          "before_get_ms": [
+            21.9249,
+            18.1371,
+            23.6182,
+            26.1785,
+            49.8184,
+            28.9418,
+            25.2539
+          ],
+          "after_get_ms": [
+            77.7038,
+            113.6393,
+            101.6328,
+            56.0897,
+            54.0166,
+            56.3334,
+            50.0707
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 6.399999998509884,
+            "load_start": 38.20000000298023,
+            "dom_start": 39.399999998509884,
+            "layout": 81.39999999850988
+          },
+          {
+            "response_end": 7.100000001490116,
+            "load_start": 81.80000000447035,
+            "dom_start": 82.80000000447035,
+            "layout": 118.40000000596046
+          },
+          {
+            "response_end": 6.5,
+            "load_start": 66.79999999701977,
+            "dom_start": 68.19999999552965,
+            "layout": 106
+          },
+          {
+            "response_end": 8.399999998509884,
+            "load_start": 20.799999997019768,
+            "dom_start": 21.899999998509884,
+            "layout": 61.5
+          },
+          {
+            "response_end": 12.700000002980232,
+            "load_start": 22,
+            "dom_start": 23.100000001490116,
+            "layout": 63.5
+          },
+          {
+            "response_end": 6.799999997019768,
+            "load_start": 15.5,
+            "dom_start": 17.200000002980232,
+            "layout": 60.600000001490116
+          },
+          {
+            "response_end": 6.899999998509884,
+            "load_start": 15.799999997019768,
+            "dom_start": 16.899999998509884,
+            "layout": 54.399999998509884
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ]
+        },
+        "shutdown": "browser"
+      }
+    },
+    {
+      "round": 6,
+      "browser": "prepared",
+      "metrics": {
+        "one_mib": 116.8,
+        "eight_mib": 364.55,
+        "one_to_eight_ms": 712.5928,
+        "controller_ms": 0.37199999999984357
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.5,
+            1000.4,
+            1500.1
+          ],
+          "private_bytes": [
+            289239040,
+            288108544,
+            288120832
+          ],
+          "working_set_bytes": [
+            484491264,
+            484634624,
+            484851712
+          ],
+          "private_working_set_bytes": [
+            123461632,
+            122462208,
+            122474496
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.2,
+            1500.4
+          ],
+          "private_bytes": [
+            647356416,
+            650072064,
+            650174464
+          ],
+          "working_set_bytes": [
+            1081556992,
+            1084538880,
+            1084641280
+          ],
+          "private_working_set_bytes": [
+            380583936,
+            382263296,
+            382365696
+          ],
+          "processes": [
+            16,
+            16,
+            16
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.0,
+            1000.1,
+            1500.1
+          ],
+          "private_bytes": [
+            349642752,
+            349003776,
+            347136000
+          ],
+          "working_set_bytes": [
+            519667712,
+            519200768,
+            518238208
+          ],
+          "private_working_set_bytes": [
+            143577088,
+            143089664,
+            142135296
+          ],
+          "processes": [
+            9,
+            9,
+            9
+          ]
+        },
+        "one_to_eight_ms": 712.5928,
+        "tab_layout_ms": [
+          91.0362,
+          180.0106,
+          303.7587,
+          399.8704,
+          513.7445,
+          609.8616,
+          712.5928
+        ],
+        "tab_step_ms": [
+          91.0362,
+          88.9744,
+          123.7481,
+          96.1117,
+          113.8741,
+          96.1171,
+          102.7312
+        ],
+        "tab_trace": {
+          "get_ms": [
+            16.0038,
+            104.1621,
+            208.7094,
+            329.2467,
+            435.4674,
+            537.1181,
+            638.5747
+          ],
+          "before_get_ms": [
+            16.0038,
+            13.1259,
+            28.6988,
+            25.488,
+            35.597,
+            23.3736,
+            28.7131
+          ],
+          "after_get_ms": [
+            75.0324,
+            75.8485,
+            95.0493,
+            70.6237,
+            78.2771,
+            72.7435,
+            74.0181
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.799999997019768,
+            "load_start": 35,
+            "dom_start": 35.79999999701977,
+            "layout": 76.89999999850988
+          },
+          {
+            "response_end": 6.5999999940395355,
+            "load_start": 33.399999998509884,
+            "dom_start": 34.19999999552965,
+            "layout": 79.09999999403954
+          },
+          {
+            "response_end": 5.100000001490116,
+            "load_start": 50.600000001490116,
+            "dom_start": 52.5,
+            "layout": 96.80000000447035
+          },
+          {
+            "response_end": 4.800000004470348,
+            "load_start": 30.700000002980232,
+            "dom_start": 31.5,
+            "layout": 72.5
+          },
+          {
+            "response_end": 5.5999999940395355,
+            "load_start": 34.29999999701977,
+            "dom_start": 35.29999999701977,
+            "layout": 80
+          },
+          {
+            "response_end": 6.700000002980232,
+            "load_start": 30.899999998509884,
+            "dom_start": 31.700000002980232,
+            "layout": 74.5
+          },
+          {
+            "response_end": 6.799999997019768,
+            "load_start": 32.70000000298023,
+            "dom_start": 33.399999998509884,
+            "layout": 77
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2163.4602,
+            "controller": 2163.785,
+            "navigate": 2169.6121000000003,
+            "complete": 2216.7513
+          },
+          {
+            "request": 2254.3402,
+            "controller": 2254.7122,
+            "navigate": 2256.4512,
+            "complete": 2298.2539
+          },
+          {
+            "request": 2351.496,
+            "controller": 2354.0627999999997,
+            "navigate": 2355.5688,
+            "complete": 2417.502
+          },
+          {
+            "request": 2474.4604,
+            "controller": 2475.5787,
+            "navigate": 2481.9766,
+            "complete": 2527.5821
+          },
+          {
+            "request": 2573.8521,
+            "controller": 2574.1763,
+            "navigate": 2586.0409,
+            "complete": 2636.7165
+          },
+          {
+            "request": 2685.1166,
+            "controller": 2685.3747000000003,
+            "navigate": 2690.752,
+            "complete": 2736.6576
+          },
+          {
+            "request": 2783.9385,
+            "controller": 2787.0718,
+            "navigate": 2791.6251,
+            "complete": 2838.2531000000004
+          }
+        ],
+        "next_view": {
+          "enabled": true,
+          "miss": 0,
+          "pending": 0,
+          "ready": 7
+        }
+      }
+    },
+    {
+      "round": 6,
+      "browser": "default",
+      "metrics": {
+        "one_mib": 108.35,
+        "eight_mib": 347.64,
+        "one_to_eight_ms": 1000.1893,
+        "controller_ms": 38.26159999999982
+      },
+      "data": {
+        "one": {
+          "elapsed_ms": [
+            500.3,
+            1000.1,
+            1500.9
+          ],
+          "private_bytes": [
+            239828992,
+            238993408,
+            238993408
+          ],
+          "working_set_bytes": [
+            435830784,
+            436207616,
+            436240384
+          ],
+          "private_working_set_bytes": [
+            114405376,
+            113614848,
+            113614848
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "eight": {
+          "elapsed_ms": [
+            500.1,
+            1000.5,
+            1500.4
+          ],
+          "private_bytes": [
+            593903616,
+            595152896,
+            595234816
+          ],
+          "working_set_bytes": [
+            1022128128,
+            1024647168,
+            1024671744
+          ],
+          "private_working_set_bytes": [
+            363257856,
+            364523520,
+            364609536
+          ],
+          "processes": [
+            15,
+            15,
+            15
+          ]
+        },
+        "after": {
+          "elapsed_ms": [
+            500.4,
+            1000.2,
+            1500.5
+          ],
+          "private_bytes": [
+            297238528,
+            296620032,
+            294838272
+          ],
+          "working_set_bytes": [
+            469204992,
+            468733952,
+            467795968
+          ],
+          "private_working_set_bytes": [
+            132894720,
+            132403200,
+            131448832
+          ],
+          "processes": [
+            8,
+            8,
+            8
+          ]
+        },
+        "one_to_eight_ms": 1000.1893,
+        "tab_layout_ms": [
+          144.3961,
+          289.6076,
+          432.7775,
+          572.4518,
+          715.4148,
+          857.0507,
+          1000.1893
+        ],
+        "tab_step_ms": [
+          144.3961,
+          145.2115,
+          143.1699,
+          139.6743,
+          142.963,
+          141.6359,
+          143.1386
+        ],
+        "tab_trace": {
+          "get_ms": [
+            52.6089,
+            208.7497,
+            347.4342,
+            485.2701,
+            626.1755,
+            764.8953,
+            911.7311
+          ],
+          "before_get_ms": [
+            52.6089,
+            64.3536,
+            57.8266,
+            52.4926,
+            53.7237,
+            49.4805,
+            54.6804
+          ],
+          "after_get_ms": [
+            91.7872,
+            80.8579,
+            85.3433,
+            87.1817,
+            89.2393,
+            92.1554,
+            88.4582
+          ],
+          "visibility": [
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible",
+            "visible"
+          ]
+        },
+        "page_phases_ms": [
+          {
+            "response_end": 4.399999998509884,
+            "load_start": 48.100000001490116,
+            "dom_start": 49.100000001490116,
+            "layout": 93.10000000149012
+          },
+          {
+            "response_end": 4.600000001490116,
+            "load_start": 38,
+            "dom_start": 39.79999999701977,
+            "layout": 82.5
+          },
+          {
+            "response_end": 5.100000001490116,
+            "load_start": 49.20000000298023,
+            "dom_start": 50.80000000447035,
+            "layout": 87.60000000149012
+          },
+          {
+            "response_end": 4.299999997019768,
+            "load_start": 50.5,
+            "dom_start": 51.399999998509884,
+            "layout": 88.5
+          },
+          {
+            "response_end": 4.100000001490116,
+            "load_start": 52.70000000298023,
+            "dom_start": 54.399999998509884,
+            "layout": 91
+          },
+          {
+            "response_end": 4.199999995529652,
+            "load_start": 51.19999999552965,
+            "dom_start": 52.899999998509884,
+            "layout": 93.79999999701977
+          },
+          {
+            "response_end": 4.200000002980232,
+            "load_start": 49,
+            "dom_start": 50.80000000447035,
+            "layout": 90.10000000149012
+          }
+        ],
+        "loads": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          0
+        ],
+        "visible": {
+          "one": [
+            "visible"
+          ],
+          "eight": [
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "hidden",
+            "visible"
+          ],
+          "finish": [
+            "visible"
+          ]
+        },
+        "shutdown": "browser",
+        "native_tab_phases_ms": [
+          {
+            "request": 2098.2639,
+            "controller": 2142.4236,
+            "navigate": 2142.9755,
+            "complete": 2198.5051000000003
+          },
+          {
+            "request": 2242.7729,
+            "controller": 2293.9409,
+            "navigate": 2294.8944,
+            "complete": 2340.0583
+          },
+          {
+            "request": 2393.8555,
+            "controller": 2434.6638000000003,
+            "navigate": 2435.3045,
+            "complete": 2489.2954999999997
+          },
+          {
+            "request": 2536.7252000000003,
+            "controller": 2574.6316,
+            "navigate": 2575.3076,
+            "complete": 2633.1823
+          },
+          {
+            "request": 2678.7174,
+            "controller": 2715.3793,
+            "navigate": 2716.2286,
+            "complete": 2773.1395
+          },
+          {
+            "request": 2817.7169,
+            "controller": 2854.087,
+            "navigate": 2854.8961999999997,
+            "complete": 2910.5858
+          },
+          {
+            "request": 2961.7594,
+            "controller": 3000.0209999999997,
+            "navigate": 3001.6082,
+            "complete": 3054.2980000000002
+          }
+        ]
+      }
+    }
+  ],
+  "medians": {
+    "default": {
+      "one_to_eight_ms": 952.59,
+      "one_mib": 107.39,
+      "eight_mib": 346.42
+    },
+    "prepared": {
+      "one_to_eight_ms": 695.71,
+      "one_mib": 116.96,
+      "eight_mib": 362.47
+    },
+    "chrome": {
+      "one_to_eight_ms": 637.61,
+      "one_mib": 160.79,
+      "eight_mib": 417.7
+    }
+  }
+}

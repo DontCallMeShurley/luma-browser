@@ -5,7 +5,7 @@
   const report = stage => send("benchmarkMemory", { stage });
   const switches = [];
   let start, target;
-  let typed;
+  let typed, opened, wake;
   function fail(error) {
     stage = "failed";
     send("finishCheck", { ok: false, error: String(error) });
@@ -67,29 +67,74 @@
     try {
       if (data.kind === "benchmarkShell") {
         origin = data.url;
-        if (data.typing === true) typed = { times: [], delays: [], ids: [], paste: data.paste === true };
+        wake = data.wake === true;
+        if (data.typing === true) {
+          typed = { times: [], delays: [], ids: [], paste: data.paste === true };
+          if (data.homePaste === true && typed.paste) Object.assign(typed, {lead: [], opening: []});
+        }
+      } else if (data.kind === "benchmarkNoSpare") {
+        if (stage !== "expire" || !typed?.opening || data.id !== state.active ||
+            state.tabs.length !== next || current().busy || current().title !== "Next " + next)
+          throw Error("Unexpected tab before Home paste");
+        stage = "new tab";
+        opened = performance.now();
+        send("new");
+        return;
       } else if (stage === "new tab" && data.kind === "action" && data.cmd === "address") {
-        return typePage();
+        if (!typed.lead) return typePage();
+        const focused = performance.now(), id = state.active;
+        stage = "before paste";
+        // Same pause for both variants. No clipboard or advance page request.
+        setTimeout(() => {
+          try {
+            if (stage !== "before paste" || id !== state.active) throw Error("Lost new tab before paste");
+            typed.lead.push(performance.now() - focused);
+            typePage();
+          } catch (error) {
+            fail(error);
+          }
+        }, 120);
+        return;
       } else if (!["state", "tabUpdated", "tabActivated", "tabInserted", "tabRemoved"].includes(data.kind)) return;
       if (!origin || current().busy || state.home) return;
       const tabs = state.tabs, title = current().title;
       // The title and the end of loading can arrive in either order.
       if (stage === "loading") {
         if (title !== (next === 7 ? "Measure eight" : "Next " + (next + 1))) return;
-        const elapsed = performance.now() - start;
+        const now = performance.now(), elapsed = now - start;
         if (!Number.isFinite(elapsed) || elapsed <= 0 || tabs.length !== next + 1 ||
             state.active !== typed.ids[next - 1] || tabs[next].id !== state.active ||
             current().url !== origin + "page/" + next || current().sleeping)
           throw Error("Incorrect typed navigation");
         typed.times.push(elapsed);
+        if (typed.opening) typed.opening.push(now - opened);
         next++;
         stage = "more";
       }
       if (stage === "one" && title === "Measure one") {
-        stage = "more";
+        stage = wake ? "queue" : "more";
         report("one");
-      } else if (stage === "more" && next < 8 && tabs.length === next && title === "Next " + next) {
-        if (typed) {
+        if (wake) {
+          for (let i = 1; i < 8; ++i)
+            send("openBackground", {id:state.active, url:origin + "page/" + i});
+        }
+      } else if (stage === "queue" && tabs.length === 8) {
+        if (state.active !== tabs[0].id || tabs.slice(1).some((t, i) =>
+            t.busy || !t.sleeping || t.url !== origin + "page/" + (i + 1)))
+          throw Error("Incorrect deferred queue");
+        stage = "more";
+        report("queued");
+      } else if (stage === "more" && next < 8 && tabs.length === (wake ? 8 : next) && title === "Next " + next) {
+        if (wake) {
+          if (state.active !== tabs[next - 1].id || tabs.some((t,i) => t.busy || t.sleeping !== (i >= next)))
+            throw Error("Incorrect sleeping tabs before selection");
+          send("select", {id:tabs[next++].id});
+          return;
+        }
+        if (typed?.opening) {
+          stage = "expire";
+          send("benchmarkExpireSpare", {id:state.active});
+        } else if (typed) {
           stage = "new tab";
           send("new");
         } else send("open", { url: origin + "page/" + next++ });

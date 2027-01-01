@@ -26,4 +26,6 @@ After unloading 7 of 8 tabs, Luma’s private RAM fell by **66.6%** (336.08 → 
 
 Medians on one Windows VM with local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
 
+**Windows 11 preview** · In a [six-round local test](bench/prepared-tabs-windows.json), turning on *Keep a new tab ready* cut the time to open seven more pages from 953 to 696 ms. Chrome 159 took 638 ms. Eight tabs used 346 MiB with preparation off, 362 MiB with it on and 418 MiB in Chrome. [Run the test](bench/prepared_tabs.py)
+
 ![Luma on Windows with a dark tab strip and search bar](Luma.png)

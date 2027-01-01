@@ -372,12 +372,32 @@ impl<T> BlankRequest<T> {
         Rc::new(Self(Cell::new(BlankState::Waiting)))
     }
 
-    fn finished(&self) -> bool {
+    fn state_matches(&self, matches: fn(&BlankState<T>) -> bool) -> bool {
         // Inspect the state without cloning a ready COM controller.
         let state = self.0.replace(BlankState::Finished);
-        let done = matches!(state, BlankState::Finished);
+        let result = matches(&state);
         self.0.set(state);
-        done
+        result
+    }
+
+    fn finished(&self) -> bool {
+        self.state_matches(|s| matches!(s, BlankState::Finished))
+    }
+
+    fn ready(&self) -> bool {
+        self.state_matches(|s| matches!(s, BlankState::Ready(_)))
+    }
+
+    // A pending callback captures its original tab ID. Only a completed,
+    // unattached controller can be handed to a different tab.
+    fn take_ready(&self) -> Option<T> {
+        match self.0.replace(BlankState::Finished) {
+            BlankState::Ready(c) => Some(c),
+            other => {
+                self.0.set(other);
+                None
+            }
+        }
     }
 
     fn claim(self: Rc<Self>) -> Option<BlankClaim<T>> {
@@ -513,6 +533,17 @@ impl BlankController {
         } else {
             None
         }
+    }
+
+    pub(super) fn ready(&self) -> bool {
+        !self.expired() && self.idle.as_ref().is_some_and(|request| request.ready())
+    }
+
+    pub(super) fn take_ready(self, reserved: u64) -> Option<ICoreWebView2Controller> {
+        if self.id != reserved || self.expired() {
+            return None;
+        }
+        self.idle.as_ref()?.take_ready()
     }
 }
 
@@ -1179,6 +1210,29 @@ mod test {
         finish_blank(&Rc::downgrade(&draft), Some(3));
         assert_eq!(draft.cancel(), Some(3));
         assert!(draft.claim().is_none());
+    }
+
+    #[test]
+    fn a_wake_can_take_only_a_completed_unclaimed_controller() {
+        let slot = BlankRequest::new();
+        let callback = Rc::downgrade(&slot);
+        assert!(!slot.ready());
+        assert_eq!(slot.take_ready(), None);
+        assert_eq!(finish_blank(&callback, Some(1)), (vec![], vec![]));
+        assert!(slot.ready());
+        assert_eq!(slot.take_ready(), Some(1));
+        assert_eq!(slot.take_ready(), None);
+        assert!(slot.clone().claim().is_none());
+        assert_eq!(finish_blank(&callback, Some(2)), (vec![], vec![2]));
+
+        let slot = BlankRequest::new();
+        let callback = Rc::downgrade(&slot);
+        let Some(BlankClaim::Pending(tab)) = slot.claim() else {
+            panic!("Expected a pending submission");
+        };
+        assert_eq!(tab.take_ready(), None);
+        assert_eq!(finish_blank(&callback, Some(3)), (vec![Some(3)], vec![]));
+        assert_eq!(tab.take_ready(), None);
     }
 
     #[test]

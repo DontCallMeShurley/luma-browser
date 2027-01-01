@@ -197,6 +197,9 @@ button:disabled {
   stroke-dasharray: 3 2;
 }
 .tab {
+  /* The strip sets the dimensions. Loading icons and titles only need
+     to lay out inside their own tab. Keep the rounded corners unclipped. */
+  contain: size layout;
   width: 237px;
   min-width: 0;
   height: 35px;

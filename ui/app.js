@@ -503,7 +503,7 @@ function prepareSetting() {
     '<div id="nextViewSetting" data-setting="prepareNextView">' +
     optionSwitch("prepareNextView", tr("Keep a new tab ready"), db.prepare_next_view === true) +
     '<p class="note" id="nextViewNote">' +
-    esc(tr("After you open a page, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
+    esc(tr("When you open a page or a new tab, Luma keeps one blank view ready for up to 10 seconds. This uses extra memory. No page is prefetched.")) +
     '</p></div>';
 }
 document.addEventListener("change", (e) => {
@@ -773,9 +773,7 @@ function updateTab(tab, index) {
   }
   const old = node.summary;
   let refocus = false;
-  if (!old || old.title !== tab.title || old.pinned !== tab.pinned ||
-      old.sleeping !== tab.sleeping || old.busy !== tab.busy || old.mute !== tab.mute ||
-      old.icon !== tab.icon || old.url !== tab.url) {
+  if (!old || old.pinned !== tab.pinned || old.mute !== tab.mute) {
     refocus = node.groupToggle && document.activeElement === node.groupToggle;
     node.summary = { ...tab };
     node.marked = false;
@@ -785,6 +783,19 @@ function updateTab(tab, index) {
       `<button class="close" title="${esc(tr("Close tab (Ctrl+W)"))}" data-close="${tab.id}">${icon("cross")}</button>`;
     node.innerHTML = favicon(tab) + (tab.pinned ? "" : `<span dir="auto">${esc(tab.title)}</span>`) +
       (tab.mute ? icon("mute") : "") + close;
+  } else if (old.title !== tab.title || old.sleeping !== tab.sleeping ||
+             old.busy !== tab.busy || old.icon !== tab.icon || old.url !== tab.url) {
+    // A navigation can report the URL, title, load state and favicon separately.
+    // Keep the controls and their keyboard focus across all four updates.
+    node.summary = { ...tab };
+    if (old.title !== tab.title || old.sleeping !== tab.sleeping) {
+      labelTab(node, tab);
+      if (!tab.pinned && old.title !== tab.title) node.querySelector("span").textContent = tab.title;
+      if (old.sleeping !== tab.sleeping) node.classList.toggle("sleeping", tab.sleeping);
+    }
+    if (old.busy !== tab.busy || (!tab.busy && (old.icon !== tab.icon || !old.url !== !tab.url))) {
+      node.firstElementChild.outerHTML = favicon(tab);
+    }
   }
   if (node.groupToggle || groupedTabs.size) paintGroupToggle(node, tab);
   if (refocus && node.groupToggle) node.groupToggle.focus({preventScroll:true});
@@ -5162,9 +5173,11 @@ function receive(m) {
   if (m.kind === "folderGroup") return groupOpenedFolder(m, previousAppend);
   if (m.kind === "preparedHome") {
     const field = document.activeElement;
-    if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active &&
-        (field === addr || field === query) && blankTab())
-      preparation = {id:m.id, field, inherited:true};
+    if (isWindows && db.prepare_next_view === true && !preparation && m.id === state.active && blankTab()) {
+      // Focus may have moved while the host was reserving the blank view.
+      if (field === addr || field === query) preparation = {id:m.id, field, inherited:true};
+      else send("cancelPrepare", {id:m.id});
+    }
     return;
   }
   if (m.kind === "windowMode") {

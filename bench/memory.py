@@ -29,6 +29,8 @@ TYPING_FLAGS = {
     "warm": "--benchmark-typing-warm",
     "paste-cold": "--benchmark-paste",
     "paste-warm": "--benchmark-paste-warm",
+    "paste-home-cold": "--benchmark-home-paste",
+    "paste-home-warm": "--benchmark-home-paste-warm",
 }
 SAMPLING = "At each offset, the runner reads the browser and its enumerated descendants sequentially. "
 PSUTIL = "One psutil memory_info() call per process provides both private_bytes (private commit) and working_set_bytes (rss). "
@@ -210,7 +212,17 @@ class Sequence:
         path = folder / f"benchmark-memory-{stage}"
         if not path.is_file():
             return False
-        ids = json.loads(path.read_bytes())
+        # Windows can expose the destination of the native rename before
+        # the publishing handle closes. Retry only the read, never a sample.
+        for attempt in range(4):
+            try:
+                raw = path.read_bytes()
+                break
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.01)
+        ids = json.loads(raw)
         require(len(ids) == len(set(ids)) == (1 if stage == "one" else 8), "Native tab count")
         require(ids[:len(self.ids)] == self.ids, "Native tab identity or order changed")
         self.ids = ids
@@ -358,7 +370,7 @@ def sample_draft(seq, root, children):
                 working_set_bytes=resident, processes=len(tree))
 
 
-def measure(seq, root, folder, children, *, typing=None, reader=None):
+def measure(seq, root, folder, children, *, typing=None, reader=None, wake=False):
     deadline = time.monotonic() + 39
     profile = Path(folder) / f"LumaCheck-{root.pid}"
 
@@ -377,6 +389,9 @@ def measure(seq, root, folder, children, *, typing=None, reader=None):
             if seq.luma:
                 name = "released" if stage == "after" else stage
                 wait(name, lambda: seq.checkpoint(profile, name), "native checkpoint")
+                if wake and stage == "one":
+                    wait("one", lambda: seq.checkpoint(profile, "queued"), "seven sleeping tabs")
+                    result["queued_ids"] = seq.ids.copy()
             engine = "msedgewebview2.exe" if seq.luma else "chrome.exe"
             result[stage] = snapshots(root, engine, children, reader)
         seq.release[stage].set()
@@ -399,7 +414,9 @@ def measure(seq, root, folder, children, *, typing=None, reader=None):
     return result
 
 
-def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None):
+def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, idle=False, next_view=None, wake=False):
+    if type(wake) is not bool or (wake and next_view is None):
+        raise ValueError("Wake timing requires the paired Luma next-view workload")
     if next_view is not None and (type(next_view) is not bool or browser != "luma" or
                                   reduce_background or switch_test or idle or typing is not None):
         raise ValueError("Next-view comparison requires the ordinary Luma memory workload")
@@ -419,7 +436,9 @@ def luma_flags(browser, reduce_background, *, typing=None, switch_test=False, id
         flags.append("--benchmark-memory-low")
     if idle:
         flags.append("--benchmark-memory-idle")
-    if next_view:
+    if wake:
+        flags.append("--benchmark-wake-warm" if next_view else "--benchmark-wake")
+    elif next_view:
         flags.append("--benchmark-next-view")
     return flags
 
@@ -444,12 +463,15 @@ def typed_tab_times(profile, ids, mode):
     """Require seven timed submissions to the same tabs observed at the native checkpoints."""
     require(isinstance(mode, str) and mode in TYPING_FLAGS, "Unknown typing mode")
     paste = mode.startswith("paste-")
+    home = mode.startswith("paste-home-")
     warm = mode.endswith("warm")
     try:
         trace = json.loads((profile / "benchmark-typing.json").read_bytes())
     except (OSError, ValueError):
         raise RuntimeError("Missing or invalid typing trace") from None
     vectors = {"times", "delays", "ids", "prepared", "pending"}
+    if home:
+        vectors.update(("lead", "opening"))
     require(isinstance(trace, dict) and set(trace) == vectors | {"paste"} and
             all(isinstance(trace[k], list) and len(trace[k]) == 7 for k in vectors), "Typing trace shape")
     require(trace["paste"] is paste, "Unexpected typing mode")
@@ -461,15 +483,33 @@ def typed_tab_times(profile, ids, mode):
     require(all(type(ready) is bool and type(pending) is bool and not (ready and pending) and
                 (warm or not (ready or pending)) for ready, pending in zip(trace["prepared"], trace["pending"])),
             "Unexpected controller preparation")
-    return dict(typing_ms=trace["times"], draft_ms=trace["delays"],
-                typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
+    result = dict(typing_ms=trace["times"], draft_ms=trace["delays"],
+                  typed_ids=trace["ids"], prepared=trace["prepared"], pending=trace["pending"], paste=paste)
+    if home:
+        # All three intervals are inside the new-tab clock. Allow 1 µs for rounding.
+        require(all(type(lead) in (int, float) and 110 <= lead < 2000
+                    and type(total) in (int, float) and 0 < total < 39000
+                    and total + 0.001 >= lead + draft + typing
+                    for lead, total, draft, typing in zip(trace["lead"], trace["opening"],
+                                                          trace["delays"], trace["times"])),
+                "Home paste lead or new-tab duration")
+        result.update(lead_ms=trace["lead"], opening_ms=trace["opening"])
+    return result
 
 
-def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False, next_view=None):
-    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
-                       next_view=next_view)
+def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None, idle=False,
+        next_view=None, wake=False, prepared=False):
     ordinary = typing is None and not switch_test and not reduce_background and next_view is None
-    reader = windows_memory.reader() if ordinary else None
+    if prepared:
+        # Keep EX2 and browser phase probes identical to the Chrome comparison.
+        if not ordinary or wake or idle or browser != "luma":
+            raise ValueError("Prepared browsing requires the ordinary Luma workload")
+        next_view = True
+    flags = luma_flags(browser, reduce_background, typing=typing, switch_test=switch_test, idle=idle,
+                       next_view=next_view, wake=wake)
+    reader = windows_memory.reader() if ordinary or wake else None
+    if wake:
+        require(reader is not None, "The wake comparison requires private working set counters")
     with (isolated_profile("luma-memory-") as folder,
           MemoryServer(("127.0.0.1", 0), Handler) as server):
         seq = server.seq = Sequence(browser, switch_test, measure_pages=ordinary)
@@ -492,7 +532,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
             root = psutil.Process(process.pid)
             Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
             try:
-                result = measure(seq, root, folder, children, typing=typing, reader=reader)
+                result = measure(seq, root, folder, children, typing=typing, reader=reader, wake=wake)
                 try:
                     require(process.wait(timeout=5) == 0, "Browser shutdown failed")
                     result["shutdown"] = "browser"
@@ -540,6 +580,8 @@ def main():
     cli.add_argument("--chrome", type=Path, default=chrome)
     cli.add_argument("--pairs", type=int, default=6)
     cli.add_argument("--output", type=Path)
+    cli.add_argument("--prepare-next-view", action="store_true",
+                     help="Enable Keep a new tab ready for the Luma arm of the Chrome comparison")
     cli.add_argument("--require-private-working-set", action="store_true",
                      help="Fail before launch if Windows EX2 private resident counters are unavailable")
     args = cli.parse_args()
@@ -552,12 +594,15 @@ def main():
             cli.error("Windows EX2 private working set counters are unavailable")
         print("Windows EX2 unavailable. Reporting only private commit and summed working sets.", flush=True)
     method = SAMPLING + (EX2 if extended else PSUTIL) + WORKLOAD + PAGE_CLOCKS
+    if args.prepare_next_view:
+        method += " Luma keeps one blank controller ready for up to ten seconds. The first reservation can start before timing."
     report = dict(method=method, offsets_ms=OFFSETS, rows_per_tab=1500, warmup=[], samples=[], failures=[])
     try:
         for pair in range(args.pairs + 1):
             for name in list(browsers) if pair % 2 else list(reversed(browsers)):
                 try:
-                    sample = dict(pair=pair, browser=name, **run(name, browsers[name]))
+                    options = {"prepared": True} if name == "luma" and args.prepare_next_view else {}
+                    sample = dict(pair=pair, browser=name, **run(name, browsers[name], **options))
                 except (OSError, RuntimeError, psutil.Error) as exc:
                     reason = str(exc) if isinstance(exc, RuntimeError) else type(exc).__name__
                     report["failures"].append(dict(pair=pair, browser=name, error=reason))
