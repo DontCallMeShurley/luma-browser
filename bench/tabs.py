@@ -17,6 +17,13 @@ if (window.engine === 'windows') {
 """
 
 
+def show_initial_tab(page):
+    """Make toolbar controls available before interacting with the shell."""
+    tab = dict(id=1, title="New tab", url="", pinned=False, busy=False, sleeping=False, mute=False, icon="")
+    page.evaluate("state => window.deliver(state)",
+                  dict(kind="state", tabs=[tab], active=1, home=True, zoom=100, back=False, forward=False))
+
+
 # Test bounds before any locator action can automatically scroll the tab into view.
 GEOMETRY = """el => {
     if (!el) return null;

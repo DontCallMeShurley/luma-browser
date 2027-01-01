@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 
 from bookmarks import shell
 from downloads import commands, deliver
-from tabs import BRIDGE
+from tabs import BRIDGE, show_initial_tab
 
 
 BASELINE = "801552ddf40a9ec105960728b4124047c9d0c086"
@@ -89,6 +89,7 @@ def confirm(page, revision, group, folders, count, cancel=None):
 
 
 def exercise(page):
+    show_initial_tab(page)
     page.set_viewport_size({"width": 560, "height": 520})
     panel = page.locator("#panel")
     rows = panel.locator("#folderRows [data-go]")
@@ -327,6 +328,7 @@ FIXTURE = """async ({size, batch, paged}) => {
 
 
 def measure(page, paged):
+    show_initial_tab(page)
     values = page.evaluate(FIXTURE, dict(size=SIZE, batch=BATCH, paged=paged))
     if not math.isfinite(values["open_ms"]) or values["open_ms"] <= 0:
         raise RuntimeError("Invalid folder timing")

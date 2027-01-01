@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import memory
 import memory_pair
+import prepared_tabs
 import windows_memory
 from memory import PATHS, Sequence
 
@@ -16,6 +17,19 @@ from memory import PATHS, Sequence
 def layout(i, visible=True):
     return dict(rows=1500, height=30000, cell=400, index=i,
                 visibility="visible" if visible else "hidden")
+
+
+class PreparedTabsTest(unittest.TestCase):
+    @patch.object(memory, "run")
+    def test_every_tab_must_report_foreground_layout(self, run):
+        for name in prepared_tabs.BROWSERS:
+            for index in range(7):
+                with self.subTest(browser=name, index=index):
+                    visible = ["visible"] * 7
+                    visible[index] = "hidden"
+                    run.return_value = {"tab_trace": {"visibility": visible}}
+                    with self.assertRaisesRegex(ValueError, "background page"):
+                        prepared_tabs.measure(name, Path("browser.exe"))
 
 
 class SpareRendererTest(unittest.TestCase):

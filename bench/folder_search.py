@@ -15,6 +15,7 @@ from playwright.sync_api import sync_playwright
 from bookmark_folder import BATCH, SIZE, VIEWPORT, document, offline
 from bookmarks import ROOT, shell
 from downloads import commands
+from tabs import show_initial_tab
 
 
 BASELINE = "7d9939dbe7b3d5575066ed105cf239240f52eed6"
@@ -124,6 +125,7 @@ FIXTURE = """async ({size, batch, query}) => {
 
 
 def sample(page, diagnostic):
+    show_initial_tab(page)
     page.evaluate(FIXTURE, dict(size=SIZE, batch=BATCH, query=QUERY))
     page.keyboard.type(QUERY)
     row = page.evaluate("finishSearch()")

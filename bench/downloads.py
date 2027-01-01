@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from playwright.sync_api import expect, sync_playwright
 
 from bookmarks import ROOT, shell
-from tabs import BRIDGE
+from tabs import BRIDGE, show_initial_tab
 
 
 def event(number, state, received=0, total=4096, name=None):
@@ -45,6 +45,7 @@ def exercise(page, host):
         expected = [{"cmd": "forgetDownload", "id": number} for number in numbers]
         assert actual == expected, f"Unexpected cleanup messages {actual!r}"
 
+    show_initial_tab(page)
     expect(toolbar).to_be_visible()
     toolbar.click()
     if host == "windows":

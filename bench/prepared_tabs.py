@@ -19,6 +19,10 @@ def measure(name, exe, *, spare_renderer=False, desktop=None):
     prepared = name == "prepared"
     row = memory.run("chrome" if name == "chrome" else "luma", exe, prepared=prepared,
                      spare_renderer=prepared and spare_renderer, desktop=desktop)
+    # The final checkpoint only proves the last tab was selected. Require
+    # each intermediate page to be visible at layout in both browsers.
+    if row["tab_trace"]["visibility"] != ["visible"] * 7:
+        raise ValueError(f"{name} opened a background page during the foreground trial")
     ram = memory.stage_medians(row, "private_working_set_bytes")
     result = {stage + "_mib": round(ram[stage] / 2**20, 2) for stage in ("one", "eight")}
     result["one_to_eight_ms"] = row["one_to_eight_ms"]

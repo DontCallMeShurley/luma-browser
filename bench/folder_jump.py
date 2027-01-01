@@ -12,6 +12,7 @@ import psutil
 from playwright.sync_api import sync_playwright
 
 from bookmark_folder import BATCH, SIZE, VIEWPORT, document, offline
+from tabs import show_initial_tab
 from bookmarks import ROOT, shell
 
 BASELINE = "05a3103977ac6302ac89ba672c11c4678f703883"
@@ -91,6 +92,7 @@ def compare(browser, host, pages, pairs):
         for variant in (pages if pair % 2 else reversed(pages)):
             jump = variant == "candidate"
             with offline(browser, pages[variant], host) as page:
+                show_initial_tab(page)
                 values = page.evaluate(FIXTURE, dict(size=SIZE, batch=BATCH, jump=jump))
             if not 0 < values["open_ms"] <= values["reach_ms"] < float("inf"):
                 raise RuntimeError(values)
