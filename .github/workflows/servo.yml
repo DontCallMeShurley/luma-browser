@@ -1,0 +1,65 @@
+name: Servo preview
+
+on:
+  push:
+    branches: [servo]
+    paths: ['servo/**', 'ui/**', 'bench/**', '.github/workflows/servo.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: servo-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 65
+    env:
+      CARGO_BUILD_JOBS: '3'
+      CARGO_TARGET_DIR: D:\servo-target
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check tools and pin the SpiderMonkey archive
+        shell: pwsh
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt
+          rustup default stable
+          python -m pip install psutil==7.2.2
+          if ($LASTEXITCODE) { throw 'Python dependencies' }
+          python -B bench/test_compare.py
+          if ($LASTEXITCODE) { throw 'Launch harness' }
+          python -B bench/test_servo.py
+          if ($LASTEXITCODE) { throw 'Servo harness' }
+          cargo fmt --manifest-path servo/Cargo.toml -- --check
+          if ($LASTEXITCODE) { throw 'Format' }
+          $archive = Join-Path $env:RUNNER_TEMP 'libmozjs.tar.gz'
+          Invoke-WebRequest 'https://github.com/servo/mozjs/releases/download/mozjs-sys-v153.8.0-0/libmozjs-x86_64-pc-windows-msvc.tar.gz' -OutFile $archive
+          if ((Get-FileHash $archive).Hash -ne '0c27eeb99fdf441f38c67f7eee84bbfc47ec095d2e52f0773ef8724571c182bd') { throw 'SpiderMonkey digest' }
+          "MOZJS_ARCHIVE=$archive" | Add-Content $env:GITHUB_ENV
+      - name: Build the isolated port
+        run: cargo build --release --locked --manifest-path servo/Cargo.toml
+      - name: Check the toolbar and render a page in Servo
+        shell: pwsh
+        run: |
+          cargo test --release --locked --manifest-path servo/Cargo.toml
+          if ($LASTEXITCODE) { throw 'Rust tests' }
+          & "$env:CARGO_TARGET_DIR\release\luma-servo.exe" --self-test
+          if ($LASTEXITCODE) { throw 'Servo self-test' }
+      - name: Compare with Luma 0.37.0 and Chrome
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'Luma.exe'
+          Invoke-WebRequest 'https://github.com/DontCallMeShurley/luma-browser/releases/download/v0.37.0/Luma.exe' -OutFile $base
+          if ((Get-FileHash $base).Hash -ne '796da59ef7aee5784ef7986efbcb05e370d8771fe8b84a02f8549ab8833ba91c') { throw 'Luma digest' }
+          (Get-Item "$env:ProgramFiles\Google\Chrome\Application\chrome.exe").VersionInfo.ProductVersion
+          python -B bench/servo_compare.py --luma $base --servo "$env:CARGO_TARGET_DIR\release\luma-servo.exe" --output servo-compare.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: servo-compare
+          path: servo-compare.json
+          if-no-files-found: error

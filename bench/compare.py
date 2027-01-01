@@ -179,6 +179,8 @@ class Handler(BaseHTTPRequestHandler):
 
 def command(name, exe, folder, port):
     env = {**os.environ, "TMP": folder, "TEMP": folder}
+    if name == "servo":
+        return [exe, f"--benchmark-port={port}"], env
     if name == "luma":
         env["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = subprocess.list2cmdline(FLAGS)
         env.pop("WEBVIEW2_USER_DATA_FOLDER", None)
@@ -189,14 +191,15 @@ def command(name, exe, folder, port):
     ], env
 
 
-def measure(server, root, name, folder, slot=None):
+def measure(server, root, name, folder, slot=None, *, resident=None):
     deadline = server.start + 35
     if not server.page_ready.wait(max(0, deadline - time.perf_counter())):
         raise TimeoutError(f"{name} did not report page layout")
     page = startup = server.page_ms
-    if name == "luma":
+    if name in ("luma", "servo"):
         # No polling during page startup. The marker is new for each launch.
-        marker = Path(folder) / f"LumaCheck-{slot or root.pid}" / SHELL
+        marker = (Path(folder) / f"LumaServo-{root.pid}-ready" if name == "servo" else
+                  Path(folder) / f"LumaCheck-{slot or root.pid}" / SHELL)
         while not marker.is_file():
             if time.perf_counter() >= deadline or not root.is_running():
                 raise TimeoutError("Luma did not confirm shell layout. Check the executable version.")
@@ -214,9 +217,15 @@ def measure(server, root, name, folder, slot=None):
     time.sleep(0.5)
     tree = [root, *root.children(recursive=True)]
     engine = "msedgewebview2.exe" if name == "luma" else "chrome.exe"
-    if not any(p.name().lower() == engine for p in tree[1:]):
+    if name == "servo":
+        if root.name().lower() != "luma-servo.exe" or any(
+                p.name().lower() in ("chrome.exe", "msedgewebview2.exe") for p in tree[1:]):
+            raise RuntimeError("Unexpected rendering process for Servo")
+    elif not any(p.name().lower() == engine for p in tree[1:]):
         raise RuntimeError(f"{name} child processes not found")
     private = sum(p.memory_info().private for p in tree) / 2**20
+    if resident is not None:
+        working_set = sum(resident(p)[2] for p in tree) / 2**20
     server.measured.set()
     if not server.finished.wait(5):
         raise TimeoutError(f"{name} did not finish")
@@ -230,10 +239,12 @@ def measure(server, root, name, folder, slot=None):
     sample["first_get_to_page_ms"] = page - first
     # Optional renderer clock, measured from navigation. Never substitute this for launch time.
     sample["page_fcp_from_navigation_ms"] = result.get("fcpMs")
+    if resident is not None:
+        sample["private_ram_mib"] = round(working_set, 2)
     return sample, tree[1:]
 
 
-def run(name, exe, profile=None):
+def run(name, exe, profile=None, *, resident=None):
     slot = profile.slot if profile else None
     if profile:
         profile.prepare()
@@ -260,7 +271,8 @@ def run(name, exe, profile=None):
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         ) as process:
             try:
-                sample, children = measure(server, psutil.Process(process.pid), name, folder, slot)
+                options = {} if resident is None else {"resident": resident}
+                sample, children = measure(server, psutil.Process(process.pid), name, folder, slot, **options)
                 # The sample is complete. Allow slow hosts time to flush the profile.
                 try:
                     status = process.wait(timeout=SHUTDOWN_TIMEOUT)

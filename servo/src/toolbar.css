@@ -1,0 +1,16 @@
+#tabmenu, #win, #site, #star, #keyBtn, [data-action="downloads"], #menu, #user, nav .sep {
+  display: none;
+}
+#strip { padding: 0 10px; }
+#tabs { flex: 0 1 auto; overflow: hidden; }
+#drag { flex: 1; }
+#omni { padding: 0 16px; }
+#address { flex: 1; width: 100%; }
+#address:focus { outline: none; }
+#omni:focus-within { box-shadow: inset 0 0 0 2px var(--accent); }
+#preview { font-size: 12px; line-height: 24px; color: var(--dim); padding: 0 10px; white-space: nowrap; }
+.tab { flex: 1 1 232px; min-width: 42px; }
+.tab .close { flex: none; }
+.tab img { width: 16px; height: 16px; }
+button, .tab { cursor: pointer; }
+@media (max-width: 540px) { #preview { display: none; } }

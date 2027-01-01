@@ -8,6 +8,12 @@
 </p>
 <p align="center">Experimental builds without a verified publisher signature. <a href="docs/guide.md">Setup</a> · <a href="https://github.com/DontCallMeShurley/luma-browser/releases/latest">What's new</a> · <a href="CONTRIBUTING.md">Build</a> · <a href="LICENSE">MIT</a></p>
 
+## Servo preview
+
+This branch runs the Luma toolbar and web pages in separate Servo views. Build with `cargo run --release --locked --manifest-path servo/Cargo.toml`. Append `-- --self-test` for a windowless check.
+
+Experimental, single process, no persistent profile. Use test pages only. The downloads and numbers below are for the regular release.
+
 ## Benchmarks
 
 | Windows Server 2025 | Luma 0.37.0 | Chrome 159 |

@@ -5,6 +5,15 @@
 !/.gitattributes
 !/Cargo.toml
 !/Cargo.lock
+!/servo/Cargo.toml
+!/servo/Cargo.lock
+!/servo/build.rs
+!/servo/src/*.rs
+!/servo/src/*.js
+!/servo/src/*.css
+!/servo/src/*.html
+!/servo/*.md
+/servo/target/
 !/build.rs
 !/build.ps1
 !/README.md
