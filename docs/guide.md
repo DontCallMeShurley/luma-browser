@@ -43,6 +43,8 @@ Right-click **Back** or **Forward** for this tab’s history. In Find, press Ent
 
 **Menu → Share page** strips the query and fragment. Review the remaining address before copying it or showing a locally generated QR code.
 
+In **Search tabs**, choose **Recently closed tabs** to search the closed list with the same text. The back button restores your open tabs query and filter. Changes to the closed tabs query stay in that panel.
+
 **Search tabs → Duplicates → Mark extra copies** selects matching copies across all results. Nothing closes automatically. URLs must match, including queries and fragments. Luma skips grouped and loading tabs. It keeps active and pinned copies. Otherwise it keeps the first loaded copy, or the first tab if all are sleeping.
 
 Ctrl+click tabs (⌘click on Mac) to mark them, or Shift+click a range. Right-click to move, pin, bookmark, unload or close the selection. Escape clears marks in the strip.

@@ -1,26 +1,26 @@
-# Luma 0.39.0 benchmarks
+# Luma 0.40.0 benchmarks
 
-[Raw samples](../bench/windows-0.39.0.json) · [Build 53140815920](https://github.com/DontCallMeShurley/luma-browser/actions/runs/53140815920) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.38.0/docs/benchmarks.md)
+[Raw samples](../bench/windows-0.40.0.json) · [Build 53152598515](https://github.com/DontCallMeShurley/luma-browser/actions/runs/53152598515) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.39.0/docs/benchmarks.md)
 
 ## Windows 11 · Prepared tabs
 
-Open **⋮ → Performance** to see sleeping tabs and free memory. On Windows, **Keep a new tab ready** holds one blank view for up to ten seconds. It is off by default. The spare renderer stayed off throughout these tests.
+On Windows, **⋮ → Performance → Keep a new tab ready** holds one blank view for up to ten seconds. It is off by default. The experimental spare renderer stayed off.
 
 | Browser | Open seven more tabs | Private RAM, one tab | Private RAM, eight tabs |
 | --- | ---: | ---: | ---: |
-| Luma, defaults | 764.89 ms | 107.29 MiB | 348.43 MiB |
-| Luma, 10-second preparation | 487.83 ms | 118.81 MiB | 361.54 MiB |
-| Chrome | 494.75 ms | 162.81 MiB | 421.23 MiB |
+| Luma, defaults | 1019.00 ms | 106.77 MiB | 349.65 MiB |
+| Luma, 10-second preparation | 695.97 ms | 117.16 MiB | 362.38 MiB |
+| Chrome | 695.31 ms | 165.82 MiB | 419.56 MiB |
 
-With preparation on, Luma opened the tabs faster than Chrome in 12 of 18 rounds and used less private RAM with eight tabs in 18 of 18. Short timings can vary between runs.
+With preparation on, Luma opened the tabs faster than Chrome in 9 of 18 rounds and used less private RAM with eight tabs in 18 of 18. The block medians ranged from 654 to 816 ms for Luma and 637 to 827 ms for Chrome. The small overall gap is well within that variation.
 
-The same release EXE ran both Luma configurations. We ran three blocks. Each started with one warm-up per configuration, then covered all six orders with disposable profiles. We pooled all 18 measured runs per configuration. Luma ran hidden and Chrome ran headless. Medians exclude startup, preparation before the timer and paint. Tested on 12th Gen Intel(R) Core(TM) i5-12400F, WebView2 159.0.4402.78 and Chrome 159.0.8154.113.
+The same release EXE ran both Luma configurations. We ran three blocks. Each started with one warm-up per configuration, then covered all six orders with disposable profiles. We pooled all 18 measured runs per configuration. Medians exclude startup, preparation before the timer and paint. Tested on 12th Gen Intel(R) Core(TM) i5-12400F, WebView2 159.0.4402.78 and Chrome 159.0.8154.113.
 
-Two earlier attempts timed out after all eight page layouts, once during warm-up and once in round five. The runner saved only summary lines for those partial blocks. We include them in the raw file and exclude both blocks from the medians.
+One warm-up timed out before the first checkpoint in block two. We restarted that warm-up with the same browser order. All 54 timed runs completed.
 
 ## Windows 11 · Relaunch
 
-With the same setting, the median was **352.95 ms in Luma** and **328.40 ms in Chrome**. We fully exited the browsers between runs and reused only their separate temporary profiles. Each of the twelve alternating pairs includes a new process. The finish line is verified page layout, including toolbar readiness in Luma. These checks exclude paint.
+With the same setting, the median was **404.55 ms in Luma** and **404.60 ms in Chrome**. We fully exited the browsers between runs and reused only their separate temporary profiles. Each of the twelve alternating pairs includes a new process. Luma won 5 of 12 pairs. The difference between the medians is smaller than the 0.1 ms resolution of each sample. The finish line is verified page layout, including toolbar readiness in Luma. These checks exclude paint, normal focus changes and saving the visit.
 
 To reproduce on Windows with Python and psutil, run the first command three times with different output filenames and the second once. See `prepared_windows11` in the raw samples.
 
@@ -28,6 +28,12 @@ To reproduce on Windows with Python and psutil, run the first command three time
 python -B bench/prepared_tabs.py --luma dist/Luma.exe --output trial.json
 python -B bench/compare.py --luma dist/Luma.exe --reuse-profiles --prepared --pairs 12 --output relaunch.json
 ```
+
+## Luma 0.39.0 vs 0.40.0
+
+On the Windows Server VM, Luma’s median relaunch time fell from **466.15 to 454.10 ms**. Luma 0.40.0 beat 0.39.0 in 10 of 12 pairs with default settings.
+
+With 5,000 synthetic bookmarks and 400 visits, toolbar layout fell from **158.08 to 152.46 ms**. The full relaunch rose from **478.50 to 480.95 ms**. These are medians for Luma 0.39.0 and 0.40.0 over six alternating pairs on Windows Server 2025 with default settings. We checked bookmark contents and order after every exit.
 
 ## What the tests measure
 

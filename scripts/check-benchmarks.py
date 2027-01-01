@@ -370,6 +370,7 @@ def check_launch_pair(report, populated=False):
             "0.37.0": "76ecb153b4a1cca77ed0505c8ed9a08e0c5534edf5593ccf7f0dba5e45656e9d",
             "0.38.0": "796da59ef7aee5784ef7986efbcb05e370d8771fe8b84a02f8549ab8833ba91c",
             "0.39.0": "95cee9c60fe93b30f2cbac64c2db4561e7551627a0dc6cf23c193601b569e694",
+            "0.40.0": "6fe7c51f6a209e81a7ecf7871d47223c524f1ef308dc50013f8ef30111103d2e",
         }[machine["luma"]],
         "candidate": machine["binary_sha256"].lower(),
     }, "paired binary provenance")
@@ -1452,6 +1453,7 @@ def check_prepared_windows(report, *, spare_renderer=True):
     metrics = run_path(str(ROOT / "bench" / "next_view.py"))["metrics"]
     for sample in samples:
         name, data = sample["browser"], sample["data"]
+        require("window_size" not in data, "windowed and hidden tab tests must stay separate")
         if name == "chrome":
             eight = ["hidden"] * 7 + ["visible"]
             require(data["loads"] == list(range(8)) and data["visible"] ==
@@ -1485,6 +1487,8 @@ def check_prepared_relaunch(report):
     samples = report["prepared_windows11"]["relaunch"]
     times = paired(samples, 12, "startup_ms")
     for sample in samples:
+        require("window_size" not in sample and "backgrounding_occluded_windows" not in sample,
+                "windowed and hidden launches must stay separate")
         require(sample["page_ms"] > 0 and sample["startup_ms"] >= sample["page_ms"],
                 "foreground page before launch confirmation")
         if sample["browser"] == "luma":
@@ -1497,11 +1501,20 @@ def check_prepared_relaunch(report):
     return times
 
 
+def check_prepared_wins(text, report):
+    trial = report["prepared_windows11"]
+    runs = {(s["round"], s["browser"]): s["metrics"]["one_to_eight_ms"] for s in trial["samples"]}
+    wins = sum(runs[i, "prepared"] < runs[i, "chrome"] for i in range(1, 19))
+    require(f"Luma won {wins} of 18 rounds" in text, "prepared tab win count")
+
+
 def check_prepared_claim(text, results, relaunch=None):
     off, on, chrome = results
     if relaunch:
-        require(f"Relaunch took {relaunch[0]:.0f} and {relaunch[1]:.0f} ms" in text,
-                "Windows 11 relaunch comparison")
+        claim = f"Relaunch took {relaunch[0]:.0f} and {relaunch[1]:.0f} ms"
+        if round(relaunch[0]) == round(relaunch[1]):
+            claim = f"Both browsers relaunched in about {relaunch[0]:.0f} ms"
+        require(claim in text, "Windows 11 relaunch comparison")
     require(all(word in text for word in (
         "Windows 11", "Chrome", "Keep a new tab ready" if relaunch else "experimental",
         f'{off["one_to_eight_ms"]:.0f}',
@@ -1560,10 +1573,12 @@ def main():
         check_wake(report)
     if release >= (0, 37, 0):
         refresh = check_history_refresh(report)
-    if version in ("0.38.0", "0.39.0"):
+    if release >= (0, 38, 0):
         prepared = check_prepared_windows(report, spare_renderer=version == "0.38.0")
-        prepared_start = check_prepared_relaunch(report) if version == "0.39.0" else None
+        prepared_start = check_prepared_relaunch(report) if release >= (0, 39, 0) else None
         check_prepared_claim(readme, prepared, prepared_start)
+        if release >= (0, 40, 0):
+            check_prepared_wins(readme, report)
 
     # Earlier releases also measured a feature specific to that release.
     if version == "0.19.0":
@@ -1711,8 +1726,17 @@ def main():
             check_resident_intro(message, memory, report["populated_pair"])
         if version == "0.37.0":
             check_history_refresh_claim(message, refresh)
-        if version in ("0.38.0", "0.39.0"):
+        if release >= (0, 38, 0):
             check_prepared_claim(message.splitlines()[0], prepared, prepared_start)
+            if release >= (0, 40, 0):
+                check_prepared_wins(message.splitlines()[0], report)
+            if version == "0.40.0":
+                pair = report["launch_pair"]
+                old, new = (pair["summary"][key]["startup_ms"]["median"] for key in ("baseline", "candidate"))
+                wins = len(pair["wins"]["startup_ms"]["candidate"])
+                require(f"{old:.2f} to {new:.2f} ms" in message and
+                        f"0.40.0 beat 0.39.0 in {wins} of 12 pairs" in message,
+                        "paired relaunch comparison in release notes")
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")
