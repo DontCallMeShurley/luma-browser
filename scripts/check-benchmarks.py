@@ -1429,7 +1429,7 @@ def check_history_refresh_claim(message, engine):
     require(message.partition("\n\n")[0] in allowed, "grouped history claim and scope")
 
 
-def check_prepared_windows(report):
+def check_prepared_windows(report, *, spare_renderer=True):
     from hashlib import sha256
     from itertools import permutations
     from runpy import run_path
@@ -1440,7 +1440,7 @@ def check_prepared_windows(report):
     require(trial["sha256"]["luma"] == report["machine"]["binary_sha256"].lower()
             and re.fullmatch("[0-9a-f]{64}", trial["sha256"]["chrome"])
             and trial["workload"] == sha256(page.encode()).hexdigest()
-            and trial["spare_renderer"] is True, "prepared browser binaries and workload")
+            and trial["spare_renderer"] is spare_renderer, "prepared browser binaries and workload")
     samples = trial["warmup"] + trial["samples"]
     orders = list(permutations(names)) * 3
     require([(s["round"], s["browser"]) for s in trial["warmup"]] == [(0, b) for b in names] * 3
@@ -1481,10 +1481,30 @@ def check_prepared_windows(report):
     return [medians[name] for name in names]
 
 
-def check_prepared_claim(text, results):
+def check_prepared_relaunch(report):
+    samples = report["prepared_windows11"]["relaunch"]
+    times = paired(samples, 12, "startup_ms")
+    for sample in samples:
+        require(sample["page_ms"] > 0 and sample["startup_ms"] >= sample["page_ms"],
+                "foreground page before launch confirmation")
+        if sample["browser"] == "luma":
+            phases = sample["phases_ms"]
+            require(0 < phases["page_controller"] <= phases["page_nav"] <= phases["page_complete"]
+                    <= phases["prepared_launch"] and 0 < phases["shell_controller"] <= phases["shell_nav"]
+                    <= phases["shell_ready"] <= phases["shell_layout"], "prepared launch receipt")
+        else:
+            require("phases_ms" not in sample, "unexpected Chrome host phases")
+    return times
+
+
+def check_prepared_claim(text, results, relaunch=None):
     off, on, chrome = results
+    if relaunch:
+        require(f"Relaunch took {relaunch[0]:.0f} and {relaunch[1]:.0f} ms" in text,
+                "Windows 11 relaunch comparison")
     require(all(word in text for word in (
-        "Windows 11", "Chrome", "experimental", f'{off["one_to_eight_ms"]:.0f}',
+        "Windows 11", "Chrome", "Keep a new tab ready" if relaunch else "experimental",
+        f'{off["one_to_eight_ms"]:.0f}',
         f'{on["one_to_eight_ms"]:.0f}', f'{chrome["one_to_eight_ms"]:.0f}',
         f'{on["eight_mib"]:.0f}', f'{chrome["eight_mib"]:.0f}',
         f'{off["one_to_eight_ms"] / on["one_to_eight_ms"]:.2f}×')), "Windows 11 comparison")
@@ -1540,9 +1560,10 @@ def main():
         check_wake(report)
     if release >= (0, 37, 0):
         refresh = check_history_refresh(report)
-    if version == "0.38.0":
-        prepared = check_prepared_windows(report)
-        check_prepared_claim(readme, prepared)
+    if version in ("0.38.0", "0.39.0"):
+        prepared = check_prepared_windows(report, spare_renderer=version == "0.38.0")
+        prepared_start = check_prepared_relaunch(report) if version == "0.39.0" else None
+        check_prepared_claim(readme, prepared, prepared_start)
 
     # Earlier releases also measured a feature specific to that release.
     if version == "0.19.0":
@@ -1690,8 +1711,8 @@ def main():
             check_resident_intro(message, memory, report["populated_pair"])
         if version == "0.37.0":
             check_history_refresh_claim(message, refresh)
-        if version == "0.38.0":
-            check_prepared_claim(message.splitlines()[0], prepared)
+        if version in ("0.38.0", "0.39.0"):
+            check_prepared_claim(message.splitlines()[0], prepared, prepared_start)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

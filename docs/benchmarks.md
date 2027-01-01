@@ -1,25 +1,32 @@
-# Luma 0.38.0 benchmarks
+# Luma 0.39.0 benchmarks
 
-[Raw samples](../bench/windows-0.38.0.json) · [Build 53081154386](https://github.com/DontCallMeShurley/luma-browser/actions/runs/53081154386) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.37.0/docs/benchmarks.md)
+[Raw samples](../bench/windows-0.39.0.json) · [Build 53140815920](https://github.com/DontCallMeShurley/luma-browser/actions/runs/53140815920) · [Previous report](https://github.com/DontCallMeShurley/luma-browser/blob/v0.38.0/docs/benchmarks.md)
 
 ## Windows 11 · Prepared tabs
 
-In Settings, turn on **Keep a new tab ready** and **Keep a spare renderer (experimental)**, then restart Luma. Both are off by default. The blank view expires after 10 seconds. The extra process can stay in memory longer.
+Open **⋮ → Performance** to see sleeping tabs and free memory. On Windows, **Keep a new tab ready** holds one blank view for up to ten seconds. It is off by default. The spare renderer stayed off throughout these tests.
 
 | Browser | Open seven more tabs | Private RAM, one tab | Private RAM, eight tabs |
 | --- | ---: | ---: | ---: |
-| Luma, defaults | 793.11 ms | 105.97 MiB | 346.99 MiB |
-| Luma, both options on | 515.42 ms | 126.53 MiB | 367.23 MiB |
-| Chrome | 522.96 ms | 162.03 MiB | 421.31 MiB |
+| Luma, defaults | 764.89 ms | 107.29 MiB | 348.43 MiB |
+| Luma, 10-second preparation | 487.83 ms | 118.81 MiB | 361.54 MiB |
+| Chrome | 494.75 ms | 162.81 MiB | 421.23 MiB |
 
-With both options on, Luma opened the tabs faster than Chrome in 13 of 18 rounds and used less private RAM in all 18. The median gap was just 7.54 ms. Results can vary between runs.
+With preparation on, Luma opened the tabs faster than Chrome in 12 of 18 rounds and used less private RAM with eight tabs in 18 of 18. Short timings can vary between runs.
 
-We tested both Luma configurations with the same release EXE. Each of three blocks started with one warm-up per configuration, then covered all six orders with disposable profiles. We pooled all 18 measured runs per configuration. Medians exclude startup, preparation before the timer and paint. Tested on 12th Gen Intel(R) Core(TM) i5-12400F, WebView2 159.0.4402.78 and Chrome 159.0.8154.113. WebView2 may ignore the [experimental flag](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/webview-features-flags).
+The same release EXE ran both Luma configurations. We ran three blocks. Each started with one warm-up per configuration, then covered all six orders with disposable profiles. We pooled all 18 measured runs per configuration. Luma ran hidden and Chrome ran headless. Medians exclude startup, preparation before the timer and paint. Tested on 12th Gen Intel(R) Core(TM) i5-12400F, WebView2 159.0.4402.78 and Chrome 159.0.8154.113.
 
-On Windows with Python and psutil, run the following command three times with different output filenames. See `prepared_windows11` in the raw samples.
+Two earlier attempts timed out after all eight page layouts, once during warm-up and once in round five. The runner saved only summary lines for those partial blocks. We include them in the raw file and exclude both blocks from the medians.
+
+## Windows 11 · Relaunch
+
+With the same setting, the median was **352.95 ms in Luma** and **328.40 ms in Chrome**. We fully exited the browsers between runs and reused only their separate temporary profiles. Each of the twelve alternating pairs includes a new process. The finish line is verified page layout, including toolbar readiness in Luma. These checks exclude paint.
+
+To reproduce on Windows with Python and psutil, run the first command three times with different output filenames and the second once. See `prepared_windows11` in the raw samples.
 
 ```powershell
-python -B bench/prepared_tabs.py --luma dist/Luma.exe --spare-renderer --output trial.json
+python -B bench/prepared_tabs.py --luma dist/Luma.exe --output trial.json
+python -B bench/compare.py --luma dist/Luma.exe --reuse-profiles --prepared --pairs 12 --output relaunch.json
 ```
 
 ## What the tests measure

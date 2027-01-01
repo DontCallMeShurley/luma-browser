@@ -10,22 +10,22 @@
 
 ## Benchmarks
 
-I cut Luma’s time to open seven more tabs from 793 to **515 ms** on Windows 11. That’s a **1.54× speedup** with experimental tab preparation. Chrome took **523 ms**. With eight tabs open, Luma used **367 MiB** of private RAM and Chrome used **421 MiB**. [18 rounds on local pages](docs/benchmarks.md)
+Luma opened seven more tabs in **488 ms** on Windows 11. Chrome took **495 ms**. Luma won 12 of 18 rounds with **Keep a new tab ready** on (765 ms with it off, a 1.57× speedup). Eight tabs used **362 MiB** of private RAM in Luma and **421 MiB** in Chrome. Relaunch took 353 and 328 ms respectively. [18 rounds on local pages](docs/benchmarks.md)
 
 **Default settings** · Hidden Luma and headless Chrome on one Windows VM.
 
-| Windows Server 2025 | Luma 0.38.0 | Chrome 159 |
+| Windows Server 2025 | Luma 0.39.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Private RAM · 1 tab | 101.46 MiB | 141.56 MiB |
-| Private RAM · 8 tabs | 354.89 MiB | 392.74 MiB |
-| Open 7 more tabs to layout | 636.74 ms | 422.90 ms |
-| Launch to local page layout | 1349.40 ms | 1293.90 ms |
-| Relaunch to local page layout | 300.35 ms | 245.95 ms |
-| Same-tab link to layout | 11.40 ms | 14.65 ms |
-| Back / Forward to layout | 9.60 ms | 2.40 ms |
-| JavaScript integer loop | 8.15 ms | 7.95 ms |
-| DOM creation and layout | 74.80 ms | 72.40 ms |
+| Private RAM · 1 tab | 95.56 MiB | 138.66 MiB |
+| Private RAM · 8 tabs | 334.80 MiB | 390.94 MiB |
+| Open 7 more tabs to layout | 624.01 ms | 422.62 ms |
+| Launch to local page layout | 1195.10 ms | 1129.20 ms |
+| Relaunch to local page layout | 336.45 ms | 273.20 ms |
+| Same-tab link to layout | 11.80 ms | 15.05 ms |
+| Back / Forward to layout | 9.68 ms | 2.65 ms |
+| JavaScript integer loop | 8.05 ms | 7.85 ms |
+| DOM creation and layout | 69.25 ms | 68.30 ms |
 
-After unloading 7 of 8 tabs, Luma’s private RAM fell by **67.4%** (354.89 → 115.86 MiB).
+After unloading 7 of 8 tabs, Luma’s private RAM fell by **66.6%** (334.80 → 111.79 MiB).
 
 ![Luma on Windows with a dark tab strip and search bar](Luma.png)

@@ -51,6 +51,10 @@ Right-click an unpinned tab and choose **Tab group** to set a name and color. Cl
 
 **Save your work before unloading.** The tab menu offers **Unload tab** and **Unload background tabs**. **Unload group** includes collapsed pages. Luma asks first and skips active, pinned and loading tabs. Playback stops. Unsaved changes and Back/Forward history disappear. Select a tab to reload.
 
+When a history or bookmark suggestion matches an open page, choose **Switch to this tab** to reuse it. With the suggestion highlighted, press **Tab** and then **Enter**. A moon marks a sleeping tab.
+
+Open **⋮ → Performance** to see how many tabs are sleeping and review the tabs you can unload.
+
 ## Bookmarks
 
 Middle-click a bookmark or history link to open it in the background. Pages load when selected. **Reading list** saves links. You still need a connection.
