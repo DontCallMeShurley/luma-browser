@@ -1,4 +1,4 @@
-"""Offline regression checks for a 5,000-tab Luma strip. Run from the repository root."""
+"""Offline scrolling and sizing checks for 1 to 5,000 Luma tabs. Run from the repository root."""
 import os
 
 import psutil
@@ -43,10 +43,8 @@ FIXTURE = """host => {
       assert(row.getAttribute("role") === "tab", "missing tab role");
       assert(row.getAttribute("aria-selected") === String(t.id === active), "wrong selection " + i);
       assert(row.tabIndex === (t.id === active ? 0 : -1), "wrong tab stop " + i);
-      if (wide || row.hasAttribute("aria-setsize") || row.hasAttribute("aria-posinset")) {
-        assert(+row.getAttribute("aria-setsize") === tabs.length &&
-               +row.getAttribute("aria-posinset") === i + 1, "wrong set position " + i);
-      }
+      assert(+row.getAttribute("aria-setsize") === tabs.length &&
+             +row.getAttribute("aria-posinset") === i + 1, "wrong set position " + i);
       assert(row.title.includes(t.title) && row.getAttribute("aria-label")?.includes(t.title), "stale title " + i);
       assert(row.classList.contains("pinned") === t.pinned &&
              !!row.querySelector("[data-close]") === !t.pinned, "wrong pin state " + i);
@@ -87,6 +85,14 @@ FIXTURE = """host => {
       check(Math.abs(strip.scrollLeft - before) <= 1, label + " jumped on title update " + i);
     }
   }
+  const controls = () => ({revision:tabs.length, active, home:false, back:false, forward:false,
+    max:false, full:false, recovery:0, zoom:100, reopen:false});
+  function insert() {
+    const index = tabs.length, tab = {...tabs[0], id:80000 + index, title:"New page " + index};
+    tabs.push(tab);
+    active = tab.id;
+    deliver({kind:"tabInserted", index, count:tabs.length, tab, ...controls()});
+  }
   window.qa = {
     state, edge, verify, peak: () => peak,
     after: async (label, hit, focus) => { await settle(); return verify(label, hit, focus); },
@@ -106,6 +112,42 @@ FIXTURE = """host => {
     shrink: () => {
       tabs.length = 64;
       return state(63, "shrink to 64", "address");
+    },
+    grow: async () => {
+      await settle();
+      tabs.splice(0, tabs.length, tabs.find(t => !t.pinned));
+      active = tabs[0].id;
+      deliver({kind:"state", tabs:tabs.slice(), ...controls()});
+      let reads = 0;
+      const width = Object.getOwnPropertyDescriptor(Element.prototype, "clientWidth").get;
+      Object.defineProperty(strip, "clientWidth", {configurable:true, get() { reads++; return width.call(this); }});
+      try {
+        while (tabs.length < 7) insert();
+      } finally {
+        delete strip.clientWidth;
+      }
+      check(reads <= 2 && !strip.classList.contains("tiny"), "Wide strip width reads: " + reads);
+      verify("regular insertions", 6, "address");
+      // Deliver the eighth tab before the shell's resize listener can
+      // replace the previous width. The new viewport is already narrower.
+      qa.beforeResize = () => {
+        delete qa.beforeResize;
+        check(!strip.classList.contains("tiny"), "Expected regular tabs before resize handling");
+        insert();
+        check(strip.classList.contains("tiny"), "Used stale width during resize");
+      };
+      return innerWidth - strip.clientWidth;
+    },
+    boundary: async tiny => {
+      await settle();
+      check(strip.classList.contains("tiny") === tiny, "Wrong mode at " + strip.clientWidth);
+      verify("after resize or insert", 7);
+      at(7).focus({preventScroll:true});
+      for (const i of [0, 7]) {
+        active = tabs[i].id;
+        deliver({kind:"selection", ...controls()});
+        verify("switch at width " + strip.clientWidth, i, i);
+      }
     }
   };
 }""".replace("__GEOMETRY__", GEOMETRY)
@@ -164,6 +206,16 @@ def exercise(page, host):
     page.locator("#address").focus()
     page.evaluate("qa.shrink()")
     page.evaluate("qa.state(0, 'first after shrink', 'address')")
+    # Insert during a resize to one pixel below the compact threshold and
+    # to the minimum Windows size. In each case, expand to the exact boundary.
+    for minimum in (False, True):
+        page.set_viewport_size(dict(width=1386, height=520))
+        page.locator("#address").focus()
+        boundary = page.evaluate("qa.grow()") + 8 * 86
+        page.set_viewport_size(dict(width=560 if minimum else boundary - 1, height=375))
+        page.evaluate("qa.boundary(true)")
+        page.set_viewport_size(dict(width=boundary, height=520))
+        page.evaluate("qa.boundary(false)")
     remaining = commands(page)
     if remaining:
         raise AssertionError(f"Unexpected actions {remaining}")
@@ -175,7 +227,8 @@ def main():
         psutil.Process().nice(psutil.BELOW_NORMAL_PRIORITY_CLASS)
     elif hasattr(os, "nice"):
         os.nice(5)
-    source = shell(None).replace("<script>", "<script>" + BRIDGE, 1)
+    before_resize = "window.addEventListener('resize', () => window.qa?.beforeResize?.());"
+    source = shell(None).replace("<script>", "<script>" + BRIDGE + before_resize, 1)
     failed = False
     with sync_playwright() as p:
         for engine, hosts in [(p.chromium, ("windows",)), (p.webkit, ("linux", "macos"))]:

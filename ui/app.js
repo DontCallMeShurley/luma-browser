@@ -761,6 +761,7 @@ function reconcileGroups() {
     if (!tab || tab.pinned) assignTabGroup(id, null);
   }
 }
+const regularTabMinimum = 86;
 let strip = null;
 
 function updateTabTotal(node) {
@@ -944,12 +945,16 @@ function refreshTabs(selection, change) {
       if (focused) next.focus({ preventScroll: true });
     }
     // Only compact tabs change width with selection and may need scrolling.
-    // Resizing and changes to the visible tab set still recompute the mode.
     return switched && tablist.classList.contains("tiny");
   }
   const edit = (append || change?.kind === "tabInserted" || change?.kind === "tabRemoved") &&
     !windowed && !strip?.windowed && strip?.tabs === tabs;
-  strip = { tabs, active, count, selected, pinned, windowed, positions, source:state.tabs };
+  // At a fixed viewport adding regular tabs can only grow the flex strip up
+  // to its limit. Reuse the last width as a lower bound, measuring at the
+  // boundary or if the viewport changed before its resize event arrived.
+  const room = edit && change.kind !== "tabRemoved" && !pinned && !groupedTabs.size &&
+    strip.room?.width > count * regularTabMinimum && strip.room.viewport === innerWidth ? strip.room : null;
+  strip = { tabs, active, count, selected, pinned, windowed, positions, source:state.tabs, room };
   if (edit) {
     // The short strip is already in DOM order. Update its membership and
     // the accessible set size without replacing unchanged nodes.
@@ -984,7 +989,7 @@ function refreshTabs(selection, change) {
   else if (focused) (tabNodes.get(switched ? active : focused) || tabNodes.get(active))?.focus({ preventScroll: true });
   // An already compact strip stays compact as it grows. Preserve the user's
   // scroll position instead of revealing an offscreen tab on a background append.
-  return resize && !windowed && !(append && !switched && tablist.classList.contains("tiny"));
+  return resize && !windowed && !room && !(append && !switched && tablist.classList.contains("tiny"));
 }
 function toolbarIcon(button, name) {
   if (button.currentIcon === name) return;
@@ -1070,7 +1075,8 @@ function tabSize() {
   }
   const width = tablist.clientWidth;
   // Leave room for a group count, mute icon and close button on a short strip.
-  const tiny = width / strip.count < (groupedTabs.size ? 162 : 86);
+  const tiny = width / strip.count < (groupedTabs.size ? 162 : regularTabMinimum);
+  strip.room = tiny || strip.pinned || groupedTabs.size ? null : { width, viewport:innerWidth };
   tablist.classList.toggle("tiny", tiny);
   const active = tabNodes.get(strip.active);
   if (tiny && active) revealTab(active.offsetLeft, active.offsetLeft + active.offsetWidth, width);

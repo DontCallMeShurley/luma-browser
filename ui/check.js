@@ -4,6 +4,7 @@ let captured = false,
   regionOK = false;
 let saveState = null,
   sessionStatus = null;
+let homeAttached = 0;
 let warmSelection = 0, wakingTab = 0, spareWake = 0, completedRow = 0, opening = null, movedRow = null, closedRow = null;
 
 function receiveCheck(m) {
@@ -28,6 +29,7 @@ function receiveCheck(m) {
   if (m.kind === "idleState") idleState = m.tabs;
   if (m.kind === "preparation") blankStatus = m;
   if (m.kind === "wakeSpare") spareWake = m.id;
+  if (m.kind === "homeAttached") homeAttached = m.id;
   if (m.kind === "testFrame") frameValid = m.ok;
   if (m.kind === "saveStatus") saveState = m.value;
   if (m.kind === "captured") captured = m.ok;
@@ -613,6 +615,26 @@ async function checkNextView(wait, url) {
   send("close", {id:fresh.reserved});
   await wait("return from newly prepared Home", () => state.active === original && !state.home);
   if ((await status("release reservation on close", true)).pending) throw Error("Retained closed tab");
+  // Start from a fresh Home and wait for a blank before submitting.
+  // The host confirms attachment before publishing the selected page.
+  send("new");
+  await wait("focus Home for prepared Enter", () => state.home && document.activeElement === addr &&
+    state.tabs.length === count + 1 && !current().url);
+  const draft = state.active;
+  blankStatus = null;
+  await wait("prepare a blank for Enter", () => {
+    if (blankStatus?.ready && blankStatus.reserved === draft && !blankStatus.view) return true;
+    send("testPreparation");
+    return false;
+  });
+  addr.value = url + "second";
+  addr.dispatchEvent(new InputEvent("input", {bubbles:true, inputType:"insertFromPaste"}));
+  addr.dispatchEvent(new KeyboardEvent("keydown", {key:"Enter", bubbles:true, cancelable:true}));
+  await wait("attach Home before the first page layout", () => homeAttached === draft && state.active === draft &&
+    !state.home && !current().busy && current().url === url + "second" &&
+    current().title === "Luma Second" && state.tabs.length === count + 1);
+  send("close", {id:draft});
+  await wait("return from prepared Enter", () => state.active === original && state.tabs.length === count);
   const queued = url + "spare-wake";
   send("openBackground", {id:original, url:queued});
   await wait("queue a link without loading it", () => state.active === original &&

@@ -1360,17 +1360,27 @@ impl Browser {
         }
         Ok(mute_changed)
     }
+    // Both callers publish the selected tab and lay it out immediately after
+    // this call. Attach a ready blank now, including on Enter from Home, so
+    // that the first layout includes the page. A pending claim still owns
+    // its original callback. Retry a failed attachment once as a normal open.
     unsafe fn start_controller(&mut self, index: usize, claim: Option<BlankClaim>) {
-        let tab = &mut self.tabs[index];
-        let id = tab.id;
         match claim {
-            Some(BlankClaim::Ready(c)) => post(Event::Created(id, c)),
-            Some(BlankClaim::Pending(request)) => tab.pending_controller = Some(request),
-            None => {
-                if let Err(e) = create(&self.env, self.frame.content, id) {
-                    post(Event::Error(id, e.to_string()));
+            Some(BlankClaim::Ready(c)) => {
+                if self.attach_page(index, c.clone()).is_ok() {
+                    return;
                 }
+                let _ = c.Close();
             }
+            Some(BlankClaim::Pending(request)) => {
+                self.tabs[index].pending_controller = Some(request);
+                return;
+            }
+            None => {}
+        }
+        let id = self.tabs[index].id;
+        if let Err(e) = create(&self.env, self.frame.content, id) {
+            post(Event::Error(id, e.to_string()));
         }
     }
     unsafe fn choose_with(&mut self, id: u64, focus: bool, mode: SyncMode) {
@@ -1418,18 +1428,7 @@ impl Browser {
                     trial.record(&claim);
                 }
             }
-            // A ready controller can start the real navigation now. This
-            // avoids a layout with no selected page and a second layout
-            // after Created. An unfinished request still uses the event path.
-            match claim {
-                Some(BlankClaim::Ready(c)) => {
-                    if self.attach_page(i, c.clone()).is_err() {
-                        let _ = c.Close();
-                        self.start_controller(i, None);
-                    }
-                }
-                other => self.start_controller(i, other),
-            }
+            self.start_controller(i, claim);
         }
         if self.active != id || self.tabs[i].home {
             self.frame.fullscreen(false);
@@ -1510,13 +1509,20 @@ impl Browser {
         }
         if init {
             let claim = self.blank.take().and_then(|(_, blank)| blank.claim(id));
+            let ready = matches!(claim, Some(BlankClaim::Ready(_)));
             if self.typing.is_some() {
-                self.prepared
-                    .push(matches!(claim, Some(BlankClaim::Ready(_))));
+                self.prepared.push(ready);
                 self.pending_claims
                     .push(matches!(claim, Some(BlankClaim::Pending(_))));
             }
             self.start_controller(idx, claim);
+            if ready
+                && self.testing
+                && self.benchmark_url.is_none()
+                && self.tabs[idx].view.is_some()
+            {
+                self.tell(json!({"kind":"homeAttached","id":id}));
+            }
         }
         self.choose_with(id, true, SyncMode::Update(idx));
         Ok(())
