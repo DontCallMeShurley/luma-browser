@@ -22,7 +22,7 @@
 
 [Six runs per browser](bench/servo-compare.json) on one PC with fresh profiles, hidden Luma and headless Chrome. RAM covers the process tree. Servo runs in one process with fewer features. We excluded the eight-tab test because background pages reported themselves as visible.
 
-All three passed [three offline HTML layout checks](bench/servo-pages.json). This Servo build missed `:has()`, IndexedDB and WebGL 2. Live sites and sign-in remain untested.
+All three passed [three offline HTML layout checks](bench/servo-pages.json). A separate Servo test opened the same IANA, Rust and W3C pages over HTTPS and verified visible headings and paragraphs. This build missed `:has()`, IndexedDB and WebGL 2. Sign-in remains untested.
 
 **Test pages only.** The preview has no persistent profile. Build with `cargo run --release --locked --manifest-path servo/Cargo.toml`. Append `-- --self-test` for a windowless check.
 
