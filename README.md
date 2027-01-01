@@ -10,22 +10,22 @@
 
 ## Benchmarks
 
-| Windows Server 2025 | Luma 0.37.0 | Chrome 159 |
+I cut Luma’s time to open seven more tabs from 793 to **515 ms** on Windows 11. That’s a **1.54× speedup** with experimental tab preparation. Chrome took **523 ms**. With eight tabs open, Luma used **367 MiB** of private RAM and Chrome used **421 MiB**. [18 rounds on local pages](docs/benchmarks.md)
+
+**Default settings** · Hidden Luma and headless Chrome on one Windows VM.
+
+| Windows Server 2025 | Luma 0.38.0 | Chrome 159 |
 | --- | ---: | ---: |
-| Private RAM · 1 tab | 97.58 MiB | 142.39 MiB |
-| Private RAM · 8 tabs | 336.08 MiB | 390.94 MiB |
-| Open 7 more tabs to layout | 1021.20 ms | 589.09 ms |
-| Launch to local page layout | 2084.25 ms | 2112.80 ms |
-| Relaunch to local page layout | 357.40 ms | 299.20 ms |
-| Same-tab link to layout | 13.85 ms | 17.02 ms |
-| Back / Forward to layout | 11.88 ms | 3.58 ms |
-| JavaScript integer loop | 8.95 ms | 8.95 ms |
-| DOM creation and layout | 93.40 ms | 91.85 ms |
+| Private RAM · 1 tab | 101.46 MiB | 141.56 MiB |
+| Private RAM · 8 tabs | 354.89 MiB | 392.74 MiB |
+| Open 7 more tabs to layout | 636.74 ms | 422.90 ms |
+| Launch to local page layout | 1349.40 ms | 1293.90 ms |
+| Relaunch to local page layout | 300.35 ms | 245.95 ms |
+| Same-tab link to layout | 11.40 ms | 14.65 ms |
+| Back / Forward to layout | 9.60 ms | 2.40 ms |
+| JavaScript integer loop | 8.15 ms | 7.95 ms |
+| DOM creation and layout | 74.80 ms | 72.40 ms |
 
-After unloading 7 of 8 tabs, Luma’s private RAM fell by **66.6%** (336.08 → 112.26 MiB).
-
-Medians on one Windows VM with local pages, hidden Luma and headless Chrome. [Method and data](docs/benchmarks.md)
-
-**Windows 11 preview** · In a [six-round local test](bench/prepared-tabs-windows.json), turning on *Keep a new tab ready* cut the time to open seven more pages from 953 to 696 ms. Chrome 159 took 638 ms. Eight tabs used 346 MiB with preparation off, 362 MiB with it on and 418 MiB in Chrome. [Run the test](bench/prepared_tabs.py)
+After unloading 7 of 8 tabs, Luma’s private RAM fell by **67.4%** (354.89 → 115.86 MiB).
 
 ![Luma on Windows with a dark tab strip and search bar](Luma.png)

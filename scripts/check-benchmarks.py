@@ -1428,6 +1428,67 @@ def check_history_refresh_claim(message, engine):
     require(message.partition("\n\n")[0] in allowed, "grouped history claim and scope")
 
 
+def check_prepared_windows(report):
+    from hashlib import sha256
+    from itertools import permutations
+    from runpy import run_path
+
+    trial = report["prepared_windows11"]
+    names = ("default", "prepared", "chrome")
+    page = (ROOT / "bench" / "memory.html").read_text(encoding="utf-8")
+    require(trial["sha256"]["luma"] == report["machine"]["binary_sha256"].lower()
+            and re.fullmatch("[0-9a-f]{64}", trial["sha256"]["chrome"])
+            and trial["workload"] == sha256(page.encode()).hexdigest()
+            and trial["spare_renderer"] is True, "prepared browser binaries and workload")
+    samples = trial["warmup"] + trial["samples"]
+    orders = list(permutations(names)) * 3
+    require([(s["round"], s["browser"]) for s in trial["warmup"]] == [(0, b) for b in names] * 3
+            and [(s["round"], s["browser"]) for s in trial["samples"]] ==
+            [(i, b) for i, order in enumerate(orders, 1) for b in order],
+            "three blocks with warm-ups and all six prepared browser orders")
+    check_request_traces(dict(samples=[], relaunch=[], memory=dict(
+        warmup=[], samples=[s["data"] for s in samples])))
+    metrics = run_path(str(ROOT / "bench" / "next_view.py"))["metrics"]
+    for sample in samples:
+        name, data = sample["browser"], sample["data"]
+        if name == "chrome":
+            eight = ["hidden"] * 7 + ["visible"]
+            require(data["loads"] == list(range(8)) and data["visible"] ==
+                    dict(one=["visible"], eight=eight, finish=eight)
+                    and data["shutdown"] in ("runner", "browser") and "next_view" not in data,
+                    "Chrome pages and visibility")
+        else:
+            metrics(data, name == "prepared", resident=True)
+        offsets = data["tab_layout_ms"]
+        require(data["tab_trace"]["visibility"] == ["visible"] * 7, "foreground local pages")
+        require(all(math.isclose(sum(data["tab_step_ms"][:i]), t, abs_tol=1e-6)
+                    for i, t in enumerate(offsets, 1)) and data["one_to_eight_ms"] == offsets[-1]
+                and sample["metrics"]["one_to_eight_ms"] == offsets[-1], "seven additional layouts")
+        for stage in ("one", "eight"):
+            ram = data[stage]["private_working_set_bytes"]
+            readings = data[stage]["elapsed_ms"]
+            require(len(ram) == len(readings) == len(data[stage]["working_set_bytes"]) == 3
+                    and all(offset <= t <= offset + 200 for offset, t in zip((500, 1000, 1500), readings))
+                    and all(type(p) is int and 0 < p <= total
+                            for p, total in zip(ram, data[stage]["working_set_bytes"]))
+                    and sample["metrics"][stage + "_mib"] == round(median(ram) / 2**20, 2),
+                    "private working set samples")
+    medians = {name: {key: round(median(s["metrics"][key] for s in trial["samples"]
+                                        if s["browser"] == name), 2)
+                      for key in ("one_to_eight_ms", "one_mib", "eight_mib")} for name in names}
+    require(medians == trial["medians"], "Windows 11 medians")
+    return [medians[name] for name in names]
+
+
+def check_prepared_claim(text, results):
+    off, on, chrome = results
+    require(all(word in text for word in (
+        "Windows 11", "Chrome", "experimental", f'{off["one_to_eight_ms"]:.0f}',
+        f'{on["one_to_eight_ms"]:.0f}', f'{chrome["one_to_eight_ms"]:.0f}',
+        f'{on["eight_mib"]:.0f}', f'{chrome["eight_mib"]:.0f}',
+        f'{off["one_to_eight_ms"] / on["one_to_eight_ms"]:.2f}×')), "Windows 11 comparison")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--notes", metavar="VERSION", help="Print the release post with verified benchmarks")
@@ -1478,6 +1539,9 @@ def main():
         check_wake(report)
     if release >= (0, 37, 0):
         refresh = check_history_refresh(report)
+    if version == "0.38.0":
+        prepared = check_prepared_windows(report)
+        check_prepared_claim(readme, prepared)
 
     # Earlier releases also measured a feature specific to that release.
     if version == "0.19.0":
@@ -1625,6 +1689,8 @@ def main():
             check_resident_intro(message, memory, report["populated_pair"])
         if version == "0.37.0":
             check_history_refresh_claim(message, refresh)
+        if version == "0.38.0":
+            check_prepared_claim(message.splitlines()[0], prepared)
         print(message)
         return
     print(f"Verified README medians for Luma {version} and Chrome {chrome}.")

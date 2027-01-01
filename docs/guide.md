@@ -101,6 +101,7 @@ Luma uses a separate profile. Chrome sync, sign-in transfer and the Chrome exten
 These memory settings start off.
 
 - **Prepare new tabs while typing** and **Keep a new tab ready** share a blank view for up to ten seconds. This uses extra memory. No page loads in advance.
+- **Keep a spare renderer (experimental)** asks WebView2 to start an extra process. It can stay in memory beyond those ten seconds. Restart Luma after changing this setting. Both this option and **Keep a new tab ready** are off by default.
 - Choose **Reduce background memory** to keep pages running or **Pause inactive tabs** to pause timers after five minutes. Pausing skips pinned, loading and audible tabs. Select to resume.
 
 **Open in Chrome** and WebView2 password prompts are Windows-only.
