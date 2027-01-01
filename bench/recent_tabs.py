@@ -77,6 +77,7 @@ def exercise(page, host):
     def request():
         nonlocal last
         packet, = commands(page)
+        assert set(packet) == {"cmd", "requestId"}, "Search text must stay in the local panel"
         assert packet["cmd"] == "recentTabs" and type(packet["requestId"]) is int
         assert last < packet["requestId"] < 2**53
         last = packet["requestId"]
@@ -147,10 +148,50 @@ def exercise(page, host):
     assert commands(page) == [dict(cmd="reopenRecent", revision=2, index=2)]
     expect(field).to_have_count(0)
 
+    # Search both lists with the same query without losing the open-tab filter.
+    deliver(page, dict(kind="action", cmd="tabs"))
+    source, mode = page.locator("#filter"), page.locator("#tabFilterMode")
+    recent = page.locator('#panel [data-action="recentTabs"]')
+    back = page.locator('#recentTabs [data-action="tabs"]')
+    mode.select_option("sleeping")
+    source.fill("DuPLicAte")
+    recent.click()
+    rid = request()
+    expect(field).to_be_focused()
+    expect(field).to_have_value("DuPLicAte")
+    expect(back).to_have_accessible_name("Search tabs")
+    reply(rid, 2, URLS)
+    expect(rows).to_have_count(2)
+    fits()
+    field.fill("special")
+    expect(rows).to_have_count(1)
+    detached = page.locator("#recentTabs").element_handle()
+    back.press("Enter")
+    expect(source).to_be_focused()
+    expect(source).to_have_value("DuPLicAte")
+    expect(mode).to_have_value("sleeping")
+    assert detached.evaluate("el => !el.tabSearch && !el.querySelector('input').value")
+    assert not commands(page)
+
+    # An accelerator can return before the native list arrives. Never put the
+    # query into HTML as markup, or let a late reply overwrite the active panel.
+    unsafe_text = '"><i data-fake>café</i>'
+    source.fill(unsafe_text)
+    recent.click()
+    old = request()
+    expect(field).to_have_value(unsafe_text)
+    deliver(page, dict(kind="action", cmd="tabs"))
+    reply(old, 2, URLS)
+    expect(source).to_have_value(unsafe_text)
+    expect(mode).to_have_value("sleeping")
+    expect(page.locator("#panel [data-fake]")).to_have_count(0)
+    press("Escape")
+
     old = show("tabs")
     press("Escape")
     expect(page.locator("#tabmenu")).to_be_focused()
     rid = show("history")
+    expect(back).to_have_count(0)
     reply(old, 3, URLS)
     reply(rid, 1, URLS)
     expect(rows).to_have_count(0)
@@ -203,6 +244,7 @@ def exercise(page, host):
         labels = {} if lang == "en" else json.loads((ROOT / "locales" / (lang + ".json")).read_text("utf-8"))
         deliver(page, dict(kind="locale", locale=lang, labels=labels))
         rid = show("tabs")
+        expect(back).to_have_accessible_name(labels.get("Search tabs", "Search tabs"))
         reply(rid, 7, [])
         expect(status).to_have_text(labels.get("No recently closed tabs", "No recently closed tabs"))
         fits()

@@ -316,7 +316,7 @@ function renderBar() {
   fitBar();
 }
 function fitBar() {
-  if (!db.show_bar) return;
+  if (!db.show_bar || !hasState) return;
   const wrap = $("#barlinks"),
     more = $("#overflow");
   // A button is at least 34 CSS pixels wide. Keep overflow entries in data
@@ -1108,6 +1108,7 @@ function hide() {
     if (token) send("cancelBookmarkImport", {token});
   }
   if (panel === "recentTabs") {
+    $("#recentTabs").tabSearch = null;
     $("#recentFilter").value = "";
     $("#recentRows").replaceChildren();
   }
@@ -1693,12 +1694,21 @@ function receiveRecentTabs({requestId, revision, urls}) {
 }
 function showRecentTabs(fromTabs) {
   const title = tr("Recently closed tabs"), search = esc(tr("Search closed tabs"));
-  show("recentTabs", `<div id="recentTabs" role="dialog" aria-label="${esc(title)}">` + heading(title) +
+  // Keep the original search only on the open dialog. Closed URLs and
+  // filter edits never have to be sent back to the host.
+  const origin = fromTabs ? {query:$("#filter").value, mode:$("#tabFilterMode").value} : null;
+  const back = fromTabs ? '<button class="recentLink" data-action="tabs">' + icon("back") +
+    '<span class="ellipsis">' + esc(tr("Search tabs")) + '</span></button>' : "";
+  show("recentTabs", `<div id="recentTabs" role="dialog" aria-label="${esc(title)}">` + heading(title, false, back) +
     `<input class="input" id="recentFilter" type="search" autocomplete="off" spellcheck="false" ` +
     `aria-controls="recentRows" aria-label="${search}" placeholder="${search}">` +
     `<p id="recentStatus" role="status">${esc(tr("Loading…"))}</p><div id="recentRows"></div></div>`,
     fromTabs ? {top:40, left:7, width:410} : {width:410});
   const field = $("#recentFilter"), rows = $("#recentRows"), status = $("#recentStatus");
+  if (origin) {
+    $("#recentTabs").tabSearch = origin;
+    field.value = origin.query;
+  }
   // A revision replaces entire buttons. Keep normalized addresses only for
   // the lifetime of their rows, and never cache the user's search text.
   const addresses = new WeakMap();
@@ -2143,7 +2153,7 @@ function markExtraCopies(duplicates, matchesQuery) {
   node?.scrollIntoView({block:"nearest", inline:"nearest"});
   node?.focus({preventScroll:true});
 }
-function showTabSearch(filter) {
+function showTabSearch(filter, previousMode = "all") {
   const title = tr("Search tabs");
   const option = (value, label) => `<option value="${value}">${esc(label)}</option>`;
   const groups = () => [...tabGroups.values()].map(g => option("group:" + g.id, g.name)).join("");
@@ -2167,6 +2177,11 @@ function showTabSearch(filter) {
     `<div id="rows"></div><button class="moreBookmarks" id="moreTabs" aria-controls="rows" hidden>${esc(tr("Show more tabs"))}</button>`,
     {top:40, left:7, width:370});
   const field = $("#filter"), mode = $("#tabFilterMode"), rows = $("#rows"), more = $("#moreTabs");
+  // The selected group may have disappeared while viewing closed tabs.
+  if (previousMode !== "all") {
+    mode.value = previousMode;
+    if (mode.selectedIndex < 0) mode.value = "all";
+  }
   const nav = groupCount ? $("#tabGroupNav") : null;
   function syncGroup() {
     const value = mode.value, grouped = value.startsWith("group:");
@@ -4061,6 +4076,10 @@ function action(cmd, id) {
     return;
   }
   if (cmd === "recentTabs") return showRecentTabs(panel === "tabs");
+  if (cmd === "tabs" && panel === "recentTabs") {
+    const origin = $("#recentTabs").tabSearch;
+    if (origin) return showTabSearch(origin.query, origin.mode);
+  }
   if (cmd === "tabGroup") {
     const targets = $("#tabContext")?.groupTargets;
     hide();
@@ -5437,8 +5456,14 @@ function receive(m) {
       }
       state = next;
     } else {
+      const first = !hasState;
       state = m;
       hasState = true;
+      if (first) {
+        // Size the selected tab and bookmarks only after the first native state.
+        $("#head").hidden = false;
+        fitBar();
+      }
       awaitingTabList = false;
       tabPositions = null;
       if (Number.isSafeInteger(m.revision) && m.revision > 0) indexTabs(m.tabs);

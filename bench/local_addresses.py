@@ -10,6 +10,7 @@ from bookmarks import shell
 from downloads import commands, deliver
 from home_control import STATE
 from memory_settings import library
+from settings_search import settle
 
 
 def exercise(page, host):
@@ -18,6 +19,9 @@ def exercise(page, host):
     results = find('#scopeResults[data-scope="internal"]')
     options = results.get_by_role("option")
     deliver(page, library(1, prepare_new_tabs=True), STATE)
+    # The first viewport resize can arrive after set_content. Windows
+    # deliberately dismisses open panels on resize, so let it finish first.
+    settle(page)
     address.fill(" LUMA://Settings/ ")
     expect(options).to_have_count(1)
     press("Enter")

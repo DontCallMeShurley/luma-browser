@@ -105,13 +105,26 @@ window.layoutQA.firstCalls = {...window.layoutQA.calls};
 """
 
 
-def instrument(html, diagnostic):
+def instrument(html, diagnostic, *, check_initial=False):
     if html.count("<script>") != 1 or html.count("</script>") != 1:
         raise ValueError("Expected one inline shell script")
     before, _, rest = html.partition("<script>")
     script, _, after = rest.partition("</script>")
     start = "window.layoutQA.start = performance.now();"
     stop = "window.layoutQA.ms = performance.now() - window.layoutQA.start;"
+    deliver = DELIVER
+    if check_initial and diagnostic:
+        # Inspect the candidate between host messages, outside the timed runs.
+        deliver = DELIVER.replace("window.deliver(JSON.parse(packet));", """{
+  const packetData = JSON.parse(packet);
+  if (packetData.kind === "state") {
+    for (const id of ["head", "home"]) {
+      if (document.getElementById(id).getClientRects().length)
+        throw Error("Placeholder UI appeared before the initial tab state");
+    }
+  }
+  window.deliver(packetData);
+}""")
     if diagnostic:
         # Never add counters to either timed variant.
         start = stop = ""
@@ -123,7 +136,7 @@ def instrument(html, diagnostic):
             if count != 1:
                 raise ValueError(f"Cannot count calls to {name}")
     return (before + "<script>" + PREPARE + start + "</script><script>" +
-            script + "\n" + DELIVER + stop + CAPTURE + "</script>" + after)
+            script + "\n" + deliver + stop + CAPTURE + "</script>" + after)
 
 
 VERIFY = """async host => {
@@ -178,7 +191,7 @@ VERIFY = """async host => {
 }"""
 
 
-def sample(browser, host, html, packets, diagnostic=False):
+def sample(browser, host, html, packets, diagnostic=False, *, check_initial=False):
     errors = []
     context = browser.new_context(viewport=VIEWPORT, locale="en-US", color_scheme="light",
                                   device_scale_factor=1, offline=True, service_workers="block",
@@ -190,7 +203,7 @@ def sample(browser, host, html, packets, diagnostic=False):
         page.on("request", lambda _: errors.append("Unexpected network request"))
         page.evaluate("p => { window.engine = p.host; window.layoutPackets = p.packets; }",
                       dict(host=host, packets=packets))
-        page.set_content(instrument(html, diagnostic), wait_until="load")
+        page.set_content(instrument(html, diagnostic, check_initial=check_initial), wait_until="load")
         result = page.evaluate(VERIFY, host)
         if errors:
             raise RuntimeError(errors)
@@ -216,7 +229,8 @@ def compare(browser, host, pages, packets, pairs):
                 print(pair or "warm-up", variant, values, flush=True)
     if len({s["visible_bookmarks"] for s in warmup + samples}) != 1:
         raise RuntimeError("Inconsistent visible bookmark counts")
-    calls = {k: sample(browser, host, html, packets, diagnostic=True) for k, html in pages.items()}
+    calls = {k: sample(browser, host, html, packets, diagnostic=True, check_initial=k == "candidate")
+             for k, html in pages.items()}
     print("Untimed startup calls", calls, flush=True)
     if calls != {"baseline": {"library": 3, "refresh": 4}, "candidate": {"library": 1, "refresh": 1}}:
         raise RuntimeError("Unexpected startup render counts")
