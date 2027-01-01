@@ -18,6 +18,30 @@ def layout(i, visible=True):
                 visibility="visible" if visible else "hidden")
 
 
+class ShutdownTest(unittest.TestCase):
+    @patch.object(memory.psutil, "wait_procs", side_effect=memory.psutil.AccessDenied(42))
+    @patch.object(memory.time, "sleep")
+    def test_teardown_race_requires_verified_exit(self, sleep, wait):
+        gone, late = Mock(), Mock()
+        gone.is_running.side_effect = memory.psutil.NoSuchProcess(41)
+        late.is_running.side_effect = [memory.psutil.AccessDenied(42), True, False]
+        self.assertTrue(memory.children_exited([gone, late]))
+        gone.is_running.assert_called_once()
+        self.assertEqual(sleep.call_count, 2)
+        wait.assert_called_once_with([gone, late], timeout=10)
+
+    @patch.object(memory.psutil, "wait_procs", side_effect=memory.psutil.AccessDenied(42))
+    def test_denied_or_live_children_still_fail_at_the_deadline(self, wait):
+        child = Mock()
+        child.is_running.side_effect = memory.psutil.AccessDenied(42)
+        self.assertFalse(memory.children_exited([child], timeout=0))
+        self.assertFalse(memory.children_exited([Mock()], timeout=0))
+
+    @patch.object(memory.psutil, "wait_procs", return_value=([], [Mock()]))
+    def test_normal_timeout_is_final(self, wait):
+        self.assertFalse(memory.children_exited([Mock()]))
+
+
 class TabTimingTest(unittest.TestCase):
     def test_controller_and_navigation_events_are_ordered_by_tab(self):
         ids = list(range(8, 16))

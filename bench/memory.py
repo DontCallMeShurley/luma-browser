@@ -312,6 +312,35 @@ def tree_totals(tree, reader=None):
     return private, working_set
 
 
+def children_exited(children, timeout=10):
+    """Wait only for the process identities captured by this run, within one deadline."""
+    deadline = time.monotonic() + timeout
+    try:
+        return not psutil.wait_procs(list(children), timeout=timeout)[1]
+    except psutil.AccessDenied:
+        # Windows can refuse OpenProcess during teardown. Check the original
+        # identities again without restarting the browser or taking new samples.
+        pending = list(children)
+        while pending:
+            live = []
+            for proc in pending:
+                try:
+                    if proc.is_running():
+                        live.append(proc)
+                except psutil.NoSuchProcess:
+                    continue
+                except psutil.AccessDenied:
+                    live.append(proc)
+            if not live:
+                return True
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(remaining, 0.05))
+            pending = live
+        return True
+
+
 def snapshots(root, engine, children, reader=None):
     metrics = EX2_METRICS if reader is not None else METRICS
     readings = {metric: [] for metric in metrics}
@@ -549,7 +578,7 @@ def run(browser, exe, *, reduce_background=False, switch_test=False, typing=None
                 server.shutdown()
                 time.sleep(0.6)
             require(not seq.error, seq.error)
-            require(not psutil.wait_procs(list(children), timeout=10)[1], "Children survived shutdown")
+            require(children_exited(children), "Children survived shutdown")
             profile = Path(folder) / f"LumaCheck-{root.pid}"
             trace = profile / "benchmark-open-tabs.json"
             if typing is not None:
